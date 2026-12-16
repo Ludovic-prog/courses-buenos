@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
+  header{background:#28511f;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;position:sticky;top:0}
+  .tabs{display:flex;gap:8px;padding:10px 12px 0}
+  .tabs button{flex:1;padding:10px;border:0;border-radius:10px;background:#dde8dd;font-size:16px}
+  .tabs button.on{background:#28511f;color:#fff;font-weight:700}
+  .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px}
+  select,input,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #b9cbb9;border-radius:10px;font-size:16px;background:#fff}
+  .wide{grid-column:1/-1}
+  .item{display:flex;gap:10px;align-items:center;background:#fff;margin:0 12px 8px;padding:12px;border-radius:12px}
+  .item input[type=checkbox]{width:26px;height:26px;flex:none}
+  .grow{flex:1;min-width:0}
+  .name{font-weight:600}
+  .icon{flex:none;font-size:24px;width:34px;text-align:center}
+  .sub{color:#5a6b5a;font-size:13px}
+  .badge{flex:none;width:auto;padding:6px;border-radius:8px;font-size:13px}
+  .side{display:flex;flex-direction:column;gap:6px;flex:none;width:104px}
+  .side select{width:100%;padding:7px 6px;font-size:14px}
+  .side .btns{display:flex;gap:6px}
+  .side .editbtn,.side .delbtn{flex:1;width:auto;height:34px}
+  .editbtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #b9cbb9;border-radius:9px;background:#eef4ee;font-size:18px;line-height:1}
+  .auchan{background:#ffd9b3}.leclerc{background:#cce0ff}.danspanier{background:#ffd9b3}
+  .add{margin:12px;background:#fff;border-radius:12px;padding:12px}
+  .add h2{margin:0 0 10px;font-size:17px}
+  .add .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .add button{width:100%;margin-top:10px;padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:17px;font-weight:700}
+  #msg{padding:0 12px 16px;color:#28511f;font-weight:600}
+  .count{padding:0 12px 8px;color:#5a6b5a}
+  .delbtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #e3b3b3;border-radius:9px;background:#fdeeee;font-size:17px;line-height:1}
+  .overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;align-items:flex-end;justify-content:center}
+  .sheet{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px;box-sizing:border-box}
+  .sheet h2{margin:0 0 12px;font-size:18px}
+  .sheet .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .sheet button{width:100%;margin-top:10px;padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:17px;font-weight:700}
+  .sheet button.grey{background:#8a9a8a}
+  .sheet button.danger{background:#c62828}
+  @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
+</style>
+</head>
+<body>
+<header><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses — Famille Bueno</header>
+<div class="tabs">
+  <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
+  <button id="tabRecettes" onclick="show('recettes')">Recettes</button>
+</div>
+
+<div id="viewCourses">
+  <div class="filters">
+    <select id="fTheme" onchange="render()"></select>
+    <select id="fAcheter" onchange="render()"><option>Tous</option><option>À acheter</option><option>Pas à acheter</option></select>
+    <select id="fPanier" onchange="render()"><option>Tous</option><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select>
+    <select id="fFreq" onchange="render()"><option>Tous</option><option>Non définie</option><option>Récurrent</option><option>Rare</option></select>
+    <input id="fSearch" class="wide" placeholder="Rechercher un article…" oninput="render()">
+  </div>
+  <div class="count" id="countCourses"></div>
+  <div id="listCourses"></div>
+  <div class="add">
+    <h2 id="courseFormTitle">Nouvel article</h2>
+    <div class="grid">
+      <input id="nArticle" class="wide" placeholder="Article *">
+      <input id="nQuantite" placeholder="Quantité">
+      <select id="nTheme"></select>
+      <select id="nFreq"><option>Non définie</option><option>Récurrent</option><option>Rare</option></select>
+      <select id="nPanier"><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select>
+      <input id="nRecette" placeholder="Recette liée">
+      <label><input type="checkbox" id="nAcheter" style="width:auto"> À acheter</label>
+      <input id="nNotes" class="wide" placeholder="Notes">
+    </div>
+    <button id="courseSubmit" onclick="addCourse()">Ajouter l’article</button><button id="courseCancel" style="display:none;background:#8a9a8a" onclick="cancelEditCourse()">Annuler la modification</button>
+  </div>
+</div>
+
+<div id="viewRecettes" style="display:none">
+  <div class="filters">
+    <select id="rCat" onchange="render()"><option>Toutes</option><option>Entrée</option><option>Plat</option><option>Dessert</option><option>Boisson</option></select>
+    <select id="rAcheter" onchange="render()"><option>Toutes</option><option>À acheter</option><option>Pas à acheter</option></select>
+    <select id="rStatut" onchange="render()"><option>Tous</option><option>Idée</option><option>Dans le panier</option></select>
+    <input id="rSearch" placeholder="Rechercher…" oninput="render()">
+  </div>
+  <div class="count" id="countRecettes"></div>
+  <div id="listRecettes"></div>
+  <div class="add">
+    <h2 id="recetteFormTitle">Nouvelle recette</h2>
+    <div class="grid">
+      <input id="nrNom" class="wide" placeholder="Recette *">
+      <select id="nrCat"><option>Entrée</option><option selected>Plat</option><option>Dessert</option><option>Boisson</option></select>
+      <input id="nrPortions" placeholder="Portions">
+      <input id="nrJour" type="date">
+      <input id="nrOccasion" placeholder="Occasion">
+      <textarea id="nrIngredients" class="wide" rows="3" placeholder="Ingrédients"></textarea>
+      <textarea id="nrEtapes" class="wide" rows="3" placeholder="Étapes"></textarea>
+      <label><input type="checkbox" id="nrAcheter" style="width:auto"> À acheter</label>
+    </div>
+    <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button><button id="recetteCancel" style="display:none;background:#8a9a8a" onclick="cancelEditRecette()">Annuler la modification</button>
+  </div>
+</div>
+<div id="msg"></div>
+<div class="overlay" id="editOverlay"><div class="sheet">
+  <h2 id="editTitle">Modifier</h2>
+  <div class="grid" id="editFields"></div>
+  <button onclick="saveEdit()">Enregistrer les modifications</button>
+  <button class="grey" onclick="closeEdit()">Annuler</button>
+</div></div>
+<div class="overlay" id="confirmOverlay"><div class="sheet">
+  <h2 id="confirmTitle">Supprimer ?</h2>
+  <div id="confirmText"></div>
+  <button class="danger" onclick="doDelete()">Supprimer</button>
+  <button class="grey" onclick="closeConfirm()">Annuler</button>
+</div></div>
+
+
+<script>
+var DATA={courses:[],recettes:[],themes:[]};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function msg(t){document.getElementById('msg').textContent=t}
+function show(v){
+  document.getElementById('viewCourses').style.display=v==='courses'?'':'none';
+  document.getElementById('viewRecettes').style.display=v==='recettes'?'':'none';
+  document.getElementById('tabCourses').className=v==='courses'?'on':'';
+  document.getElementById('tabRecettes').className=v==='recettes'?'on':'';
+}
+function load(){
+  google.script.run.withSuccessHandler(function(d){
+    DATA=d;
+    var opts='<option>Tous</option>'+d.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
+    document.getElementById('fTheme').innerHTML=opts;
+    document.getElementById('nTheme').innerHTML=d.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
+    render();
+  }).withFailureHandler(function(e){msg('Erreur : '+e.message)}).getData();
+}
+function render(){
+  var th=fTheme.value,ac=fAcheter.value,pa=fPanier.value,fr=fFreq.value,se=fSearch.value.toLowerCase();
+  var list=DATA.courses.filter(function(r){
+    return (th==='Tous'||r.c4===th)&&(ac==='Tous'||(ac==='À acheter')===(r.c0===true))&&
+      (pa==='Tous'||r.c3===pa)&&(fr==='Tous'||r.c5===fr)&&(!se||String(r.c1).toLowerCase().indexOf(se)>-1);
+  }).sort(function(a,b){return String(a.c4).localeCompare(b.c4)||String(a.c1).localeCompare(b.c1)});
+  countCourses.textContent=list.length+' article(s)';
+  listCourses.innerHTML=list.map(function(r){
+    var cls=r.c3==='Panier Auchan'?'auchan':r.c3==='Panier Leclerc'?'leclerc':'';
+    return '<div class="item"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleCourse('+r.row+',this.checked)">'+
+      '<span class="icon">'+iconFor(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c5)+(r.c6?' · '+esc(r.c6):'')+'</div></div>'+
+      '<div class="side"><select class="'+cls+'" onchange="setPanier('+r.row+',this.value)">'+
+      [['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map(function(p){return '<option value="'+p[0]+'" '+(p[0]===r.c3?'selected':'')+'>'+p[1]+'</option>'}).join('')+'</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('+r.row+')">🗑</button></div></div></div>';
+  }).join('')||'<div class="count">Aucun article</div>';
+
+  var rc=rCat.value,ra=rAcheter.value,rs=rStatut.value,rse=rSearch.value.toLowerCase();
+  var rl=DATA.recettes.filter(function(r){
+    return (rc==='Toutes'||r.c2===rc)&&(ra==='Toutes'||(ra==='À acheter')===(r.c0===true))&&
+      (rs==='Tous'||r.c3===rs)&&(!rse||String(r.c1).toLowerCase().indexOf(rse)>-1);
+  });
+  countRecettes.textContent=rl.length+' recette(s)';
+  listRecettes.innerHTML=rl.map(function(r){
+    return '<div class="item"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleRecette('+r.row+',this.checked)">'+
+      '<span class="icon">'+iconFor(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c6)+'</div></div>'+
+      '<div class="side"><span class="badge '+(r.c3==='Dans le panier'?'danspanier':'')+'" style="text-align:center">'+esc(r.c3)+'</span><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div></div></div>';
+  }).join('')||'<div class="count">Aucune recette</div>';
+}
+function toggleCourse(row,v){
+  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(r)r.c0=v;
+  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).toggleCourse(row,v);
+}
+function setPanier(row,v){
+  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(r)r.c3=v; render();
+  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).setPanier(row,v);
+}
+function toggleRecette(row,v){
+  var r=DATA.recettes.filter(function(x){return x.row===row})[0]; if(r)r.c0=v;
+  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).toggleRecette(row,v);
+}
+function addCourse(){
+  if(!nArticle.value.trim()){msg('Nom de l’article manquant');return}
+  var item={article:nArticle.value.trim(),quantite:nQuantite.value,theme:nTheme.value,frequence:nFreq.value,
+      panier:nPanier.value,recette:nRecette.value,notes:nNotes.value,aAcheter:nAcheter.checked};
+  var runner=google.script.run.withSuccessHandler(function(){msg(editingCourse?'Article modifié':'Article ajouté');cancelEditCourse();load()})
+    .withFailureHandler(function(e){msg('Erreur : '+e.message)});
+  if(editingCourse)runner.updateCourse(editingCourse,item);else runner.addCourse(item);
+}
+function addRecette(){
+  if(!nrNom.value.trim()){msg('Nom de la recette manquant');return}
+  var item={recette:nrNom.value.trim(),categorie:nrCat.value,portions:nrPortions.value,jour:nrJour.value,
+      occasion:nrOccasion.value,ingredients:nrIngredients.value,etapes:nrEtapes.value,aAcheter:nrAcheter.checked};
+  if(editingRecette){var r=DATA.recettes.filter(function(x){return x.row===editingRecette})[0];item.statut=r?r.c3:'Idée';}
+  var runner=google.script.run.withSuccessHandler(function(){msg(editingRecette?'Recette modifiée':'Recette ajoutée');cancelEditRecette();load()})
+    .withFailureHandler(function(e){msg('Erreur : '+e.message)});
+  if(editingRecette)runner.updateRecette(editingRecette,item);else runner.addRecette(item);
+}
+
+function iconFor(r){
+  var n=String(r.c1||'').toLowerCase();
+  var map=[['banane','🍌'],['pomme de terre','🥔'],['pomme','🍎'],['poire','🍐'],['citron','🍋'],['orange','🍊'],['kiwi','🥝'],['avocat','🥑'],['tomate','🍅'],['carotte','🥕'],['concombre','🥒'],['poivron','🫑'],['oignon','🧅'],['ail','🧄'],['champignon','🍄'],['salade','🥬'],['chou','🥬'],['endive','🥬'],['radis','🌱'],['betterave','🫜'],['haricot','🫘'],['petit pois','🫛'],['maïs','🌽'],['fraise','🍓'],['raisin','🍇'],['mangue','🥭'],['ananas','🍍'],['pêche','🍑'],['cerise','🍒'],['pain','🍞'],['baguette','🥖'],['croissant','🥐'],['fromage','🧀'],['raclette','🧀'],['mont d','🧀'],['comté','🧀'],['chèvre','🧀'],['lait','🥛'],['yaourt','🥛'],['crème','🥛'],['beurre','🧈'],['œuf','🥚'],['oeuf','🥚'],['poulet','🍗'],['viande','🥩'],['bœuf','🥩'],['porc','🥓'],['jambon','🍖'],['saucisson','🍖'],['charcuterie','🍖'],['lardon','🥓'],['saumon','🐟'],['poisson','🐟'],['merlu','🐟'],['crevette','🦐'],['thon','🐟'],['pâte','🍝'],['tagliatelle','🍝'],['tortellini','🍝'],['gnocchi','🍝'],['riz','🍚'],['pizza','🍕'],['farine','🌾'],['sucre','🍬'],['chocolat','🍫'],['café','☕'],['thé','🍵'],['vin','🍷'],['bière','🍺'],['jus','🧃'],['coca','🥤'],['soda','🥤'],['eau','💧'],['huile','🫒'],['vinaigre','🍶'],['moutarde','🌭'],['mayonnaise','🥚'],['ketchup','🍅'],['sauce','🥫'],['cornichon','🥒'],['noix','🌰'],['amande','🌰'],['cajou','🌰'],['houmous','🥣'],['tzatziki','🥣'],['ktipiti','🥣'],['cracker','🍪'],['biscuit','🍪'],['glace','🍦'],['magnum','🍦'],['céréales','🥣'],['confiture','🍓'],['miel','🍯'],['éponge','🧽'],['vaisselle','🧴'],['savon','🧼'],['shampooing','🧴'],['dentifrice','🪥'],['papier','🧻'],['mouchoir','🤧'],['surgelé','🧊'],['frite','🍟']];
+  for(var i=0;i<map.length;i++){if(n.indexOf(map[i][0])>-1)return map[i][1];}
+  var theme={'Fruits et légumes':'🥦','Viandes et poissons':'🍖','Crèmerie et œufs':'🧀','Boulangerie':'🥖','Épicerie salée':'🥫','Épicerie sucrée':'🍪','Boissons':'🥤','Surgelés':'🧊','Apéro':'🥨','Hygiène et maison':'🧴','Autre':'🛒'};
+  return theme[r.c4]||'🛒';
+}
+function iconRecette(r){
+  var cat={'Entrée':'🥗','Plat':'🍽️','Dessert':'🍰','Boisson':'🥤'};
+  return cat[r.c2]||'🍽️';
+}
+
+
+var editingCourse=null,editingRecette=null,deleteTarget=null;
+function field(id,label,value,wide){
+  return '<label class="'+(wide?'wide':'')+'" style="font-size:13px;color:#5a6b5a">'+label+
+    '<input id="'+id+'" value="'+esc(value||'')+'" style="margin-top:4px"></label>';
+}
+function selectField(id,label,options,value){
+  return '<label style="font-size:13px;color:#5a6b5a">'+label+'<select id="'+id+'" style="margin-top:4px">'+
+    options.map(function(o){return '<option '+(o===value?'selected':'')+'>'+esc(o)+'</option>'}).join('')+'</select></label>';
+}
+function checkField(id,label,checked){
+  return '<label style="align-self:end;padding-bottom:10px"><input type="checkbox" id="'+id+'" '+(checked?'checked':'')+' style="width:auto"> '+label+'</label>';
+}
+function openEdit(){editOverlay.style.display='flex'}
+function closeEdit(){editOverlay.style.display='none';editingCourse=null;editingRecette=null}
+function editCourse(row){
+  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
+  editingCourse=row;editingRecette=null;
+  editTitle.textContent='Modifier l’article';
+  editFields.innerHTML=
+    field('eArticle','Article *',r.c1,true)+
+    field('eQuantite','Quantité',r.c2)+
+    selectField('eTheme','Thème',DATA.themes,r.c4)+
+    selectField('eFreq','Fréquence',['Non définie','Récurrent','Rare'],r.c5)+
+    selectField('ePanier','Panier',['Vide','Panier Auchan','Panier Leclerc'],r.c3)+
+    field('eRecette','Recette liée',r.c6)+
+    checkField('eAcheter','À acheter',r.c0===true)+
+    field('eNotes','Notes',r.c7,true);
+  openEdit();
+}
+function editRecette(row){
+  var r=DATA.recettes.filter(function(x){return x.row===row})[0]; if(!r)return;
+  editingRecette=row;editingCourse=null;
+  editTitle.textContent='Modifier la recette';
+  editFields.innerHTML=
+    field('eNom','Recette *',r.c1,true)+
+    selectField('eCat','Catégorie',['Entrée','Plat','Dessert','Boisson'],r.c2)+
+    field('ePortions','Portions',r.c6)+
+    '<label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="eJour" type="date" value="'+esc(r.c4||'')+'" style="margin-top:4px"></label>'+
+    field('eOccasion','Occasion',r.c5)+
+    '<label class="wide" style="font-size:13px;color:#5a6b5a">Ingrédients<textarea id="eIngredients" rows="3" style="margin-top:4px">'+esc(r.c7||'')+'</textarea></label>'+
+    '<label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="eEtapes" rows="3" style="margin-top:4px">'+esc(r.c8||'')+'</textarea></label>'+
+    checkField('eAcheter','À acheter',r.c0===true);
+  openEdit();
+}
+function saveEdit(){
+  if(editingCourse){
+    if(!eArticle.value.trim()){msg('Nom de l’article manquant');return}
+    var item={article:eArticle.value.trim(),quantite:eQuantite.value,theme:eTheme.value,frequence:eFreq.value,
+      panier:ePanier.value,recette:eRecette.value,notes:eNotes.value,aAcheter:eAcheter.checked};
+    google.script.run.withSuccessHandler(function(){msg('Article modifié');closeEdit();load()})
+      .withFailureHandler(function(e){msg('Erreur : '+e.message)}).updateCourse(editingCourse,item);
+  } else if(editingRecette){
+    if(!eNom.value.trim()){msg('Nom de la recette manquant');return}
+    var r=DATA.recettes.filter(function(x){return x.row===editingRecette})[0];
+    var item2={recette:eNom.value.trim(),categorie:eCat.value,portions:ePortions.value,jour:eJour.value,
+      occasion:eOccasion.value,ingredients:eIngredients.value,etapes:eEtapes.value,aAcheter:eAcheter.checked,
+      statut:r?r.c3:'Idée'};
+    google.script.run.withSuccessHandler(function(){msg('Recette modifiée');closeEdit();load()})
+      .withFailureHandler(function(e){msg('Erreur : '+e.message)}).updateRecette(editingRecette,item2);
+  }
+}
+function askDeleteCourse(row){
+  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
+  deleteTarget={type:'course',row:row};
+  confirmTitle.textContent='Supprimer cet article ?';
+  confirmText.textContent='« '+r.c1+' » sera définitivement retiré de la liste de courses.';
+  confirmOverlay.style.display='flex';
+}
+function askDeleteRecette(row){
+  var r=DATA.recettes.filter(function(x){return x.row===row})[0]; if(!r)return;
+  deleteTarget={type:'recette',row:row};
+  confirmTitle.textContent='Supprimer cette recette ?';
+  confirmText.textContent='« '+r.c1+' » sera définitivement retirée des recettes. Ses ingrédients restent dans la liste de courses.';
+  confirmOverlay.style.display='flex';
+}
+function closeConfirm(){confirmOverlay.style.display='none';deleteTarget=null}
+function doDelete(){
+  if(!deleteTarget)return;
+  var t=deleteTarget; closeConfirm();
+  var runner=google.script.run.withSuccessHandler(function(){msg(t.type==='course'?'Article supprimé':'Recette supprimée');load()})
+    .withFailureHandler(function(e){msg('Erreur : '+e.message);load()});
+  if(t.type==='course')runner.deleteCourse(t.row);else runner.deleteRecette(t.row);
+}
+function cancelEditCourse(){}
+function cancelEditRecette(){}
+
+load();
+</script>
+</body>
+</html>
