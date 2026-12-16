@@ -30,6 +30,18 @@
   .add button{width:100%;margin-top:10px;padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:17px;font-weight:700}
   #msg{padding:0 12px 16px;color:#28511f;font-weight:600}
   .count{padding:0 12px 8px;color:#5a6b5a}
+  .sticky{position:sticky;top:0;background:#f4f7f4;z-index:20;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+  header{display:flex;justify-content:space-between;align-items:center}
+  #toggleFilters{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer}
+  .flabel{padding:10px 12px 4px;font-size:12px;font-weight:700;color:#5a6b5a;text-transform:uppercase;letter-spacing:.04em}
+  .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 4px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer}
+  .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
+  .chip.auchan.on{background:#e07b1f;border-color:#e07b1f}
+  .chip.leclerc.on{background:#2f6fd0;border-color:#2f6fd0}
+  .searchwrap{padding:8px 12px 10px}
+  #filterSummary{display:none;padding:8px 12px 10px;font-size:13px;color:#28511f;font-weight:600}
   .delbtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #e3b3b3;border-radius:9px;background:#fdeeee;font-size:17px;line-height:1}
   .overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;align-items:flex-end;justify-content:center}
   .sheet{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px;box-sizing:border-box}
@@ -42,21 +54,35 @@
 </style>
 </head>
 <body>
-<header><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses — Famille Bueno</header>
+<div class="sticky">
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses — Famille Bueno</span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
 <div class="tabs">
   <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
   <button id="tabRecettes" onclick="show('recettes')">Recettes</button>
 </div>
 
 <div id="viewCourses">
-  <div class="filters">
-    <select id="fTheme" onchange="render()"></select>
-    <select id="fAcheter" onchange="render()"><option>Tous</option><option>À acheter</option><option>Pas à acheter</option></select>
-    <select id="fPanier" onchange="render()"><option>Tous</option><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select>
-    <select id="fFreq" onchange="render()"><option>Tous</option><option>Non définie</option><option>Récurrent</option><option>Rare</option></select>
-    <input id="fSearch" class="wide" placeholder="Rechercher un article…" oninput="render()">
+  <div class="filterzone" id="filtersCourses">
+    <div class="flabel">Rayon</div><div class="chips" id="chipsRayon"></div>
+    <div class="flabel">À acheter</div><div class="chips" id="chipsAcheter"></div>
+    <div class="flabel">Panier</div><div class="chips" id="chipsPanier"></div>
+    <div class="flabel">Fréquence</div><div class="chips" id="chipsFreq"></div>
+    <div class="searchwrap"><input id="fSearch" placeholder="Rechercher un article…" oninput="render()"></div>
   </div>
-  <div class="count" id="countCourses"></div>
+  <div id="filterSummary"></div>
+</div>
+
+<div id="viewRecettes" style="display:none">
+  <div class="filterzone" id="filtersRecettes">
+    <div class="flabel">Catégorie</div><div class="chips" id="chipsCat"></div>
+    <div class="flabel">À acheter</div><div class="chips" id="chipsRAcheter"></div>
+    <div class="flabel">Statut</div><div class="chips" id="chipsStatut"></div>
+    <div class="searchwrap"><input id="rSearch" placeholder="Rechercher une recette…" oninput="render()"></div>
+  </div>
+</div>
+</div>
+
+<div id="viewCoursesBody"><div class="count" id="countCourses"></div>
   <div id="listCourses"></div>
   <div class="add">
     <h2 id="courseFormTitle">Nouvel article</h2>
@@ -74,14 +100,7 @@
   </div>
 </div>
 
-<div id="viewRecettes" style="display:none">
-  <div class="filters">
-    <select id="rCat" onchange="render()"><option>Toutes</option><option>Entrée</option><option>Plat</option><option>Dessert</option><option>Boisson</option></select>
-    <select id="rAcheter" onchange="render()"><option>Toutes</option><option>À acheter</option><option>Pas à acheter</option></select>
-    <select id="rStatut" onchange="render()"><option>Tous</option><option>Idée</option><option>Dans le panier</option></select>
-    <input id="rSearch" placeholder="Rechercher…" oninput="render()">
-  </div>
-  <div class="count" id="countRecettes"></div>
+<div id="viewRecettesBody" style="display:none"><div class="count" id="countRecettes"></div>
   <div id="listRecettes"></div>
   <div class="add">
     <h2 id="recetteFormTitle">Nouvelle recette</h2>
@@ -120,22 +139,60 @@ function msg(t){document.getElementById('msg').textContent=t}
 function show(v){
   document.getElementById('viewCourses').style.display=v==='courses'?'':'none';
   document.getElementById('viewRecettes').style.display=v==='recettes'?'':'none';
+  document.getElementById('viewCoursesBody').style.display=v==='courses'?'':'none';
+  document.getElementById('viewRecettesBody').style.display=v==='recettes'?'':'none';
+  updateSummary();
   document.getElementById('tabCourses').className=v==='courses'?'on':'';
   document.getElementById('tabRecettes').className=v==='recettes'?'on':'';
 }
+var F={rayon:'Tous',acheter:'Toutes',panier:'Tous',freq:'Toutes',cat:'Toutes',racherter:'Toutes',statut:'Tous'};
+var filtersOpen=true;
+function foldFilters(){
+  filtersOpen=!filtersOpen;
+  document.getElementById('filtersCourses').style.display=filtersOpen?'':'none';
+  document.getElementById('filtersRecettes').style.display=filtersOpen?'':'none';
+  document.getElementById('toggleFilters').textContent=filtersOpen?'Filtres ▴':'Filtres ▾';
+  updateSummary();
+}
+function updateSummary(){
+  var el=document.getElementById('filterSummary');
+  if(filtersOpen){el.style.display='none';return}
+  var courses=document.getElementById('viewCourses').style.display!=='none';
+  el.textContent=courses?
+    'Rayon : '+F.rayon+' · À acheter : '+F.acheter+' · Panier : '+F.panier+' · Fréquence : '+F.freq:
+    'Catégorie : '+F.cat+' · À acheter : '+F.racherter+' · Statut : '+F.statut;
+  el.style.display='block';
+}
+function chipRow(id,key,values,labels){
+  document.getElementById(id).innerHTML=values.map(function(v,i){
+    var cls='chip'+(F[key]===v?' on':'')+(v==='Panier Auchan'?' auchan':'')+(v==='Panier Leclerc'?' leclerc':'');
+    return '<button class="'+cls+'" onclick="pickChip(\''+key+'\',\''+v.replace(/'/g,"\\'")+'\')">'+esc(labels?labels[i]:v)+'</button>';
+  }).join('');
+}
+function pickChip(key,v){F[key]=v;buildChips();render();updateSummary()}
+function buildChips(){
+  var icons={'Fruits et légumes':'🥦 ','Viandes et poissons':'🍖 ','Crèmerie et œufs':'🧀 ','Boulangerie':'🥖 ','Épicerie salée':'🥫 ','Épicerie sucrée':'🍪 ','Boissons':'🥤 ','Surgelés':'🧊 ','Apéro':'🥨 ','Hygiène et maison':'🧴 ','Autre':'🛒 '};
+  chipRow('chipsRayon','rayon',['Tous'].concat(DATA.themes),['Tous'].concat(DATA.themes.map(function(t){return (icons[t]||'')+t})));
+  chipRow('chipsAcheter','acheter',['Toutes','Oui','Non']);
+  chipRow('chipsPanier','panier',['Tous','Vide','Panier Auchan','Panier Leclerc'],['Tous','Vide','Auchan','Leclerc']);
+  chipRow('chipsFreq','freq',['Toutes','Non définie','Récurrent','Rare']);
+  chipRow('chipsCat','cat',['Toutes','Entrée','Plat','Dessert','Boisson'],['Toutes','🥗 Entrée','🍽️ Plat','🍰 Dessert','🥤 Boisson']);
+  chipRow('chipsRAcheter','racherter',['Toutes','Oui','Non']);
+  chipRow('chipsStatut','statut',['Tous','Idée','Dans le panier']);
+}
+
 function load(){
   google.script.run.withSuccessHandler(function(d){
     DATA=d;
-    var opts='<option>Tous</option>'+d.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
-    document.getElementById('fTheme').innerHTML=opts;
+    buildChips();
     document.getElementById('nTheme').innerHTML=d.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
     render();
   }).withFailureHandler(function(e){msg('Erreur : '+e.message)}).getData();
 }
 function render(){
-  var th=fTheme.value,ac=fAcheter.value,pa=fPanier.value,fr=fFreq.value,se=fSearch.value.toLowerCase();
+  var th=F.rayon,ac=F.acheter,pa=F.panier,fr=F.freq,se=fSearch.value.toLowerCase();
   var list=DATA.courses.filter(function(r){
-    return (th==='Tous'||r.c4===th)&&(ac==='Tous'||(ac==='À acheter')===(r.c0===true))&&
+    return (th==='Tous'||r.c4===th)&&(ac==='Toutes'||(ac==='Oui')===(r.c0===true))&&
       (pa==='Tous'||r.c3===pa)&&(fr==='Tous'||r.c5===fr)&&(!se||String(r.c1).toLowerCase().indexOf(se)>-1);
   }).sort(function(a,b){return String(a.c4).localeCompare(b.c4)||String(a.c1).localeCompare(b.c1)});
   countCourses.textContent=list.length+' article(s)';
@@ -147,9 +204,9 @@ function render(){
       [['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map(function(p){return '<option value="'+p[0]+'" '+(p[0]===r.c3?'selected':'')+'>'+p[1]+'</option>'}).join('')+'</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('+r.row+')">🗑</button></div></div></div>';
   }).join('')||'<div class="count">Aucun article</div>';
 
-  var rc=rCat.value,ra=rAcheter.value,rs=rStatut.value,rse=rSearch.value.toLowerCase();
+  var rc=F.cat,ra=F.racherter,rs=F.statut,rse=rSearch.value.toLowerCase();
   var rl=DATA.recettes.filter(function(r){
-    return (rc==='Toutes'||r.c2===rc)&&(ra==='Toutes'||(ra==='À acheter')===(r.c0===true))&&
+    return (rc==='Toutes'||r.c2===rc)&&(ra==='Toutes'||(ra==='Oui')===(r.c0===true))&&
       (rs==='Tous'||r.c3===rs)&&(!rse||String(r.c1).toLowerCase().indexOf(rse)>-1);
   });
   countRecettes.textContent=rl.length+' recette(s)';
