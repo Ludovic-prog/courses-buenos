@@ -10,9 +10,18 @@ function checkUser_() {
   return email;
 }
 function ss_() { return SpreadsheetApp.openById(SPREADSHEET_ID); }
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('Courses — Famille Bueno')
+function doGet(e) {
+  var invite = e && e.parameter && e.parameter.mode === 'invite';
+  var output;
+  if (invite) {
+    var template = HtmlService.createTemplateFromFile('Invite');
+    template.initialCode = String((e.parameter && e.parameter.code) || '').replace(/[^A-Za-z0-9]/g, '');
+    output = template.evaluate();
+  } else {
+    output = HtmlService.createHtmlOutputFromFile('Index');
+  }
+  return output
+    .setTitle(invite ? 'Liste partagée — Courses Bueno' : 'Courses — Famille Bueno')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -37,7 +46,8 @@ function getData() {
     }
     return out;
   }
-  return { courses: rows('Courses', 9), recettes: rows('Recettes', 10), themes: THEMES };
+  return { courses: rows('Courses', 9), recettes: rows('Recettes', 10), themes: THEMES,
+    events: readEventsRaw_().map(publicEvent_), eventItems: readItemsRaw_() };
 }
 function setNb(row, nb) {
   checkUser_();
@@ -136,4 +146,345 @@ function deleteRecette(row) {
   if (!row || row < 2) throw new Error('Ligne invalide');
   ss_().getSheetByName('Recettes').deleteRow(row);
   return row;
+}
+
+// ---------- Événements (issues 6 et 7) ----------
+var GUEST_URL = ''; // À remplir après création du déploiement invité (URL /exec du second déploiement).
+function who_(email) {
+  return email === 'marjoriechapuy@gmail.com' ? 'Marjorie' : email === 'bueno.milo@gmail.com' ? 'Milo' :
+    email === 'mathis.bueno@gmail.com' ? 'Mathis' : 'Ludovic';
+}
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+function eventsSheet_() { return ss_().getSheetByName('Événements'); }
+function itemsSheet_() { return ss_().getSheetByName('Articles événements'); }
+function norm_(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
+function validRayon_(r) { return THEMES.indexOf(r) > -1 ? r : 'Autre'; }
+function fmtDate_(v) {
+  return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'yyyy-MM-dd HH:mm') : (v || '');
+}
+// Les validations case à cocher remplissent les lignes vides en FALSE :
+// on cherche la dernière ligne réelle en lisant les colonnes d'identification.
+function nextRow_(sh) {
+  var max = sh.getMaxRows();
+  var vals = sh.getRange(1, 1, max, 2).getValues();
+  var last = 1;
+  for (var i = 1; i < vals.length; i++) {
+    if (vals[i][0] !== '' && vals[i][0] !== null) last = i + 1;
+  }
+  return last + 1;
+}
+function readEventsRaw_() {
+  var sh = eventsSheet_();
+  var vals = sh.getRange(2, 1, sh.getMaxRows() - 1, 7).getValues();
+  var out = [];
+  for (var i = 0; i < vals.length; i++) {
+    if (!vals[i][0]) continue;
+    out.push({ row: i + 2, id: String(vals[i][0]), name: vals[i][1], created: vals[i][2],
+      createdBy: vals[i][3], codeHash: vals[i][4] || '', expiration: vals[i][5],
+      partageActif: vals[i][6] === true });
+  }
+  return out;
+}
+function publicEvent_(e) {
+  // Ne jamais exposer le code haché.
+  return { row: e.row, id: e.id, name: e.name, created: fmtDate_(e.created),
+    createdBy: e.createdBy, partageActif: e.partageActif, expiration: fmtDate_(e.expiration) };
+}
+function readItemsRaw_() {
+  var sh = itemsSheet_();
+  var vals = sh.getRange(2, 1, sh.getMaxRows() - 1, 7).getValues();
+  var out = [];
+  for (var i = 0; i < vals.length; i++) {
+    if (!vals[i][0] || !vals[i][1]) continue;
+    out.push({ row: i + 2, eventId: String(vals[i][0]), name: vals[i][1], rayon: vals[i][2],
+      quantite: Number(vals[i][3]) || 1, achete: vals[i][4] === true,
+      ajoutePar: vals[i][5], modifiePar: vals[i][6] });
+  }
+  return out;
+}
+function formatEventRow_(sh, row) {
+  sh.getRange(row, 7).setDataValidation(checkbox_());
+  sh.getRange(row, 3).setNumberFormat('dd/mm/yyyy hh:mm');
+  sh.getRange(row, 6).setNumberFormat('dd/mm/yyyy hh:mm');
+}
+function formatItemRow_(sh, row) {
+  sh.getRange(row, 3).setDataValidation(list_(THEMES));
+  sh.getRange(row, 5).setDataValidation(checkbox_());
+}
+function findEvent_(id) {
+  var evs = readEventsRaw_();
+  for (var i = 0; i < evs.length; i++) if (evs[i].id === String(id)) return evs[i];
+  throw new Error('Événement introuvable');
+}
+function appendItem_(eventId, name, rayon, quantite, achete, ajoutePar, modifiePar) {
+  var sh = itemsSheet_();
+  var row = nextRow_(sh);
+  sh.getRange(row, 1, 1, 7).setValues([[eventId, name, validRayon_(rayon),
+    Math.max(1, Math.round(Number(quantite) || 1)), achete === true, ajoutePar || '', modifiePar || '']]);
+  formatItemRow_(sh, row);
+  return row;
+}
+function itemExists_(items, eventId, name, rayon) {
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].eventId === String(eventId) && norm_(items[i].name) === norm_(name) &&
+        items[i].rayon === validRayon_(rayon)) return true;
+  }
+  return false;
+}
+function createEvent(name) {
+  var email = checkUser_();
+  name = String(name || '').trim();
+  if (!name) throw new Error('Nom de l’événement manquant');
+  return withLock_(function() {
+    var sh = eventsSheet_();
+    var row = nextRow_(sh);
+    var id = Utilities.getUuid();
+    sh.getRange(row, 1, 1, 7).setValues([[id, name, new Date(), who_(email), '', '', false]]);
+    formatEventRow_(sh, row);
+    return publicEvent_(findEvent_(id));
+  });
+}
+function renameEvent(id, name) {
+  checkUser_();
+  name = String(name || '').trim();
+  if (!name) throw new Error('Nom de l’événement manquant');
+  return withLock_(function() {
+    var e = findEvent_(id);
+    eventsSheet_().getRange(e.row, 2).setValue(name);
+    return true;
+  });
+}
+function duplicateEvent(id) {
+  var email = checkUser_();
+  return withLock_(function() {
+    var src = findEvent_(id);
+    var sh = eventsSheet_();
+    var row = nextRow_(sh);
+    var newId = Utilities.getUuid();
+    sh.getRange(row, 1, 1, 7).setValues([[newId, src.name + ' (copie)', new Date(), who_(email), '', '', false]]);
+    formatEventRow_(sh, row);
+    var items = readItemsRaw_();
+    items.forEach(function(it) {
+      if (it.eventId === src.id) {
+        appendItem_(newId, it.name, it.rayon, it.quantite, false, who_(email), '');
+      }
+    });
+    return publicEvent_(findEvent_(newId));
+  });
+}
+function deleteEvent(id) {
+  checkUser_();
+  return withLock_(function() {
+    var e = findEvent_(id);
+    var items = readItemsRaw_().filter(function(it) { return it.eventId === e.id; })
+      .sort(function(a, b) { return b.row - a.row; });
+    var ish = itemsSheet_();
+    items.forEach(function(it) { ish.deleteRow(it.row); });
+    eventsSheet_().deleteRow(e.row);
+    return true;
+  });
+}
+function addEventItem(eventId, name, rayon) {
+  var email = checkUser_();
+  name = String(name || '').trim();
+  if (!name) throw new Error('Nom de l’article manquant');
+  return withLock_(function() {
+    var e = findEvent_(eventId);
+    if (itemExists_(readItemsRaw_(), e.id, name, rayon)) return { added: false };
+    var row = appendItem_(e.id, name, rayon, 1, false, who_(email), '');
+    return { added: true, row: row };
+  });
+}
+function updateEventItemFields_(row, fields, auteur) {
+  if (!row || row < 2) throw new Error('Ligne invalide');
+  var sh = itemsSheet_();
+  var vals = sh.getRange(row, 1, 1, 7).getValues()[0];
+  if (!vals[0] || !vals[1]) throw new Error('Article introuvable');
+  if (fields.name !== undefined) {
+    var n = String(fields.name || '').trim();
+    if (!n) throw new Error('Nom de l’article manquant');
+    vals[1] = n;
+  }
+  if (fields.rayon !== undefined) vals[2] = validRayon_(fields.rayon);
+  if (fields.quantite !== undefined) vals[3] = Math.max(1, Math.round(Number(fields.quantite) || 1));
+  if (fields.achete !== undefined) vals[4] = fields.achete === true;
+  vals[6] = auteur;
+  sh.getRange(row, 1, 1, 7).setValues([vals]);
+  formatItemRow_(sh, row);
+  return { row: row, eventId: String(vals[0]) };
+}
+function updateEventItem(row, fields) {
+  var email = checkUser_();
+  return withLock_(function() { return updateEventItemFields_(row, fields || {}, who_(email)); });
+}
+function deleteEventItem(row) {
+  checkUser_();
+  if (!row || row < 2) throw new Error('Ligne invalide');
+  return withLock_(function() { itemsSheet_().deleteRow(row); return true; });
+}
+function copyCoursesToEvent(courseRows, eventId) {
+  var email = checkUser_();
+  return withLock_(function() {
+    var e = findEvent_(eventId);
+    var sh = ss_().getSheetByName('Courses');
+    var items = readItemsRaw_();
+    var added = 0;
+    (courseRows || []).forEach(function(r) {
+      if (!r || r < 2) return;
+      var vals = sh.getRange(r, 1, 1, 9).getValues()[0];
+      var name = String(vals[1] || '').trim();
+      if (!name) return;
+      var rayon = validRayon_(vals[4]);
+      if (itemExists_(items, e.id, name, rayon)) return;
+      appendItem_(e.id, name, rayon, 1, false, who_(email), '');
+      items.push({ eventId: e.id, name: name, rayon: rayon });
+      added++;
+    });
+    return { added: added, eventId: e.id };
+  });
+}
+function copyEventItems(itemRows, destEventId) {
+  var email = checkUser_();
+  return withLock_(function() {
+    var dest = findEvent_(destEventId);
+    var items = readItemsRaw_();
+    var byRow = {};
+    items.forEach(function(it) { byRow[it.row] = it; });
+    var added = 0;
+    (itemRows || []).forEach(function(r) {
+      var it = byRow[r];
+      if (!it || it.eventId === dest.id) return;
+      if (itemExists_(items, dest.id, it.name, it.rayon)) return;
+      appendItem_(dest.id, it.name, it.rayon, it.quantite, false, who_(email), '');
+      items.push({ eventId: dest.id, name: it.name, rayon: it.rayon });
+      added++;
+    });
+    return { added: added, eventId: dest.id };
+  });
+}
+function hashCode_(code, eventId) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+    String(eventId) + ':' + String(code).trim().toUpperCase(), Utilities.Charset.UTF_8);
+  return bytes.map(function(b) {
+    var v = (b + 256) % 256;
+    return (v < 16 ? '0' : '') + v.toString(16);
+  }).join('');
+}
+function shareEvent(eventId) {
+  checkUser_();
+  return withLock_(function() {
+    var e = findEvent_(eventId);
+    var alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sans I, L, O, 0, 1
+    var seed = Utilities.getUuid().replace(/-/g, '');
+    var code = '';
+    for (var i = 0; i < 10; i++) {
+      code += alphabet.charAt(parseInt(seed.substr(i * 3, 3), 16) % alphabet.length);
+    }
+    var expiration = new Date(Date.now() + 30 * 24 * 3600 * 1000);
+    var sh = eventsSheet_();
+    sh.getRange(e.row, 5).setValue(hashCode_(code, e.id));
+    sh.getRange(e.row, 6).setValue(expiration);
+    sh.getRange(e.row, 7).setValue(true);
+    formatEventRow_(sh, e.row);
+    return { code: code, expiration: fmtDate_(expiration),
+      guestUrl: GUEST_URL ? GUEST_URL + '?mode=invite&code=' + code : '' };
+  });
+}
+function revokeShare(eventId) {
+  checkUser_();
+  return withLock_(function() {
+    var e = findEvent_(eventId);
+    var sh = eventsSheet_();
+    sh.getRange(e.row, 5).setValue('');
+    sh.getRange(e.row, 6).setValue('');
+    sh.getRange(e.row, 7).setValue(false);
+    return true;
+  });
+}
+// ---------- Invités (issue 7) : aucun checkUser_, code seul ----------
+function guestFailKey_(code) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+    'guest:' + String(code).trim().toUpperCase(), Utilities.Charset.UTF_8);
+  return 'guestfail_' + bytes.map(function(b) {
+    var v = (b + 256) % 256;
+    return (v < 16 ? '0' : '') + v.toString(16);
+  }).join('');
+}
+function resolveGuestEvent_(code) {
+  code = String(code || '').trim().toUpperCase();
+  if (!code) throw new Error('Code manquant');
+  var props = PropertiesService.getScriptProperties();
+  var key = guestFailKey_(code);
+  var state = null;
+  try { state = JSON.parse(props.getProperty(key) || 'null'); } catch (err) { state = null; }
+  if (state && state.until && state.until > Date.now()) {
+    throw new Error('Trop de tentatives, réessaie dans quelques minutes');
+  }
+  var evs = readEventsRaw_();
+  for (var i = 0; i < evs.length; i++) {
+    var e = evs[i];
+    if (!e.partageActif || !e.codeHash) continue;
+    if (e.expiration instanceof Date && e.expiration.getTime() < Date.now()) continue;
+    if (hashCode_(code, e.id) === e.codeHash) {
+      props.deleteProperty(key);
+      return e;
+    }
+  }
+  var n = (state && state.n ? state.n : 0) + 1;
+  props.setProperty(key, JSON.stringify({ n: n, until: n >= 10 ? Date.now() + 10 * 60 * 1000 : 0 }));
+  throw new Error('Code invalide ou expiré');
+}
+function requirePrenom_(prenom) {
+  prenom = String(prenom || '').trim();
+  if (!prenom) throw new Error('Prénom obligatoire');
+  return prenom;
+}
+function guestData_(e) {
+  return { event: { id: e.id, name: e.name, expiration: fmtDate_(e.expiration) },
+    items: readItemsRaw_().filter(function(it) { return it.eventId === e.id; }),
+    themes: THEMES };
+}
+function guestGet(code) {
+  return guestData_(resolveGuestEvent_(code));
+}
+function guestAdd(code, prenom, name, rayon) {
+  prenom = requirePrenom_(prenom);
+  name = String(name || '').trim();
+  if (!name) throw new Error('Nom de l’article manquant');
+  return withLock_(function() {
+    var e = resolveGuestEvent_(code);
+    if (!itemExists_(readItemsRaw_(), e.id, name, rayon)) {
+      appendItem_(e.id, name, rayon, 1, false, prenom, '');
+    }
+    return guestData_(e);
+  });
+}
+function guestItemRow_(e, row) {
+  var items = readItemsRaw_();
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].row === row && items[i].eventId === e.id) return items[i];
+  }
+  throw new Error('Article introuvable dans cet événement');
+}
+function guestUpdate(code, prenom, row, fields) {
+  prenom = requirePrenom_(prenom);
+  return withLock_(function() {
+    var e = resolveGuestEvent_(code);
+    guestItemRow_(e, row);
+    updateEventItemFields_(row, fields || {}, prenom);
+    return guestData_(e);
+  });
+}
+function guestDelete(code, prenom, row) {
+  requirePrenom_(prenom);
+  return withLock_(function() {
+    var e = resolveGuestEvent_(code);
+    guestItemRow_(e, row);
+    itemsSheet_().deleteRow(row);
+    return guestData_(e);
+  });
 }

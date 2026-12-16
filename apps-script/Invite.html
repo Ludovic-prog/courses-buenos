@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
+  header{background:#28511f;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;position:sticky;top:0;z-index:20}
+  .subhead{padding:10px 12px 0;color:#5a6b5a;font-size:13px}
+  select,input,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #b9cbb9;border-radius:10px;font-size:16px;background:#fff}
+  .gate{margin:16px 12px;background:#fff;border-radius:12px;padding:16px}
+  .gate h2{margin:0 0 8px;font-size:17px}
+  .gate label{display:block;font-size:13px;color:#5a6b5a;margin-top:10px}
+  .gate input{margin-top:4px}
+  .gate button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:17px;font-weight:700;cursor:pointer}
+  .quick{display:flex;gap:6px;padding:8px 12px}
+  .quick input{flex:1;min-width:0}
+  .quick select{width:132px;flex:none;padding:10px 6px;font-size:14px}
+  .quick button{flex:none;width:46px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:22px;font-weight:700;cursor:pointer}
+  .flabel{padding:10px 12px 4px;font-size:12px;font-weight:700;color:#5a6b5a;text-transform:uppercase;letter-spacing:.04em}
+  .rayonhead{padding:12px 12px 6px;font-weight:800;color:#28511f}
+  .item{display:flex;gap:10px;align-items:center;background:#fff;margin:0 12px 8px;padding:12px;border-radius:12px}
+  .item input[type=checkbox]{width:26px;height:26px;flex:none}
+  .grow{flex:1;min-width:0}
+  .name{font-weight:600;cursor:text}
+  .sub{color:#5a6b5a;font-size:13px}
+  .nameInput{padding:8px;border:2px solid #28511f;border-radius:8px;font-size:15px;font-weight:600}
+  .hstep{flex:none;display:flex;align-items:center;gap:2px;background:#28511f;border-radius:12px;padding:3px}
+  .hstep button{width:32px;height:36px;border:0;border-radius:8px;background:rgba(255,255,255,.16);color:#fff;font-size:17px;font-weight:700;cursor:pointer;line-height:1}
+  .hstep .n{min-width:26px;text-align:center;color:#fff;font-weight:800;font-size:15px}
+  .editbtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #b9cbb9;border-radius:9px;background:#eef4ee;font-size:18px;line-height:1;cursor:pointer}
+  .delbtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #e3b3b3;border-radius:9px;background:#fdeeee;font-size:17px;line-height:1;cursor:pointer}
+  .extractbtn{margin:4px 12px 14px;width:calc(100% - 24px);padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+  .count{padding:0 12px 8px;color:#5a6b5a}
+  #msg{padding:0 12px 16px;color:#c62828;font-weight:600}
+  .overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;align-items:flex-end;justify-content:center}
+  .sheet{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px;box-sizing:border-box}
+  .sheet h2{margin:0 0 12px;font-size:18px}
+  .sheet button{width:100%;margin-top:10px;padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:17px;font-weight:700;cursor:pointer}
+  .sheet button.grey{background:#8a9a8a}
+  .sheet button.danger{background:#c62828}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
+  .chip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer}
+  .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
+  @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
+</style>
+</head>
+<body>
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span></header>
+
+<div class="gate" id="gate">
+  <h2>Bienvenue !</h2>
+  <div>Donne ton prénom et le code reçu pour accéder à la liste partagée.</div>
+  <label>Ton prénom *
+    <input id="prenom" placeholder="Prénom" autocomplete="given-name">
+  </label>
+  <label>Code d'accès *
+    <input id="code" placeholder="Code" autocapitalize="characters">
+  </label>
+  <button onclick="enter()">Voir la liste</button>
+</div>
+
+<div id="main" style="display:none">
+  <div class="subhead" id="hello"></div>
+  <div class="flabel">Ajout rapide</div>
+  <div class="quick">
+    <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
+    <select id="qRayon"></select>
+    <button onclick="quickAdd()">+</button>
+  </div>
+  <div id="list"></div>
+  <button class="extractbtn" onclick="extract()">Extraire la liste par rayon</button>
+</div>
+<div id="msg"></div>
+
+<div class="overlay" id="editOverlay"><div class="sheet">
+  <h2>Modifier l'article</h2>
+  <div class="flabel" style="padding-left:0">Nom</div>
+  <input id="editName">
+  <div class="flabel" style="padding-left:0">Rayon</div>
+  <div class="chips" id="editRayons"></div>
+  <button onclick="saveEdit()">Enregistrer</button>
+  <button class="grey" onclick="closeEdit()">Annuler</button>
+</div></div>
+<div class="overlay" id="confirmOverlay"><div class="sheet">
+  <h2>Supprimer cet article ?</h2>
+  <div id="confirmText"></div>
+  <button class="danger" onclick="doDelete()">Supprimer</button>
+  <button class="grey" onclick="closeConfirm()">Annuler</button>
+</div></div>
+<div class="overlay" id="extractOverlay"><div class="sheet">
+  <h2>Liste par rayon</h2>
+  <textarea id="extractText" rows="14" readonly></textarea>
+  <button onclick="copyExtract()">Copier la liste</button>
+  <button class="grey" onclick="document.getElementById('extractOverlay').style.display='none'">Fermer</button>
+</div></div>
+
+<script>
+var DATA=null,CODE='',PRENOM='',editingRow=null,editRayon=null,editingNameRow=null,deleteRow=null;
+var RAYON_ICONS={'Fruits et légumes':'🥦','Viandes et poissons':'🍖','Crèmerie et œufs':'🧀','Boulangerie':'🥖','Épicerie salée':'🥫','Épicerie sucrée':'🍪','Boissons':'🥤','Surgelés':'🧊','Apéro':'🥨','Hygiène et maison':'🧴','Autre':'🛒'};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function msg(t){document.getElementById('msg').textContent=t||''}
+var INITIAL_CODE='<?= initialCode ?>';
+function urlCode(){
+  if(INITIAL_CODE)return INITIAL_CODE;
+  try{return new URLSearchParams(window.location.search).get('code')||''}catch(e){return ''}
+}
+function init(){
+  document.getElementById('prenom').value=localStorage.getItem('courses-buenos-prenom')||'';
+  document.getElementById('code').value=urlCode()||localStorage.getItem('courses-buenos-code')||'';
+  if(document.getElementById('prenom').value&&document.getElementById('code').value)enter();
+}
+function enter(){
+  PRENOM=document.getElementById('prenom').value.trim();
+  CODE=document.getElementById('code').value.trim().toUpperCase();
+  if(!PRENOM){msg('Prénom obligatoire');return}
+  if(!CODE){msg('Code manquant');return}
+  localStorage.setItem('courses-buenos-prenom',PRENOM);
+  localStorage.setItem('courses-buenos-code',CODE);
+  msg('');
+  google.script.run.withSuccessHandler(onData)
+    .withFailureHandler(function(e){msg('Erreur : '+e.message)}).guestGet(CODE);
+}
+function onData(d){
+  DATA=d;
+  document.getElementById('gate').style.display='none';
+  document.getElementById('main').style.display='';
+  document.getElementById('title').textContent=d.event.name;
+  document.getElementById('hello').textContent='Bonjour '+PRENOM+' ! Tu peux ajouter, cocher, ajuster et supprimer les articles de cette liste.';
+  document.getElementById('qRayon').innerHTML=d.themes.map(function(t){
+    return '<option value="'+esc(t)+'">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</option>'}).join('');
+  render();
+}
+function reload(){
+  google.script.run.withSuccessHandler(onData)
+    .withFailureHandler(function(e){msg('Erreur : '+e.message)}).guestGet(CODE);
+}
+function render(){
+  if(!DATA)return;
+  var html='';
+  DATA.themes.forEach(function(rayon){
+    var sub=DATA.items.filter(function(it){return it.rayon===rayon});
+    if(!sub.length)return;
+    html+='<div class="rayonhead">'+(RAYON_ICONS[rayon]||'')+' '+esc(rayon)+'</div>'+sub.map(function(it){
+      var nameHtml=editingNameRow===it.row
+        ?'<input class="nameInput" id="nameInput" value="'+esc(it.name)+'" onblur="saveName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingNameRow=null;render()}">'
+        :'<div class="name" title="Toucher pour renommer" style="'+(it.achete?'text-decoration:line-through;color:#8a9a8a':'')+'" onclick="editName('+it.row+')">'+esc(it.name)+'</div>'+
+         (it.ajoutePar?'<div class="sub">ajouté par '+esc(it.ajoutePar)+'</div>':'');
+      return '<div class="item"><input type="checkbox" '+(it.achete?'checked':'')+' onchange="toggleItem('+it.row+',this.checked)">'+
+        '<div class="grow">'+nameHtml+'</div>'+
+        '<span class="hstep"><button aria-label="Diminuer" onclick="setQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
+        '<button class="editbtn" title="Modifier" onclick="openEdit('+it.row+')">✎</button>'+
+        '<button class="delbtn" title="Supprimer" onclick="askDelete('+it.row+')">🗑</button></div>';
+    }).join('');
+  });
+  document.getElementById('list').innerHTML=html||'<div class="count">Liste vide : ajoute le premier article ci-dessus.</div>';
+  if(editingNameRow!==null){var inp=document.getElementById('nameInput');if(inp){inp.focus();inp.select()}}
+}
+function call(fn,args){
+  var runner=google.script.run.withSuccessHandler(onData)
+    .withFailureHandler(function(e){msg('Erreur : '+e.message);reload()});
+  runner[fn].apply(runner,args);
+}
+function quickAdd(){
+  var inp=document.getElementById('qName'),v=inp.value.trim();
+  if(!v)return;
+  var rayon=document.getElementById('qRayon').value;
+  inp.value='';
+  call('guestAdd',[CODE,PRENOM,v,rayon]);
+  setTimeout(function(){document.getElementById('qName').focus()},600);
+}
+function toggleItem(row,v){
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(it)it.achete=v;render();
+  call('guestUpdate',[CODE,PRENOM,row,{achete:v}]);
+}
+function setQty(row,v){
+  v=Math.max(1,v);
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(it)it.quantite=v;render();
+  call('guestUpdate',[CODE,PRENOM,row,{quantite:v}]);
+}
+function editName(row){editingNameRow=row;render()}
+function saveName(row){
+  var inp=document.getElementById('nameInput');
+  var v=inp?inp.value.trim():'';
+  editingNameRow=null;
+  if(v)call('guestUpdate',[CODE,PRENOM,row,{name:v}]);else render();
+}
+function openEdit(row){
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
+  editingRow=row;editRayon=it.rayon;
+  document.getElementById('editName').value=it.name;
+  renderEditRayons();
+  document.getElementById('editOverlay').style.display='flex';
+}
+function renderEditRayons(){
+  document.getElementById('editRayons').innerHTML=DATA.themes.map(function(t){
+    return '<button class="chip'+(t===editRayon?' on':'')+'" onclick="editRayon=\''+t.replace(/'/g,"\\'")+'\';renderEditRayons()">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</button>';
+  }).join('');
+}
+function closeEdit(){document.getElementById('editOverlay').style.display='none';editingRow=null}
+function saveEdit(){
+  if(editingRow===null)return;
+  var v=document.getElementById('editName').value.trim();
+  if(!v){msg('Nom de l’article manquant');return}
+  var row=editingRow;closeEdit();
+  call('guestUpdate',[CODE,PRENOM,row,{name:v,rayon:editRayon}]);
+}
+function askDelete(row){
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
+  deleteRow=row;
+  document.getElementById('confirmText').textContent='« '+it.name+' » sera retiré de la liste.';
+  document.getElementById('confirmOverlay').style.display='flex';
+}
+function closeConfirm(){document.getElementById('confirmOverlay').style.display='none';deleteRow=null}
+function doDelete(){
+  if(deleteRow===null)return;
+  var row=deleteRow;closeConfirm();
+  call('guestDelete',[CODE,PRENOM,row]);
+}
+function extract(){
+  if(!DATA)return;
+  var lines=[DATA.event.name+' — liste par rayon',''];
+  DATA.themes.forEach(function(rayon){
+    var sub=DATA.items.filter(function(it){return it.rayon===rayon&&!it.achete});
+    if(!sub.length)return;
+    lines.push((RAYON_ICONS[rayon]||'')+' '+rayon);
+    sub.forEach(function(it){lines.push('  • '+it.quantite+' × '+it.name)});
+    lines.push('');
+  });
+  document.getElementById('extractText').value=lines.join('\n');
+  document.getElementById('extractOverlay').style.display='flex';
+}
+function copyExtract(){
+  var ta=document.getElementById('extractText');ta.select();
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(ta.value).then(function(){msg('')},function(){document.execCommand('copy')});
+  }else document.execCommand('copy');
+}
+init();
+</script>
+</body>
+</html>
