@@ -39,10 +39,11 @@ function getData() {
   }
   return { courses: rows('Courses', 9), recettes: rows('Recettes', 10), themes: THEMES };
 }
-function toggleCourse(row, value) {
+function setNb(row, nb) {
   checkUser_();
-  ss_().getSheetByName('Courses').getRange(row, 1).setValue(value === true);
-  return true;
+  nb = Math.max(0, Math.min(999, Math.round(Number(nb) || 0)));
+  ss_().getSheetByName('Courses').getRange(row, 1).setValue(nb);
+  return nb;
 }
 function setPanier(row, panier) {
   checkUser_();
@@ -69,10 +70,9 @@ function addCourse(item) {
   var sh = ss_().getSheetByName('Courses');
   var row = sh.getLastRow() + 1;
   var who = item.ajoutePar || (email === 'marjoriechapuy@gmail.com' ? 'Marjorie' : email === 'bueno.milo@gmail.com' ? 'Milo' : email === 'mathis.bueno@gmail.com' ? 'Mathis' : 'Ludovic');
-  sh.getRange(row, 1, 1, 9).setValues([[item.aAcheter === true, item.article, item.quantite || '', item.panier || 'Vide',
+  sh.getRange(row, 1, 1, 9).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
     item.theme || 'Autre', item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
   formatNewRow_(sh, row, 9, [
-    { col: 1, rule: checkbox_() },
     { col: 4, rule: list_(['Vide', 'Panier Auchan', 'Panier Leclerc']) },
     { col: 6, rule: list_(['Non définie', 'Récurrent', 'Rare']) }
   ]);
@@ -100,10 +100,9 @@ function updateCourse(row, item) {
   if (!item || !item.article) throw new Error('Nom de l’article manquant');
   var sh = ss_().getSheetByName('Courses');
   var who = sh.getRange(row, 9).getValue();
-  sh.getRange(row, 1, 1, 9).setValues([[item.aAcheter === true, item.article, item.quantite || '', item.panier || 'Vide',
+  sh.getRange(row, 1, 1, 9).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
     item.theme || 'Autre', item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
   formatNewRow_(sh, row, 9, [
-    { col: 1, rule: checkbox_() },
     { col: 4, rule: list_(['Vide', 'Panier Auchan', 'Panier Leclerc']) },
     { col: 6, rule: list_(['Non définie', 'Récurrent', 'Rare']) }
   ]);
