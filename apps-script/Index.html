@@ -42,6 +42,10 @@
   .chip.leclerc.on{background:#2f6fd0;border-color:#2f6fd0}
   .searchwrap{padding:8px 12px 10px}
   #filterSummary{display:none;padding:8px 12px 10px;font-size:13px;color:#28511f;font-weight:600}
+  .cartbtn{flex:none;width:46px;height:46px;padding:0;border:1px solid #b9cbb9;border-radius:12px;background:#eef4ee;font-size:22px;line-height:1;cursor:pointer}
+  .stepper{flex:none;display:flex;align-items:center;gap:2px;background:#28511f;border-radius:12px;padding:3px}
+  .stepper button{width:36px;height:40px;border:0;border-radius:9px;background:rgba(255,255,255,.16);color:#fff;font-size:20px;font-weight:700;cursor:pointer}
+  .stepper .n{min-width:28px;text-align:center;color:#fff;font-weight:800;font-size:17px}
   .delbtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #e3b3b3;border-radius:9px;background:#fdeeee;font-size:17px;line-height:1}
   .overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;align-items:flex-end;justify-content:center}
   .sheet{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px;box-sizing:border-box}
@@ -93,7 +97,7 @@
       <select id="nFreq"><option>Non définie</option><option>Récurrent</option><option>Rare</option></select>
       <select id="nPanier"><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select>
       <input id="nRecette" placeholder="Recette liée">
-      <label><input type="checkbox" id="nAcheter" style="width:auto"> À acheter</label>
+      <label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="nNb" type="number" min="0" value="1" style="margin-top:4px"></label>
       <input id="nNotes" class="wide" placeholder="Notes">
     </div>
     <button id="courseSubmit" onclick="addCourse()">Ajouter l’article</button><button id="courseCancel" style="display:none;background:#8a9a8a" onclick="cancelEditCourse()">Annuler la modification</button>
@@ -193,14 +197,17 @@ function load(){
 function render(){
   var th=F.rayon,ac=F.acheter,pa=F.panier,fr=F.freq,se=fSearch.value.toLowerCase();
   var list=DATA.courses.filter(function(r){
-    return (th==='Tous'||r.c4===th)&&(ac==='Toutes'||(ac==='Oui')===(r.c0===true))&&
+    return (th==='Tous'||r.c4===th)&&(ac==='Toutes'||(ac==='Oui')===(Number(r.c0)>0))&&
       (pa==='Tous'||r.c3===pa)&&(fr==='Toutes'||r.c5===fr)&&(!se||String(r.c1).toLowerCase().indexOf(se)>-1);
   }).sort(function(a,b){return String(a.c4).localeCompare(b.c4)||String(a.c1).localeCompare(b.c1)});
   countCourses.textContent=list.length+' article(s)';
   listCourses.innerHTML=list.map(function(r){
     var cls=r.c3==='Panier Auchan'?'auchan':r.c3==='Panier Leclerc'?'leclerc':'';
-    return '<div class="item"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleCourse('+r.row+',this.checked)">'+
-      '<span class="icon">'+iconRecette(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c5)+(r.c6?' · '+esc(r.c6):'')+'</div></div>'+
+    var nb=Number(r.c0)||0;
+    var qty=(nb===0&&editingNb!==r.row)?'<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('+r.row+',1)">🛒</button>'
+      :'<span class="stepper"><button aria-label="Diminuer" onclick="setNb('+r.row+','+(nb-1)+')">−</button><span class="n">'+nb+'</span><button aria-label="Augmenter" onclick="setNb('+r.row+','+(nb+1)+')">+</button></span>';
+    return '<div class="item">'+qty+
+      '<span class="icon">'+iconFor(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c5)+(r.c6?' · '+esc(r.c6):'')+'</div></div>'+
       '<div class="side"><select class="'+cls+'" onchange="setPanier('+r.row+',this.value)">'+
       [['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map(function(p){return '<option value="'+p[0]+'" '+(p[0]===r.c3?'selected':'')+'>'+p[1]+'</option>'}).join('')+'</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('+r.row+')">🗑</button></div></div></div>';
   }).join('')||'<div class="count">Aucun article</div>';
@@ -217,9 +224,12 @@ function render(){
       '<div class="side"><span class="badge '+(r.c3==='Dans le panier'?'danspanier':'')+'" style="text-align:center">'+esc(r.c3)+'</span><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div></div></div>';
   }).join('')||'<div class="count">Aucune recette</div>';
 }
-function toggleCourse(row,v){
+var editingNb=null;
+function setNb(row,v){
+  v=Math.max(0,v); editingNb=row;
   var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(r)r.c0=v;
-  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).toggleCourse(row,v);
+  render();
+  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).setNb(row,v);
 }
 function setPanier(row,v){
   var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(r)r.c3=v; render();
@@ -232,7 +242,7 @@ function toggleRecette(row,v){
 function addCourse(){
   if(!nArticle.value.trim()){msg('Nom de l’article manquant');return}
   var item={article:nArticle.value.trim(),quantite:nQuantite.value,theme:nTheme.value,frequence:nFreq.value,
-      panier:nPanier.value,recette:nRecette.value,notes:nNotes.value,aAcheter:nAcheter.checked};
+      panier:nPanier.value,recette:nRecette.value,notes:nNotes.value,nb:Number(nNb.value)||0};
   var runner=google.script.run.withSuccessHandler(function(){msg(editingCourse?'Article modifié':'Article ajouté');cancelEditCourse();load()})
     .withFailureHandler(function(e){msg('Erreur : '+e.message)});
   if(editingCourse)runner.updateCourse(editingCourse,item);else runner.addCourse(item);
@@ -285,7 +295,7 @@ function editCourse(row){
     selectField('eFreq','Fréquence',['Non définie','Récurrent','Rare'],r.c5)+
     selectField('ePanier','Panier',['Vide','Panier Auchan','Panier Leclerc'],r.c3)+
     field('eRecette','Recette liée',r.c6)+
-    checkField('eAcheter','À acheter',r.c0===true)+
+    '<label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="eNb" type="number" min="0" value="'+(Number(r.c0)||0)+'" style="margin-top:4px"></label>'+
     field('eNotes','Notes',r.c7,true);
   openEdit();
 }
@@ -308,7 +318,7 @@ function saveEdit(){
   if(editingCourse){
     if(!eArticle.value.trim()){msg('Nom de l’article manquant');return}
     var item={article:eArticle.value.trim(),quantite:eQuantite.value,theme:eTheme.value,frequence:eFreq.value,
-      panier:ePanier.value,recette:eRecette.value,notes:eNotes.value,aAcheter:eAcheter.checked};
+      panier:ePanier.value,recette:eRecette.value,notes:eNotes.value,nb:Number(eNb.value)||0};
     google.script.run.withSuccessHandler(function(){msg('Article modifié');closeEdit();load()})
       .withFailureHandler(function(e){msg('Erreur : '+e.message)}).updateCourse(editingCourse,item);
   } else if(editingRecette){
