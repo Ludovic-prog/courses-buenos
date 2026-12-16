@@ -11,12 +11,38 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Courses Bueno">
 <link rel="apple-touch-icon" href="https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512">
-<style>html,body{margin:0;height:100%;background:#f4f7f4}iframe{border:0;width:100%;height:100%;display:block}</style>
+<style>
+html,body{margin:0;height:100%;background:#f4f7f4;font-family:system-ui,sans-serif}
+iframe{border:0;width:100%;height:100%;display:block}
+#first-use{display:none;position:fixed;left:12px;right:12px;bottom:12px;background:#28511f;color:#fff;border-radius:12px;padding:14px 16px;box-shadow:0 4px 18px rgba(0,0,0,.25);font-size:15px;line-height:1.45}
+#first-use a{color:#fff;font-weight:700}
+#first-use button{float:right;background:none;border:0;color:#fff;font-size:18px;cursor:pointer;padding:0 0 0 12px}
+</style>
 </head>
 <body>
-<iframe src="https://script.google.com/macros/s/AKfycby6EhRzRX9sEDn1lpUGwpZIT9v2Q87TluykLRsb9o7xeBSmuLjgeIr33yaLHmkeZGJl/exec" title="Courses — Famille Bueno" allow="clipboard-write"></iframe>
+<iframe id="app" src="https://script.google.com/macros/s/AKfycby6EhRzRX9sEDn1lpUGwpZIT9v2Q87TluykLRsb9o7xeBSmuLjgeIr33yaLHmkeZGJl/exec" title="Courses — Famille Bueno" allow="clipboard-write"></iframe>
+<div id="first-use">
+  <button id="close" aria-label="Fermer">✕</button>
+  Première ouverture, ou page blanche ? Google n'autorise pas l'écran d'autorisation dans ce cadre.
+  Ouvre d'abord
+  <a href="https://script.google.com/macros/s/AKfycby6EhRzRX9sEDn1lpUGwpZIT9v2Q87TluykLRsb9o7xeBSmuLjgeIr33yaLHmkeZGJl/exec" target="_blank" rel="noopener">l'application en direct</a>,
+  accepte l'autorisation avec ton compte familial, puis reviens ici et recharge.
+</div>
 <script>
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); }
+var loaded = false;
+window.addEventListener('message', function (e) {
+  if (e.data === 'courses-buenos-loaded') { loaded = true; document.getElementById('first-use').style.display = 'none'; }
+});
+setTimeout(function () {
+  if (!loaded && !localStorage.getItem('courses-buenos-aide-fermee')) {
+    document.getElementById('first-use').style.display = 'block';
+  }
+}, 6000);
+document.getElementById('close').addEventListener('click', function () {
+  document.getElementById('first-use').style.display = 'none';
+  localStorage.setItem('courses-buenos-aide-fermee', '1');
+});
 </script>
 </body>
 </html>
