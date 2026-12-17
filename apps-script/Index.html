@@ -33,7 +33,15 @@
   .count{padding:0 12px 8px;color:#5a6b5a}
   .sticky{position:sticky;top:0;background:#f4f7f4;z-index:20;box-shadow:0 2px 8px rgba(0,0,0,.08)}
   header{display:flex;justify-content:space-between;align-items:center}
-  #toggleFilters{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer}
+  #toggleFilters{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer;flex:none}
+  header .brand{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #adminBtn{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;width:38px;height:34px;padding:0;font-size:19px;line-height:1;cursor:pointer;flex:none;margin-right:8px}
+  .adminchips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
+  .adminchip{display:inline-flex;align-items:center;gap:7px;border:1px solid #b9cbb9;background:#f4f7f4;border-radius:999px;padding:7px 8px 7px 12px;font-size:14px}
+  .adminchip button{width:26px;height:26px;margin:0;padding:0;border-radius:50%;background:#fdeeee;color:#c62828;font-size:15px;line-height:1}
+  .adminchip .essential{color:#5a6b5a;font-size:12px;padding-right:4px}
+  .adminadd{display:flex;gap:6px;margin:2px 0 14px}.adminadd input{flex:1;min-width:0}.sheet .adminadd button{flex:none;width:auto;margin:0;padding:10px 14px;font-size:15px}
+  .adminnote{color:#5a6b5a;font-size:13px;line-height:1.45;margin:0 0 12px}
   .flabel{padding:10px 12px 4px;font-size:12px;font-weight:700;color:#5a6b5a;text-transform:uppercase;letter-spacing:.04em}
   .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 4px;scrollbar-width:none}
   .trio{display:flex;gap:14px;overflow-x:auto;padding:0 12px 2px;scrollbar-width:none}.trio::-webkit-scrollbar{display:none}
@@ -94,11 +102,6 @@
   .recap h3{margin:12px 0 4px;color:#28511f;font-size:15px}.recap ul{margin:2px 0 6px;padding-left:18px}
   .destgrid{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
   @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
-.sync{display:inline-flex;align-items:center;padding:6px}
-.sync .dot{width:14px;height:14px;border-radius:50%;background:#7ee08a;flex:none}
-.sync .dot.check{background:#ffb300;animation:syncpulse .8s infinite}
-.sync .dot.off{background:#e53935}
-@keyframes syncpulse{50%{opacity:.35}}
 .item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
 #syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
 .searchfield{position:relative;flex:1;min-width:0;display:flex}.searchfield input{flex:1;min-width:0;padding-right:44px}.searchwrap .searchclear{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:34px;height:34px;padding:0;border:0;border-radius:50%;background:#eef4ee;color:#5a6b5a;font-size:17px;line-height:1;cursor:pointer;display:none;align-items:center;justify-content:center}
@@ -171,7 +174,7 @@
 <body>
 <div class="sticky">
 <div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
-<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button><span class="sync"><span class="dot" id="syncDot" title="à jour" aria-label="à jour"></span></span></header>
+<header><span class="brand"><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="adminBtn" title="Administration" aria-label="Administration" onclick="openAdmin()">⚙️</button><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
 <div id="syncToast"></div>
 <div class="tabs">
   <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
@@ -353,6 +356,17 @@
   <button class="danger" onclick="confirmClearMeal()">Vider les ingrédients</button>
   <button class="grey" onclick="closeClearMeal()">Annuler</button>
 </div></div>
+<div class="overlay" id="adminOverlay" onclick="if(event.target===this)closeAdmin()"><div class="sheet">
+  <h2>⚙️ Administration</h2>
+  <div class="adminnote">Les rayons et catégories sont partagés par toute la famille. Un élément encore utilisé par un article ne peut pas être supprimé : reclasse d’abord l’article.</div>
+  <div class="flabel" style="padding-left:0">Rayons des courses</div>
+  <div class="adminchips" id="adminThemes"></div>
+  <div class="adminadd"><input id="adminNewTheme" placeholder="Nouveau rayon, ex. Surgelés" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('theme')"><button onclick="addAdminItem('theme')">Ajouter</button></div>
+  <div class="flabel" style="padding-left:0">Catégories des événements</div>
+  <div class="adminchips" id="adminEventCats"></div>
+  <div class="adminadd"><input id="adminNewEventCat" placeholder="Nouvelle catégorie, ex. Apéro" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('eventCat')"><button onclick="addAdminItem('eventCat')">Ajouter</button></div>
+  <button class="grey" onclick="closeAdmin()">Fermer</button>
+</div></div>
 <div class="overlay" id="extractOverlay"><div class="sheet">
   <h2>Liste par rayon</h2>
   <textarea id="extractText" rows="14" readonly></textarea>
@@ -361,7 +375,21 @@
 </div></div>
 
 <script>
-var DATA={courses:[],recettes:[],themes:[],events:[],eventItems:[],mealTitles:[]};
+var DATA={courses:[],recettes:[],themes:[],eventCats:['Petit déjeuner','Goûter','Dessert','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'],events:[],eventItems:[],mealTitles:[]};
+function applyConfig(d){
+  if(d&&d.eventCats&&d.eventCats.length)EVENT_CATS=d.eventCats.slice();
+}
+function refreshThemeControls(){
+  var sel=document.getElementById('nTheme');
+  if(sel){
+    var current=sel.value;
+    sel.innerHTML=DATA.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
+    if(DATA.themes.indexOf(current)>-1)sel.value=current;
+  }
+  if(F.rayon!=='Tous'&&DATA.themes.indexOf(F.rayon)===-1)F.rayon='Tous';
+  if(EVENT_CATS.indexOf(curMeal)===-1&&MEALS.indexOf(curMeal)===-1)curMeal='À classer';
+  buildChips();
+}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function msg(t){document.getElementById('msg').textContent=t}
 function show(v){
@@ -537,9 +565,8 @@ function adjustRows(kind,deletedRow){
 }
 function load(){
   google.script.run.withSuccessHandler(function(d){
-    DATA=d;_syncVersion=d.version;_appVersion=d.appVersion;_syncAt=Date.now();setSync('ok');
-    buildChips();
-    document.getElementById('nTheme').innerHTML=d.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
+    applyConfig(d);DATA=d;_syncVersion=d.version;_appVersion=d.appVersion;_syncAt=Date.now();setSync('ok');
+    refreshThemeControls();
     render();
     try { window.parent.postMessage('courses-buenos-loaded', '*'); } catch (e) {}
     startSync();
@@ -826,7 +853,7 @@ var curEventId=null,selectingCourses=false,courseSel={},lastCourseRows=[],
     selectingEvent=false,eventSel={},editingItemRow=null,editItemRayon=null,editingItemNameRow=null;
 var RAYON_ICONS={'Fruits et légumes':'🥦','Viandes et poissons':'🍖','Crèmerie et œufs':'🧀','Boulangerie':'🥖','Épicerie salée':'🥫','Épicerie sucrée':'🍪','Boissons':'🥤','Surgelés':'🧊','Apéro':'🥨','Hygiène et maison':'🧴','Autre':'🛒'};
 
-var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Dessert','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
+var MEALS=['Midi','Soir'],EVENT_CATS=DATA.eventCats.slice();
 var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Dessert':'🍰','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
 var curDay='',curMeal='À classer';
 function isCatMeal(m){return EVENT_CATS.indexOf(m||curMeal)>-1}
@@ -1255,16 +1282,65 @@ function putInEvent(){
   server('copyCoursesToEvent',[rows,dest],'Articles mis dans l’événement',function(){show('events')});
 }
 
+
+function openAdmin(){
+  renderAdmin();
+  document.getElementById('adminOverlay').style.display='flex';
+}
+function closeAdmin(){document.getElementById('adminOverlay').style.display='none'}
+function adminChips(kind,values,essential){
+  return values.map(function(v){
+    var icon=kind==='theme'?(RAYON_ICONS[v]||'🛒'):(MEAL_ICONS[v]||'📦');
+    var action=v===essential?'<span class="essential">indispensable</span>'
+      :'<button title="Supprimer" aria-label="Supprimer '+esc(v)+'" onclick="deleteAdminItem(\''+kind+'\',\''+v.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+'\')">✕</button>';
+    return '<span class="adminchip">'+esc(icon+' '+v)+action+'</span>';
+  }).join('');
+}
+function renderAdmin(){
+  document.getElementById('adminThemes').innerHTML=adminChips('theme',DATA.themes,'Autre');
+  document.getElementById('adminEventCats').innerHTML=adminChips('eventCat',EVENT_CATS,'À classer');
+}
+function applyAdminConfig(cfg){
+  DATA.themes=cfg.themes.slice();
+  DATA.eventCats=cfg.eventCats.slice();
+  EVENT_CATS=cfg.eventCats.slice();
+  refreshThemeControls();
+  renderAdmin();
+  render();
+}
+function addAdminItem(kind){
+  var input=document.getElementById(kind==='theme'?'adminNewTheme':'adminNewEventCat');
+  var name=input.value.trim();
+  if(!name){errorToast('Nom manquant');input.focus();return}
+  input.disabled=true;
+  google.script.run.withSuccessHandler(function(cfg){
+    input.disabled=false;input.value='';applyAdminConfig(cfg);input.focus();
+  }).withFailureHandler(function(e){
+    input.disabled=false;errorToast('Erreur : '+e.message);input.focus();
+  }).addAdminItem(kind,name);
+}
+function deleteAdminItem(kind,name){
+  google.script.run.withSuccessHandler(function(cfg){
+    applyAdminConfig(cfg);
+  }).withFailureHandler(function(e){
+    errorToast('Erreur : '+e.message);
+  }).deleteAdminItem(kind,name);
+}
+
 load();
 
 // --- Synchronisation quasi temps réel ---
 var _syncVersion=null,_syncAt=Date.now(),_syncTimer=null,_syncChecking=false,_newKeys={},_syncStarted=false;
+var _syncErrorShown=false;
 function setSync(state){
-  var dot=document.getElementById('syncDot');
-  if(!dot)return;
-  dot.className='dot'+(state==='check'?' check':state==='off'?' off':'');
-  dot.title=state==='check'?'mise à jour…':state==='off'?'hors ligne':'à jour';
-  dot.setAttribute('aria-label',dot.title);
+  if(state==='off'){
+    if(!_syncErrorShown){
+      _syncErrorShown=true;
+      errorToast('Synchronisation impossible pour le moment. Les données affichées peuvent ne pas être à jour.');
+    }
+  }else if(state==='ok'){
+    _syncErrorShown=false;
+  }
 }
 function syncBusy(){
   if(_running||_queue.length)return true;
@@ -1291,7 +1367,7 @@ function applySyncData(d){
     if(!before[k]&&after[k].by!==d.user)news.push({k:k,name:after[k].name,by:after[k].by});
   });
   var y=window.scrollY,qRayon=(document.getElementById('qEventRayon')||{}).value;
-  DATA=d;_syncVersion=d.version;_syncAt=Date.now();
+  applyConfig(d);DATA=d;_syncVersion=d.version;_syncAt=Date.now();refreshThemeControls();
   _newKeys={};news.forEach(function(n){_newKeys[n.k]=true});
   render();
   if(qRayon)document.getElementById('qEventRayon').value=qRayon;
@@ -1340,7 +1416,7 @@ function onForeground(){checkAppVersion();checkSync()}
 function startSync(){
   if(_syncStarted)return;_syncStarted=true;
   setInterval(function(){
-    if(document.visibilityState==='visible'){checkSync();setSync(document.getElementById('syncDot').className.indexOf('off')>-1?'off':'ok')}
+    if(document.visibilityState==='visible')checkSync()
   },20000);
   document.addEventListener('visibilitychange',function(){
     if(document.visibilityState==='visible')onForeground();

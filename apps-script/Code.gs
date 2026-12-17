@@ -1,9 +1,174 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 46;
+var APP_VERSION = 47;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
-var THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
+var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
+var DEFAULT_EVENT_CATS = ['Petit déjeuner', 'Goûter', 'Dessert', 'Apéro', 'Boissons', 'Condiments', 'Hygiène', 'Divers', 'À classer'];
+var MEALS = ['Midi', 'Soir'];
+var CONFIG_SHEET = 'Administration';
+var _configCache = null;
+
+function cleanConfigList_(values, fallback, lastValue) {
+  var out = [], seen = {};
+  (values || []).forEach(function(v) {
+    v = String(v == null ? '' : v).trim();
+    if (!v || seen[v.toLowerCase()]) return;
+    seen[v.toLowerCase()] = true;
+    out.push(v);
+  });
+  if (!out.length) out = fallback.slice();
+  out = out.filter(function(v) { return v.toLowerCase() !== lastValue.toLowerCase(); });
+  out.push(lastValue);
+  return out;
+}
+function existingConfigValues_() {
+  var ss = ss_(), themes = [], cats = [];
+  var courses = ss.getSheetByName('Courses');
+  if (courses && courses.getMaxRows() > 1) {
+    courses.getRange(2, 5, courses.getMaxRows() - 1, 1).getValues().forEach(function(r) {
+      if (r[0]) themes.push(r[0]);
+    });
+  }
+  var items = ss.getSheetByName('Articles événements');
+  if (items && items.getMaxRows() > 1) {
+    items.getRange(2, 3, items.getMaxRows() - 1, 7).getValues().forEach(function(r) {
+      if (r[0]) themes.push(r[0]);
+      if (r[6] && MEALS.indexOf(String(r[6]).trim()) === -1) cats.push(r[6]);
+    });
+  }
+  return {
+    themes: cleanConfigList_(DEFAULT_THEMES.concat(themes), DEFAULT_THEMES, 'Autre'),
+    eventCats: cleanConfigList_(DEFAULT_EVENT_CATS.concat(cats), DEFAULT_EVENT_CATS, 'À classer')
+  };
+}
+function configSheet_(create) {
+  var ss = ss_();
+  var sh = ss.getSheetByName(CONFIG_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(CONFIG_SHEET);
+    var cfg = existingConfigValues_();
+    sh.getRange(1, 1, 1, 2).setValues([['Rayons', 'Catégories événements']]);
+    writeConfigValues_(sh, cfg);
+    sh.setFrozenRows(1);
+    sh.hideSheet();
+    _configCache = cfg;
+    updateConfigValidations_(cfg);
+  }
+  return sh;
+}
+function writeConfigValues_(sh, cfg) {
+  var rows = Math.max(cfg.themes.length, cfg.eventCats.length);
+  var maxRows = sh.getMaxRows();
+  if (maxRows > 1) sh.getRange(2, 1, maxRows - 1, 2).clearContent();
+  var values = [];
+  for (var i = 0; i < rows; i++) values.push([cfg.themes[i] || '', cfg.eventCats[i] || '']);
+  if (values.length) sh.getRange(2, 1, values.length, 2).setValues(values);
+}
+function readConfig_(create) {
+  if (_configCache) return _configCache;
+  var sh = configSheet_(create);
+  if (!sh) {
+    _configCache = { themes: DEFAULT_THEMES.slice(), eventCats: DEFAULT_EVENT_CATS.slice() };
+    return _configCache;
+  }
+  if (_configCache) return _configCache;
+  var vals = sh.getMaxRows() > 1 ? sh.getRange(2, 1, sh.getMaxRows() - 1, 2).getValues() : [];
+  _configCache = {
+    themes: cleanConfigList_(vals.map(function(r) { return r[0]; }), DEFAULT_THEMES, 'Autre'),
+    eventCats: cleanConfigList_(vals.map(function(r) { return r[1]; }), DEFAULT_EVENT_CATS, 'À classer')
+  };
+  return _configCache;
+}
+function themes_() { return readConfig_(false).themes; }
+function eventCats_() { return readConfig_(false).eventCats; }
+function updateConfigValidations_(cfg) {
+  var ss = ss_();
+  var courses = ss.getSheetByName('Courses');
+  if (courses && courses.getMaxRows() > 1) {
+    courses.getRange(2, 5, courses.getMaxRows() - 1, 1).setDataValidation(list_(cfg.themes));
+  }
+  var items = ss.getSheetByName('Articles événements');
+  if (items && items.getMaxRows() > 1) {
+    items.getRange(2, 3, items.getMaxRows() - 1, 1).setDataValidation(list_(cfg.themes));
+    items.getRange(2, 9, items.getMaxRows() - 1, 1).setDataValidation(list_(MEALS.concat(cfg.eventCats)));
+  }
+}
+function saveConfig_(cfg) {
+  cfg = {
+    themes: cleanConfigList_(cfg.themes, DEFAULT_THEMES, 'Autre'),
+    eventCats: cleanConfigList_(cfg.eventCats, DEFAULT_EVENT_CATS, 'À classer')
+  };
+  var sh = configSheet_(true);
+  writeConfigValues_(sh, cfg);
+  _configCache = cfg;
+  updateConfigValidations_(cfg);
+  return cfg;
+}
+function configName_(name) {
+  name = String(name || '').trim().replace(/\s+/g, ' ');
+  if (!name) throw new Error('Nom manquant');
+  if (name.length > 40) throw new Error('Nom trop long (40 caractères maximum)');
+  if (/['"\\<>]/.test(name)) throw new Error('Nom invalide : éviter les guillemets et les chevrons');
+  return name;
+}
+function configUsage_(kind, name) {
+  var ss = ss_(), count = 0, target = name.toLowerCase();
+  function countColumn(sheetName, col, skipMeals) {
+    var sh = ss.getSheetByName(sheetName);
+    if (!sh || sh.getMaxRows() < 2) return;
+    sh.getRange(2, col, sh.getMaxRows() - 1, 1).getValues().forEach(function(r) {
+      var v = String(r[0] || '').trim();
+      if (skipMeals && MEALS.indexOf(v) > -1) return;
+      if (v.toLowerCase() === target) count++;
+    });
+  }
+  if (kind === 'theme') {
+    countColumn('Courses', 5, false);
+    countColumn('Articles événements', 3, false);
+  } else {
+    countColumn('Articles événements', 9, true);
+  }
+  return count;
+}
+function addAdminItem(kind, name) {
+  checkUser_();
+  if (kind !== 'theme' && kind !== 'eventCat') throw new Error('Type invalide');
+  name = configName_(name);
+  return withLock_(function() {
+    var cfg = readConfig_(true);
+    var list = kind === 'theme' ? cfg.themes : cfg.eventCats;
+    if (list.some(function(v) { return v.toLowerCase() === name.toLowerCase(); })) {
+      throw new Error('« ' + name + ' » existe déjà');
+    }
+    if (kind === 'eventCat' && MEALS.indexOf(name) > -1) throw new Error('« ' + name + ' » est déjà un repas');
+    if (kind === 'theme' && name.toLowerCase() === 'tous') throw new Error('« Tous » est réservé au filtre');
+    list.splice(list.length - 1, 0, name);
+    return saveConfig_(cfg);
+  });
+}
+function deleteAdminItem(kind, name) {
+  checkUser_();
+  if (kind !== 'theme' && kind !== 'eventCat') throw new Error('Type invalide');
+  name = configName_(name);
+  if ((kind === 'theme' && name === 'Autre') || (kind === 'eventCat' && name === 'À classer')) {
+    throw new Error('« ' + name + ' » est indispensable et ne peut pas être supprimé');
+  }
+  return withLock_(function() {
+    var cfg = readConfig_(true);
+    var list = kind === 'theme' ? cfg.themes : cfg.eventCats;
+    var index = -1;
+    list.forEach(function(v, i) { if (v.toLowerCase() === name.toLowerCase()) index = i; });
+    if (index === -1) throw new Error('« ' + name + ' » introuvable');
+    var used = configUsage_(kind, list[index]);
+    if (used) {
+      throw new Error('« ' + list[index] + ' » est encore utilisé par ' + used +
+        ' article(s) : reclasse-les avant de le supprimer');
+    }
+    list.splice(index, 1);
+    return saveConfig_(cfg);
+  });
+}
 
 function checkUser_() {
   var email = Session.getActiveUser().getEmail();
@@ -54,7 +219,8 @@ function getData() {
     }
     return out;
   }
-  return { version: version_(), appVersion: APP_VERSION, user: who_(email), courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: THEMES,
+  var cfg = readConfig_(true);
+  return { version: version_(), appVersion: APP_VERSION, user: who_(email), courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: cfg.themes, eventCats: cfg.eventCats,
     events: readEventsRaw_().map(publicEvent_), eventItems: readItemsRaw_(), mealTitles: readTitlesRaw_() };
 }
 function setNb(row, nb) {
@@ -89,9 +255,10 @@ function addCourse(item) {
   var row = sh.getLastRow() + 1;
   var who = item.ajoutePar || (email === 'marjoriechapuy@gmail.com' ? 'Marjorie' : email === 'bueno.milo@gmail.com' ? 'Milo' : email === 'mathis.bueno@gmail.com' ? 'Mathis' : 'Ludovic');
   sh.getRange(row, 1, 1, 9).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
-    item.theme || 'Autre', item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
+    validRayon_(item.theme), item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
   formatNewRow_(sh, row, 9, [
     { col: 4, rule: list_(['Vide', 'Panier Auchan', 'Panier Leclerc']) },
+    { col: 5, rule: list_(themes_()) },
     { col: 6, rule: list_(['Non définie', 'Récurrent', 'Rare']) }
   ]);
   return row;
@@ -119,9 +286,10 @@ function updateCourse(row, item) {
   var sh = ss_().getSheetByName('Courses');
   var who = sh.getRange(row, 9).getValue();
   sh.getRange(row, 1, 1, 9).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
-    item.theme || 'Autre', item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
+    validRayon_(item.theme), item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
   formatNewRow_(sh, row, 9, [
     { col: 4, rule: list_(['Vide', 'Panier Auchan', 'Panier Leclerc']) },
+    { col: 5, rule: list_(themes_()) },
     { col: 6, rule: list_(['Non définie', 'Récurrent', 'Rare']) }
   ]);
   return row;
@@ -170,13 +338,11 @@ function withLock_(fn) {
 function eventsSheet_() { return ss_().getSheetByName('Événements'); }
 function itemsSheet_() { return ss_().getSheetByName('Articles événements'); }
 function titlesSheet_() { return ss_().getSheetByName('Titres repas'); }
-var MEALS = ['Midi', 'Soir'];
-var EVENT_CATS = ['Petit déjeuner', 'Goûter', 'Dessert', 'Apéro', 'Boissons', 'Condiments', 'Hygiène', 'Divers', 'À classer'];
-function validSlot_(slot) { return MEALS.concat(EVENT_CATS).indexOf(slot) > -1 ? slot : 'À classer'; }
+function validSlot_(slot) { return MEALS.concat(eventCats_()).indexOf(slot) > -1 ? slot : 'À classer'; }
 function validDay_(day) { return /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? String(day) : ''; }
 function fmtDay_(v) { return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'yyyy-MM-dd') : validDay_(v); }
 function norm_(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
-function validRayon_(r) { return THEMES.indexOf(r) > -1 ? r : 'Autre'; }
+function validRayon_(r) { return themes_().indexOf(r) > -1 ? r : 'Autre'; }
 function fmtDate_(v) {
   return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'yyyy-MM-dd HH:mm') : (v || '');
 }
@@ -241,9 +407,9 @@ function formatEventRow_(sh, row) {
   sh.getRange(row, 8, 1, 2).setDataValidation(null).setNumberFormat('dd/mm/yyyy');
 }
 function formatItemRow_(sh, row) {
-  sh.getRange(row, 3).setDataValidation(list_(THEMES));
+  sh.getRange(row, 3).setDataValidation(list_(themes_()));
   sh.getRange(row, 5).setDataValidation(checkbox_());
-  sh.getRange(row, 9).setDataValidation(list_(MEALS.concat(EVENT_CATS)));
+  sh.getRange(row, 9).setDataValidation(list_(MEALS.concat(eventCats_())));
   sh.getRange(row, 8).setDataValidation(null).setNumberFormat('dd/mm/yyyy');
   sh.getRange(row, 10).setDataValidation(null);
 }
@@ -592,7 +758,7 @@ function guestData_(e) {
       dateDebut: e.dateDebut || '', dateFin: e.dateFin || '' },
     items: readItemsRaw_().filter(function(it) { return it.eventId === e.id; }),
     mealTitles: readTitlesRaw_().filter(function(t) { return t.eventId === e.id; }),
-    themes: THEMES };
+    themes: themes_(), eventCats: eventCats_() };
 }
 function guestGet(code) {
   return guestData_(resolveGuestEvent_(code));
