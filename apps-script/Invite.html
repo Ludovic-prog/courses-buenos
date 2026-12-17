@@ -38,7 +38,6 @@
   .daychip small{display:block;font-size:11px;opacity:.8}
   .mealtitle{margin:6px 12px 0;padding:11px 12px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-weight:700;color:#28511f}
   .thumb{flex:none;width:46px;height:46px;border-radius:11px;object-fit:cover;background:#eef4ee}
-  .movebtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #b9cbb9;border-radius:9px;background:#eef4ee;font-size:17px;line-height:1;cursor:pointer}
   .searchwrap{padding:8px 12px 2px}
   .recap h3{margin:12px 0 4px;color:#28511f;font-size:15px}.recap ul{margin:2px 0 6px;padding-left:18px}
   #msg{padding:0 12px 16px;color:#c62828;font-weight:600}
@@ -52,17 +51,17 @@
   .chip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer}
   .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
   @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
-.sync{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;background:rgba(255,255,255,.16);padding:6px 10px;border-radius:999px;white-space:nowrap}
-.sync .dot{width:9px;height:9px;border-radius:50%;background:#7ee08a;flex:none}
-.sync .dot.check{background:#ffd54f;animation:syncpulse 1s infinite}
-.sync .dot.off{background:#ef9a9a}
+.sync{display:inline-flex;align-items:center;padding:6px}
+.sync .dot{width:14px;height:14px;border-radius:50%;background:#7ee08a;flex:none}
+.sync .dot.check{background:#ffb300;animation:syncpulse .8s infinite}
+.sync .dot.off{background:#e53935}
 @keyframes syncpulse{50%{opacity:.35}}
 .item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
 #syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
 </style>
 </head>
 <body>
-<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><span class="sync"><span class="dot" id="syncDot"></span><span id="syncText">à jour</span></span></header>
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><span class="sync"><span class="dot" id="syncDot" title="à jour" aria-label="à jour"></span></span></header>
 <div id="syncToast"></div>
 <div id="toast" style="display:none;position:sticky;top:72px;z-index:19;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
 
@@ -97,25 +96,21 @@
 <div id="msg"></div>
 
 <div class="overlay" id="editOverlay"><div class="sheet">
-  <h2>Modifier l'article</h2>
+  <h2 id="editTitle">Modifier l'article</h2>
   <div class="flabel" style="padding-left:0">Nom</div>
   <input id="editName">
   <div class="flabel" style="padding-left:0">Rayon</div>
   <div class="chips" id="editRayons"></div>
-  <button onclick="saveEdit()">Enregistrer</button>
-  <button class="grey" onclick="closeEdit()">Annuler</button>
+  <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
+  <div class="chips" id="editSlots"></div>
+  <button onclick="saveEdit()">Enregistrer le nom</button>
+  <button class="grey" onclick="closeEdit()">Fermer</button>
 </div></div>
 <div class="overlay" id="confirmOverlay"><div class="sheet">
   <h2>Supprimer cet article ?</h2>
   <div id="confirmText"></div>
   <button class="danger" onclick="doDelete()">Supprimer</button>
   <button class="grey" onclick="closeConfirm()">Annuler</button>
-</div></div>
-<div class="overlay" id="moveOverlay"><div class="sheet">
-  <h2 id="moveTitle">Déplacer</h2>
-  <div class="flabel" style="padding-left:0">Vers un repas</div><div class="chips" id="moveMeals"></div>
-  <div class="flabel" style="padding-left:0">Vers une catégorie</div><div class="chips" id="moveCats"></div>
-  <button class="grey" onclick="closeMove()">Annuler</button>
 </div></div>
 <div class="overlay" id="recapOverlay"><div class="sheet">
   <h2>Récap des repas</h2><div class="recap" id="recapBody"></div>
@@ -189,7 +184,7 @@ function reload(){
 
 var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
 var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
-var curDay='',curMeal='À classer',movingRow=null;
+var curDay='',curMeal='À classer';
 function isCatMeal(m){return EVENT_CATS.indexOf(m||curMeal)>-1}
 function eventDays(){var e=DATA&&DATA.event,out=[];if(!e||!e.dateDebut||!e.dateFin)return out;
  var d=new Date(e.dateDebut+'T12:00:00'),end=new Date(e.dateFin+'T12:00:00');
@@ -200,25 +195,6 @@ function slotLabel(day,meal){return EVENT_CATS.indexOf(meal)>-1?meal:(fmtDay(day
 function mealTitle(day,meal){var t=(DATA.mealTitles||[]).filter(function(x){return x.jour===day&&x.repas===meal})[0];return t?t.titre:''}
 function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render();checkSync()}
 function pickMeal(m){curMeal=m;render();checkSync()}
-function openMove(row){
- var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
- movingRow=row;document.getElementById('moveTitle').textContent='Déplacer « '+it.name+' »';
- var days=eventDays();
- document.getElementById('moveMeals').innerHTML=days.length?days.map(function(iso){
-  return MEALS.map(function(m){return '<button class="chip" onclick="moveTo(\''+iso+'\',\''+m+'\')">'+fmtDay(iso).j+' '+fmtDay(iso).s+' '+MEAL_ICONS[m]+' '+m+'</button>'}).join('')}).join('')
-  :'<div class="sub">Sans dates : catégories seulement.</div>';
- document.getElementById('moveCats').innerHTML=EVENT_CATS.map(function(c){
-  return '<button class="chip'+(c==='À classer'?' inbox':'')+'" onclick="moveTo(\'\',\''+c+'\')">'+MEAL_ICONS[c]+' '+c+'</button>'}).join('');
- document.getElementById('moveOverlay').style.display='flex';
-}
-function closeMove(){document.getElementById('moveOverlay').style.display='none';movingRow=null}
-function moveTo(day,meal){
- var row=movingRow;closeMove();
- var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
- var oldJ=it.jour,oldM=it.repas;it.jour=day;it.repas=meal;render();
- enqueue('move-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,{jour:it.jour,repas:it.repas})},
-  function(){it.jour=oldJ;it.repas=oldM},'Erreur serveur : déplacement annulé.');
-}
 function recap(){
  var html='';
  eventDays().forEach(function(iso){MEALS.forEach(function(m){
@@ -259,12 +235,11 @@ function render(){
       var nameHtml=editingNameRow===it.row
         ?'<input class="nameInput" id="nameInput" value="'+esc(it.name)+'" onblur="saveName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingNameRow=null;render()}">'
         :'<div class="name" title="Toucher pour renommer" style="'+(it.achete?'text-decoration:line-through;color:#8a9a8a':'')+'" onclick="editName('+it.row+')">'+esc(it.name)+'</div>'+
-         '<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+(it.ajoutePar?' · ajouté par '+esc(it.ajoutePar):'')+'</div>';
+         (q?'<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+'</div>':'');
       return '<div class="item'+(_newKeys[it.row]?' newitem':'')+'"><input type="checkbox" '+(it.achete?'checked':'')+' onchange="toggleItem('+it.row+',this.checked)">'+
         (it.image?'<img class="thumb" loading="lazy" src="'+esc(it.image)+'" alt="">':'')+
         '<div class="grow">'+nameHtml+'</div>'+
         '<span class="hstep"><button aria-label="Diminuer" onclick="setQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
-        '<button class="movebtn" title="Déplacer" onclick="openMove('+it.row+')">⇄</button>'+
         '<button class="editbtn" title="Modifier" onclick="openEdit('+it.row+')">✎</button>'+
         '<button class="delbtn" title="Supprimer" onclick="askDelete('+it.row+')">🗑</button></div>';
     }).join('');
@@ -316,22 +291,49 @@ function saveName(row){
 function openEdit(row){
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
   editingRow=row;editRayon=it.rayon;
+  document.getElementById('editTitle').textContent="Modifier l'article"+(it.ajoutePar?' - ajouté par '+it.ajoutePar:'');
   document.getElementById('editName').value=it.name;
-  renderEditRayons();
+  renderEditRayons();renderEditSlots(it);
   document.getElementById('editOverlay').style.display='flex';
 }
 function renderEditRayons(){
   document.getElementById('editRayons').innerHTML=DATA.themes.map(function(t){
-    return '<button class="chip'+(t===editRayon?' on':'')+'" onclick="editRayon=\''+t.replace(/'/g,"\\'")+'\';renderEditRayons()">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</button>';
+    return '<button class="chip'+(t===editRayon?' on':'')+'" onclick="applyEditRayon(\''+t.replace(/'/g,"\\'")+'\')">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</button>';
   }).join('');
 }
-function closeEdit(){document.getElementById('editOverlay').style.display='none';editingRow=null}
-function saveEdit(){
+function renderEditSlots(it){
+  var days=eventDays();
+  var meals=days.length?days.map(function(iso){
+    return MEALS.map(function(m){
+      var on=it.jour===iso&&it.repas===m;
+      return '<button class="chip'+(on?' on':'')+'" onclick="applyEditSlot(\''+iso+'\',\''+m+'\')">'+fmtDay(iso).j+' '+fmtDay(iso).s+' '+MEAL_ICONS[m]+' '+m+'</button>';
+    }).join('');
+  }).join(''):'';
+  var cats=EVENT_CATS.map(function(c){
+    return '<button class="chip'+(it.repas===c?' on':'')+(c==='À classer'?' inbox':'')+'" onclick="applyEditSlot(\'\',\''+c+'\')">'+MEAL_ICONS[c]+' '+c+'</button>';
+  }).join('');
+  document.getElementById('editSlots').innerHTML=meals+cats;
+}
+function applyEdit(fields){
   if(editingRow===null)return;
   var v=document.getElementById('editName').value.trim();
-  if(!v){msg('Nom de l’article manquant');return}
+  if(v)fields.name=v;
   var row=editingRow;closeEdit();
-  var it=DATA.items.filter(function(x){return x.row===row})[0];if(it){var oldN=it.name,oldR=it.rayon;it.name=v;it.rayon=editRayon;render();enqueue('edit-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,{name:it.name,rayon:it.rayon})},function(){it.name=oldN;it.rayon=oldR},'Erreur serveur : modification annulée.');}
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
+  var old={name:it.name,rayon:it.rayon,jour:it.jour,repas:it.repas};
+  Object.keys(fields).forEach(function(k){it[k]=fields[k]});
+  render();
+  enqueue('edit-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,fields)},
+    function(){Object.keys(old).forEach(function(k){it[k]=old[k]})},
+    'Erreur serveur : modification annulée.');
+}
+function applyEditRayon(t){applyEdit({rayon:t})}
+function applyEditSlot(day,meal){applyEdit({jour:day,repas:meal})}
+function closeEdit(){document.getElementById('editOverlay').style.display='none';editingRow=null}
+function saveEdit(){
+  var v=document.getElementById('editName').value.trim();
+  if(!v){msg('Nom de l’article manquant');return}
+  applyEdit({name:v});
 }
 function askDelete(row){
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
@@ -376,13 +378,11 @@ init();
 // --- Synchronisation quasi temps réel (invité) ---
 var _syncVersion=null,_syncAt=Date.now(),_syncChecking=false,_newKeys={},_syncStarted=false;
 function setSync(state){
-  var dot=document.getElementById('syncDot'),txt=document.getElementById('syncText');
+  var dot=document.getElementById('syncDot');
   if(!dot)return;
   dot.className='dot'+(state==='check'?' check':state==='off'?' off':'');
-  if(state==='check')txt.textContent='vérification…';
-  else if(state==='off')txt.textContent='hors ligne';
-  else{var sec=Math.floor((Date.now()-_syncAt)/1000);
-    txt.textContent=sec<3?'à jour':'à jour il y a '+sec+' s';}
+  dot.title=state==='check'?'mise à jour…':state==='off'?'hors ligne':'à jour';
+  dot.setAttribute('aria-label',dot.title);
 }
 function syncBusy(){
   if(_running||_queue.length)return true;
@@ -429,8 +429,6 @@ function checkSync(){
 function startSync(){
   if(_syncStarted)return;_syncStarted=true;
   setInterval(function(){if(document.visibilityState==='visible')checkSync()},20000);
-  setInterval(function(){var d=document.getElementById('syncDot');
-    if(d&&d.className==='dot')setSync('ok')},1000);
   document.addEventListener('visibilitychange',function(){
     if(document.visibilityState==='visible')checkSync();
   });

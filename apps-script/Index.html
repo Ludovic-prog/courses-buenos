@@ -90,14 +90,13 @@
   .daychip small{display:block;font-size:11px;opacity:.8}
   .mealtitle{margin:6px 12px 0;padding:11px 12px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;display:flex;gap:8px;align-items:center}
   .mealtitle input{flex:1;min-width:0;border:0;padding:0;font-size:16px;font-weight:700;color:#28511f;outline:none}
-  .movebtn{flex:none;width:38px;height:38px;padding:0;border:1px solid #b9cbb9;border-radius:9px;background:#eef4ee;font-size:17px;line-height:1;cursor:pointer}
   .recap h3{margin:12px 0 4px;color:#28511f;font-size:15px}.recap ul{margin:2px 0 6px;padding-left:18px}
   .destgrid{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
   @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
-.sync{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;background:rgba(255,255,255,.16);padding:6px 10px;border-radius:999px;white-space:nowrap}
-.sync .dot{width:9px;height:9px;border-radius:50%;background:#7ee08a;flex:none}
-.sync .dot.check{background:#ffd54f;animation:syncpulse 1s infinite}
-.sync .dot.off{background:#ef9a9a}
+.sync{display:inline-flex;align-items:center;padding:6px}
+.sync .dot{width:14px;height:14px;border-radius:50%;background:#7ee08a;flex:none}
+.sync .dot.check{background:#ffb300;animation:syncpulse .8s infinite}
+.sync .dot.off{background:#e53935}
 @keyframes syncpulse{50%{opacity:.35}}
 .item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
 #syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
@@ -106,7 +105,7 @@
 <body>
 <div class="sticky">
 <div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
-<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses — Famille Bueno</span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button><span class="sync"><span class="dot" id="syncDot"></span><span id="syncText">à jour</span></span></header>
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button><span class="sync"><span class="dot" id="syncDot" title="à jour" aria-label="à jour"></span></span></header>
 <div id="syncToast"></div>
 <div class="tabs">
   <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
@@ -239,13 +238,15 @@
 
 
 <div class="overlay" id="editItemOverlay"><div class="sheet">
-  <h2>Modifier l'article</h2>
+  <h2 id="editItemTitle">Modifier l'article</h2>
   <div class="flabel" style="padding-left:0">Nom</div>
   <input id="editItemName">
   <div class="flabel" style="padding-left:0">Rayon</div>
   <div class="rayonGrid" id="editItemRayons"></div>
-  <button onclick="saveEditItem()">Enregistrer</button>
-  <button class="grey" onclick="closeEditItem()">Annuler</button>
+  <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
+  <div class="destgrid" id="editItemSlots"></div>
+  <button onclick="saveEditItem()">Enregistrer le nom</button>
+  <button class="grey" onclick="closeEditItem()">Fermer</button>
 </div></div>
 <div class="overlay" id="shareOverlay"><div class="sheet">
   <h2>Partager l'événement</h2>
@@ -254,12 +255,6 @@
   <button onclick="doShare()">Générer / régénérer le code</button>
   <button class="danger" id="revokeShareBtn" onclick="doRevokeShare()">Révoquer le partage</button>
   <button class="grey" onclick="closeShare()">Fermer</button>
-</div></div>
-<div class="overlay" id="moveItemOverlay"><div class="sheet">
-  <h2 id="moveItemTitle">Déplacer</h2>
-  <div class="flabel" style="padding-left:0">Vers un repas</div><div class="destgrid" id="moveMeals"></div>
-  <div class="flabel" style="padding-left:0">Vers une catégorie</div><div class="destgrid" id="moveCats"></div>
-  <button class="grey" onclick="closeMoveItem()">Annuler</button>
 </div></div>
 <div class="overlay" id="recapOverlay"><div class="sheet">
   <h2>Récap des repas</h2><div class="recap" id="recapBody"></div>
@@ -581,7 +576,7 @@ var RAYON_ICONS={'Fruits et légumes':'🥦','Viandes et poissons':'🍖','Crèm
 
 var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
 var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
-var curDay='',curMeal='À classer',movingItemRow=null;
+var curDay='',curMeal='À classer';
 function isCatMeal(m){return EVENT_CATS.indexOf(m||curMeal)>-1}
 function eventDays(e){var out=[];if(!e||!e.dateDebut||!e.dateFin)return out;
  var d=new Date(e.dateDebut+'T12:00:00'),end=new Date(e.dateFin+'T12:00:00');
@@ -612,26 +607,6 @@ function saveMealTitle(v){
  render();
  enqueue('mealtitle-'+e.id+'-'+day+'-'+meal,function(runner){runner.setMealTitle(e.id,day,meal,v)},
   function(){load()},'Erreur serveur : titre annulé, liste rechargée.');
-}
-function openMoveItem(row){
- var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
- movingItemRow=row;
- document.getElementById('moveItemTitle').textContent='Déplacer « '+it.name+' »';
- var days=eventDays(curEvent());
- document.getElementById('moveMeals').innerHTML=days.length?days.map(function(iso){
-  return MEALS.map(function(m){return '<button class="chip" onclick="moveItemTo(\''+iso+'\',\''+m+'\')">'+fmtDay(iso).j+' '+fmtDay(iso).s+' '+MEAL_ICONS[m]+' '+m+'</button>'}).join('')}).join('')
-  :'<div class="sub">Sans dates : catégories seulement.</div>';
- document.getElementById('moveCats').innerHTML=EVENT_CATS.map(function(c){
-  return '<button class="chip'+(c==='À classer'?' inbox':'')+'" onclick="moveItemTo(\'\',\''+c+'\')">'+MEAL_ICONS[c]+' '+c+'</button>'}).join('');
- document.getElementById('moveItemOverlay').style.display='flex';
-}
-function closeMoveItem(){document.getElementById('moveItemOverlay').style.display='none';movingItemRow=null}
-function moveItemTo(day,meal){
- var row=movingItemRow;closeMoveItem();
- var it=DATA.eventItems.filter(function(x){return x.row===row})[0];if(!it)return;
- var oldJ=it.jour,oldM=it.repas;it.jour=day;it.repas=meal;render();
- enqueue('evmove-'+row,function(runner){runner.updateEventItem(it.row,{jour:it.jour,repas:it.repas})},
-  function(){it.jour=oldJ;it.repas=oldM},'Erreur serveur : déplacement de « '+it.name+' » annulé.');
 }
 function recapEvent(){
  var e=curEvent();if(!e)return;
@@ -708,10 +683,9 @@ function renderEvents(){
       var nameHtml=editingItemNameRow===it.row
         ?'<input class="nameInput" id="itemNameInput" value="'+esc(it.name)+'" onblur="saveItemName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingItemNameRow=null;render()}">'
         :'<div class="name" title="Toucher pour renommer" style="'+(it.achete&&!selectingEvent?'text-decoration:line-through;color:#8a9a8a':'')+'" onclick="editItemName('+it.row+')">'+esc(it.name)+'</div>'+
-         '<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+(it.ajoutePar?' · ajouté par '+esc(it.ajoutePar):'')+'</div>';
+         (q?'<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+'</div>':'');
       return '<div class="item'+(_newKeys['e'+it.row]?' newitem':'')+'">'+left+thumb+'<div class="grow">'+nameHtml+'</div>'+
         '<span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setEventQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
-        '<button class="movebtn" title="Déplacer" onclick="openMoveItem('+it.row+')">⇄</button>'+
         '<button class="editbtn" title="Modifier" onclick="openEditItem('+it.row+')">✎</button>'+
         '<button class="delbtn" title="Supprimer" onclick="askDeleteEventItem('+it.row+')">🗑</button></div>';
     }).join('');
@@ -801,22 +775,49 @@ function saveItemName(row){
 function openEditItem(row){
   var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
   editingItemRow=row;editItemRayon=it.rayon;
+  document.getElementById('editItemTitle').textContent="Modifier l'article"+(it.ajoutePar?' - ajouté par '+it.ajoutePar:'');
   document.getElementById('editItemName').value=it.name;
-  renderEditItemRayons();
+  renderEditItemRayons();renderEditItemSlots(it);
   document.getElementById('editItemOverlay').style.display='flex';
 }
 function renderEditItemRayons(){
   document.getElementById('editItemRayons').innerHTML=DATA.themes.map(function(t){
-    return '<button class="chip'+(t===editItemRayon?' on':'')+'" onclick="editItemRayon=\''+t.replace(/'/g,"\\'")+'\';renderEditItemRayons()">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</button>';
+    return '<button class="chip'+(t===editItemRayon?' on':'')+'" onclick="applyEditItemRayon(\''+t.replace(/'/g,"\\'")+'\')">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</button>';
   }).join('');
 }
-function closeEditItem(){document.getElementById('editItemOverlay').style.display='none';editingItemRow=null}
-function saveEditItem(){
+function renderEditItemSlots(it){
+  var days=eventDays(curEvent());
+  var meals=days.length?days.map(function(iso){
+    return MEALS.map(function(m){
+      var on=it.jour===iso&&it.repas===m;
+      return '<button class="chip'+(on?' on':'')+'" onclick="applyEditItemSlot(\''+iso+'\',\''+m+'\')">'+fmtDay(iso).j+' '+fmtDay(iso).s+' '+MEAL_ICONS[m]+' '+m+'</button>';
+    }).join('');
+  }).join(''):'';
+  var cats=EVENT_CATS.map(function(c){
+    return '<button class="chip'+(it.repas===c?' on':'')+(c==='À classer'?' inbox':'')+'" onclick="applyEditItemSlot(\'\',\''+c+'\')">'+MEAL_ICONS[c]+' '+c+'</button>';
+  }).join('');
+  document.getElementById('editItemSlots').innerHTML=meals+cats;
+}
+function applyEditItem(fields){
   if(editingItemRow===null)return;
   var v=document.getElementById('editItemName').value.trim();
-  if(!v){msg('Nom de l’article manquant');return}
+  if(v)fields.name=v;
   var row=editingItemRow;closeEditItem();
-  var it=DATA.eventItems.filter(function(x){return x.row===row})[0];if(it){var oldN=it.name,oldR=it.rayon;it.name=v;it.rayon=editItemRayon;render();enqueue('evedit-'+row,function(runner){runner.updateEventItem(it.row,{name:it.name,rayon:it.rayon})},function(){it.name=oldN;it.rayon=oldR},'Erreur serveur : modification annulée.');}
+  var it=DATA.eventItems.filter(function(x){return x.row===row})[0];if(!it)return;
+  var old={name:it.name,rayon:it.rayon,jour:it.jour,repas:it.repas};
+  Object.keys(fields).forEach(function(k){it[k]=fields[k]});
+  render();
+  enqueue('evedit-'+row,function(runner){runner.updateEventItem(it.row,fields)},
+    function(){Object.keys(old).forEach(function(k){it[k]=old[k]})},
+    'Erreur serveur : modification annulée.');
+}
+function applyEditItemRayon(t){applyEditItem({rayon:t})}
+function applyEditItemSlot(day,meal){applyEditItem({jour:day,repas:meal})}
+function closeEditItem(){document.getElementById('editItemOverlay').style.display='none';editingItemRow=null}
+function saveEditItem(){
+  var v=document.getElementById('editItemName').value.trim();
+  if(!v){msg('Nom de l’article manquant');return}
+  applyEditItem({name:v});
 }
 function askDeleteEventItem(row){
   var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
@@ -904,13 +905,11 @@ load();
 // --- Synchronisation quasi temps réel ---
 var _syncVersion=null,_syncAt=Date.now(),_syncTimer=null,_syncChecking=false,_newKeys={},_syncStarted=false;
 function setSync(state){
-  var dot=document.getElementById('syncDot'),txt=document.getElementById('syncText');
+  var dot=document.getElementById('syncDot');
   if(!dot)return;
   dot.className='dot'+(state==='check'?' check':state==='off'?' off':'');
-  if(state==='check')txt.textContent='vérification…';
-  else if(state==='off')txt.textContent='hors ligne';
-  else{var sec=Math.floor((Date.now()-_syncAt)/1000);
-    txt.textContent=sec<3?'à jour':'à jour il y a '+sec+' s';}
+  dot.title=state==='check'?'mise à jour…':state==='off'?'hors ligne':'à jour';
+  dot.setAttribute('aria-label',dot.title);
 }
 function syncBusy(){
   if(_running||_queue.length)return true;
@@ -967,8 +966,6 @@ function startSync(){
   setInterval(function(){
     if(document.visibilityState==='visible'){checkSync();setSync(document.getElementById('syncDot').className.indexOf('off')>-1?'off':'ok')}
   },20000);
-  setInterval(function(){var d=document.getElementById('syncDot');
-    if(d&&d.className==='dot')setSync('ok')},1000);
   document.addEventListener('visibilitychange',function(){
     if(document.visibilityState==='visible')checkSync();
   });
