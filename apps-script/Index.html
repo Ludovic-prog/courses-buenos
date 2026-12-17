@@ -129,6 +129,23 @@
   .recettemulti .rmoption input{width:22px;height:22px;flex:none}
   .recettemulti .rmoption.on{background:#e8f5e9;font-weight:700}
   .recettemulti .rmbadge{margin-left:auto;font-size:12px;color:#28511f;background:#dde8dd;border-radius:999px;padding:3px 9px;font-weight:700}
+  .recettewrap{margin:8px 0}
+  .recettewrap .item{margin:0}
+  .recetteprogress{height:8px;background:#e3ece3;border-radius:999px;margin:8px 4px 0;overflow:hidden}
+  .recetteprogress .bar{height:100%;background:#43a047;border-radius:999px}
+  .recettetaken{font-size:13px;color:#5a6b5a;margin-top:2px}
+  .recetteings{display:none;background:#fff;border-radius:12px;margin-top:6px;padding:2px 14px 8px}
+  .recetteings.open{display:block}
+  .recetteing{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #edf3ed}
+  .recetteing:first-child{border-top:0}
+  .recetteing .ingname{flex:1;min-width:0}
+  .recetteing .ingqty{color:#5a6b5a;font-size:13px}
+  .ingpill{flex:none;font-size:12px;font-weight:700;border-radius:999px;padding:4px 10px}
+  .ingpill.auchan{background:#ffe0b2;color:#8d5a00}
+  .ingpill.leclerc{background:#bbdefb;color:#0d47a1}
+  .ingpill.list{background:#e8f5e9;color:#28511f}
+  .ingpill.none{background:#f1f1f1;color:#777}
+  .recettelegend{color:#5a6b5a;font-size:13px;line-height:1.6;padding:8px 4px 0}
   .sheet .swapdest button{margin-top:0;background:#fff;color:#1c2b1c;border:1px solid #b9cbb9;text-align:left;font-size:15px;font-weight:600}
   #printArea{display:none}
   @media print{
@@ -216,6 +233,7 @@
 
 <div id="viewRecettesBody" style="display:none"><div class="count" id="countRecettes"></div>
   <div id="listRecettes"></div>
+  <div class="recettelegend">🛒 Dans le panier : déjà mis au Drive.<br>✓ À acheter : dans la liste, pas encore au panier.<br>○ Pas pris : Nb à 0, pas dans les courses.</div>
   <div class="add">
     <h2 id="recetteFormTitle">Nouvelle recette</h2>
     <div class="grid">
@@ -452,6 +470,25 @@ function courseMatchesRecette(r){
   var linked=parseLinkedRecettes(r.c6).map(function(x){return x.toLowerCase()});
   return linked.indexOf(F.recette.trim().toLowerCase())>-1;
 }
+
+var _recetteOpen={};
+function toggleRecetteIngs(key){
+  _recetteOpen[key]=!_recetteOpen[key];
+  render();
+}
+function recetteIngredients(r){
+  var name=String(r.c1||'').trim().toLowerCase();
+  if(!name)return [];
+  return DATA.courses.filter(function(c){
+    return parseLinkedRecettes(c.c6).map(function(x){return x.toLowerCase()}).indexOf(name)>-1;
+  }).sort(function(a,b){return String(a.c4).localeCompare(b.c4)||String(a.c1).localeCompare(b.c1)});
+}
+function ingredientState(c){
+  if(c.c3==='Panier Auchan')return {cls:'auchan',label:'🛒 Panier Auchan',taken:true};
+  if(c.c3==='Panier Leclerc')return {cls:'leclerc',label:'🛒 Panier Leclerc',taken:true};
+  if(Number(c.c0)>0)return {cls:'list',label:'✓ À acheter',taken:true};
+  return {cls:'none',label:'○ Pas pris',taken:false};
+}
 function buildChips(){
   var icons={'Fruits et légumes':'🥦 ','Viandes et poissons':'🍖 ','Crèmerie et œufs':'🧀 ','Boulangerie':'🥖 ','Épicerie salée':'🥫 ','Épicerie sucrée':'🍪 ','Boissons':'🥤 ','Surgelés':'🧊 ','Apéro':'🥨 ','Hygiène et maison':'🧴 ','Autre':'🛒 '};
   chipRow('chipsRayon','rayon',['Tous'].concat(DATA.themes),['Tous'].concat(DATA.themes.map(function(t){return (icons[t]||'')+t})));
@@ -529,9 +566,17 @@ function render(){
   });
   countRecettes.textContent=rl.length+' recette(s)';
   listRecettes.innerHTML=rl.map(function(r){
-    return '<div class="item'+(_newKeys['r'+r.row]?' newitem':'')+'"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleRecette('+r.row+',this.checked)">'+
-      '<span class="icon">'+iconRecette(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c6)+'</div></div>'+
-      '<div class="side"><span class="badge '+(r.c3==='Dans le panier'?'danspanier':'')+'" style="text-align:center">'+esc(r.c3)+'</span><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div></div></div>';
+    var ings=recetteIngredients(r);
+    var taken=ings.filter(function(c){return ingredientState(c).taken}).length;
+    var pct=ings.length?Math.round(taken/ings.length*100):0;
+    var open=!!_recetteOpen[r.row];
+    var ingHtml=open?'<div class="recetteings open">'+(ings.length?ings.map(function(c){
+      var st=ingredientState(c);
+      return '<div class="recetteing"><span class="ingname">'+esc(c.c1)+(c.c2?' <span class="ingqty">'+esc(c.c2)+'</span>':'')+'</span><span class="ingpill '+st.cls+'">'+st.label+'</span></div>';
+    }).join(''):'<div class="recetteing"><span class="ingname">Aucun ingrédient lié</span></div>')+'</div>':'';
+    return '<div class="recettewrap"><div class="item'+(_newKeys['r'+r.row]?' newitem':'')+'"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleRecette('+r.row+',this.checked)">'+
+      '<span class="icon">'+iconRecette(r)+'</span><div class="grow" onclick="toggleRecetteIngs('+r.row+')" style="cursor:pointer"><div class="name">'+esc(r.c1)+' <span style="color:#28511f;font-weight:800">'+(open?'▴':'▾')+'</span></div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c6)+'</div><div class="recettetaken">'+taken+'/'+ings.length+' ingrédients pris</div><div class="recetteprogress"><div class="bar" style="width:'+pct+'%"></div></div></div>'+
+      '<div class="side"><span class="badge '+(r.c3==='Dans le panier'?'danspanier':'')+'" style="text-align:center">'+esc(r.c3)+'</span><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div></div></div>'+ingHtml+'</div>';
   }).join('')||'<div class="count">Aucune recette</div>';
   updateSummary();
   renderEvents();
