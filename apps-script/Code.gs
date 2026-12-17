@@ -230,13 +230,14 @@ function formatEventRow_(sh, row) {
   sh.getRange(row, 7).setDataValidation(checkbox_());
   sh.getRange(row, 3).setNumberFormat('dd/mm/yyyy hh:mm');
   sh.getRange(row, 6).setNumberFormat('dd/mm/yyyy hh:mm');
-  sh.getRange(row, 8, 1, 2).setNumberFormat('dd/mm/yyyy');
+  sh.getRange(row, 8, 1, 2).setDataValidation(null).setNumberFormat('dd/mm/yyyy');
 }
 function formatItemRow_(sh, row) {
   sh.getRange(row, 3).setDataValidation(list_(THEMES));
   sh.getRange(row, 5).setDataValidation(checkbox_());
   sh.getRange(row, 9).setDataValidation(list_(MEALS.concat(EVENT_CATS)));
-  sh.getRange(row, 8).setNumberFormat('dd/mm/yyyy');
+  sh.getRange(row, 8).setDataValidation(null).setNumberFormat('dd/mm/yyyy');
+  sh.getRange(row, 10).setDataValidation(null);
 }
 function findEvent_(id) {
   var evs = readEventsRaw_();
