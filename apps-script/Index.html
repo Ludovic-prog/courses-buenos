@@ -38,6 +38,7 @@
   .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 4px;scrollbar-width:none}
   .trio{display:flex;gap:14px;overflow-x:auto;padding:0 12px 2px;scrollbar-width:none}.trio::-webkit-scrollbar{display:none}
   .trio .group{flex:none}.trio .flabel{padding:8px 0 4px}.trio .chips{padding:2px 0 4px;overflow:visible}
+  .trio select{width:auto;max-width:230px;padding:8px 10px;border-radius:999px;font-size:14px;cursor:pointer}
   .chips::-webkit-scrollbar{display:none}
   .chip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer}
   .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
@@ -150,6 +151,7 @@
       <div class="group"><div class="flabel">À acheter</div><div class="chips" id="chipsAcheter"></div></div>
       <div class="group"><div class="flabel">Panier</div><div class="chips" id="chipsPanier"></div></div>
       <div class="group"><div class="flabel">Fréquence</div><div class="chips" id="chipsFreq"></div></div>
+      <div class="group"><div class="flabel">Recette</div><div class="chips"><select id="fRecette" aria-label="Filtrer par recette cochée" onchange="pickRecette(this.value)"><option value="">Toutes les recettes</option></select></div></div>
     </div>
     <div class="searchwrap"><span class="searchfield"><input id="fSearch" placeholder="Rechercher un article…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('fSearch')">✕</button></span><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button></div>
   </div>
@@ -331,7 +333,7 @@ function show(v){
   document.getElementById('tabRecettes').className=v==='recettes'?'on':'';
   document.getElementById('tabEvents').className=v==='events'?'on':'';
 checkSync();}
-var F={rayon:'Tous',acheter:'Toutes',panier:'Tous',freq:'Toutes',cat:'Toutes',racherter:'Toutes',statut:'Tous'};
+var F={rayon:'Tous',acheter:'Toutes',panier:'Tous',freq:'Toutes',recette:'',cat:'Toutes',racherter:'Toutes',statut:'Tous'};
 var filtersOpen=true;
 function foldFilters(){
   filtersOpen=!filtersOpen;
@@ -353,7 +355,7 @@ function updateSummary(){
     document.getElementById('eventSummary').textContent=ev?ev.name+' · '+(typeof slotLabel==='function'&&curMeal?slotLabel(curDay,curMeal):'')+' · '+curItems().length+' article(s)':'Aucun événement';
     return}
   el.textContent=courses?
-    'Rayon : '+F.rayon+' · À acheter : '+F.acheter+' · Panier : '+F.panier+' · Fréquence : '+F.freq:
+    'Rayon : '+F.rayon+' · À acheter : '+F.acheter+' · Panier : '+F.panier+' · Fréquence : '+F.freq+(F.recette?' · Recette : '+F.recette:''):
     'Catégorie : '+F.cat+' · À acheter : '+F.racherter+' · Statut : '+F.statut;
   el.style.display='block';
 }
@@ -364,6 +366,28 @@ function chipRow(id,key,values,labels){
   }).join('');
 }
 function pickChip(key,v){F[key]=v;buildChips();render();updateSummary()}
+function pickRecette(v){F.recette=v;render();updateSummary()}
+var _recetteFilterSig=null;
+function checkedRecettes(){return DATA.recettes.filter(function(r){return r.c0===true&&String(r.c1||'').trim()})}
+function buildRecetteFilter(){
+  var recettes=checkedRecettes();
+  if(F.recette&&!recettes.some(function(r){return String(r.c1)===F.recette}))F.recette='';
+  var sig=recettes.map(function(r){return r.c2+'\u0001'+r.c1}).join('\u0002');
+  var sel=document.getElementById('fRecette');
+  if(!sel)return;
+  if(sig!==_recetteFilterSig){
+    _recetteFilterSig=sig;
+    sel.innerHTML='<option value="">Toutes les recettes</option>'+recettes.map(function(r){
+      return '<option value="'+esc(r.c1)+'">'+esc(iconRecette(r)+' '+r.c1)+'</option>';
+    }).join('');
+  }
+  if(sel.value!==F.recette)sel.value=F.recette;
+}
+function courseMatchesRecette(r){
+  if(!F.recette)return true;
+  var linked=String(r.c6||'').split(/[,;\/]/).map(function(x){return x.trim().toLowerCase()});
+  return linked.indexOf(F.recette.trim().toLowerCase())>-1;
+}
 function buildChips(){
   var icons={'Fruits et légumes':'🥦 ','Viandes et poissons':'🍖 ','Crèmerie et œufs':'🧀 ','Boulangerie':'🥖 ','Épicerie salée':'🥫 ','Épicerie sucrée':'🍪 ','Boissons':'🥤 ','Surgelés':'🧊 ','Apéro':'🥨 ','Hygiène et maison':'🧴 ','Autre':'🛒 '};
   chipRow('chipsRayon','rayon',['Tous'].concat(DATA.themes),['Tous'].concat(DATA.themes.map(function(t){return (icons[t]||'')+t})));
@@ -373,6 +397,7 @@ function buildChips(){
   chipRow('chipsCat','cat',['Toutes','Apéro','Entrée','Plat','Dessert','Boisson'],['Toutes','🥨 Apéro','🥗 Entrée','🍽️ Plat','🍰 Dessert','🥤 Boisson']);
   chipRow('chipsRAcheter','racherter',['Toutes','Oui','Non']);
   chipRow('chipsStatut','statut',['Tous','Idée','Dans le panier']);
+  buildRecetteFilter();
 }
 
 
@@ -409,10 +434,11 @@ function load(){
 function updateSearchClear(input){var b=input.parentNode.querySelector('.searchclear');if(b)b.style.display=input.value?'flex':'none'}
 function clearSearch(id){var input=document.getElementById(id);input.value='';updateSearchClear(input);render();input.focus()}
 function render(){
+  buildRecetteFilter();
   var th=F.rayon,ac=F.acheter,pa=F.panier,fr=F.freq,se=fSearch.value.toLowerCase();
   var list=DATA.courses.filter(function(r){
     return (th==='Tous'||r.c4===th)&&(ac==='Toutes'||(ac==='Oui')===(Number(r.c0)>0))&&
-      (pa==='Tous'||r.c3===pa)&&(fr==='Toutes'||r.c5===fr)&&(!se||String(r.c1).toLowerCase().indexOf(se)>-1);
+      (pa==='Tous'||r.c3===pa)&&(fr==='Toutes'||r.c5===fr)&&courseMatchesRecette(r)&&(!se||String(r.c1).toLowerCase().indexOf(se)>-1);
   }).sort(function(a,b){return String(a.c4).localeCompare(b.c4)||String(a.c1).localeCompare(b.c1)});
   countCourses.textContent=list.length+' article(s)';
   lastCourseRows=list.map(function(r){return r.row});
@@ -442,6 +468,7 @@ function render(){
       '<span class="icon">'+iconRecette(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c6)+'</div></div>'+
       '<div class="side"><span class="badge '+(r.c3==='Dans le panier'?'danspanier':'')+'" style="text-align:center">'+esc(r.c3)+'</span><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div></div></div>';
   }).join('')||'<div class="count">Aucune recette</div>';
+  updateSummary();
   renderEvents();
 }
 function setNb(row,v){
