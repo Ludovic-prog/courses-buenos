@@ -40,7 +40,7 @@
   .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
   .chip.auchan.on{background:#e07b1f;border-color:#e07b1f}
   .chip.leclerc.on{background:#2f6fd0;border-color:#2f6fd0}
-  .searchwrap{padding:8px 12px 10px}
+  .searchwrap{display:flex;gap:6px;padding:8px 12px 10px}.searchwrap input{flex:1;min-width:0}.searchwrap button{flex:none;width:52px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-size:19px;cursor:pointer}.searchwrap button.on{background:#28511f;color:#fff;border-color:#28511f}
   #filterSummary{display:none;padding:8px 12px 10px;font-size:13px;color:#28511f;font-weight:600}
   .cartbtn{flex:none;width:46px;height:46px;padding:0;border:1px solid #b9cbb9;border-radius:12px;background:#eef4ee;font-size:22px;line-height:1;cursor:pointer}
   .stepper{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:1px;background:#28511f;border-radius:12px;padding:3px;width:46px}
@@ -97,7 +97,7 @@
     <div class="flabel">À acheter</div><div class="chips" id="chipsAcheter"></div>
     <div class="flabel">Panier</div><div class="chips" id="chipsPanier"></div>
     <div class="flabel">Fréquence</div><div class="chips" id="chipsFreq"></div>
-    <div class="searchwrap"><input id="fSearch" placeholder="Rechercher un article…" oninput="render()"></div>
+    <div class="searchwrap"><input id="fSearch" placeholder="Rechercher un article…" oninput="render()"><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button></div>
   </div>
   <div id="filterSummary"></div>
 </div>
@@ -111,12 +111,12 @@
   </div>
 </div>
 <div id="viewEvents" style="display:none">
-  <div class="flabel">Mes événements</div><div class="chips" id="chipsEvents"></div>
+  <div id="eventTop"><div class="flabel">Mes événements</div><div class="chips" id="chipsEvents"></div></div>
+  <div id="eventSummary" style="display:none;padding:8px 12px 10px;font-size:14px;color:#28511f;font-weight:700"></div>
 </div>
 </div>
 
 <div id="viewCoursesBody">
-  <div class="actions"><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button><span class="spacer"></span></div>
   <div class="bar" id="toEventBar">
     <button class="ghost" onclick="allCoursesSel(true)">Tout</button>
     <button class="ghost" onclick="allCoursesSel(false)">Rien</button>
@@ -160,6 +160,7 @@
   </div>
 </div>
 <div id="viewEventsBody" style="display:none">
+  <div id="eventActions">
   <div class="actions">
     <button title="Dupliquer" onclick="dupEvent()">⧉</button>
     <button title="Renommer" onclick="showRenameEvent()">✎</button>
@@ -184,6 +185,7 @@
     <input id="qEventName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAddEventItem()">
     <select id="qEventRayon"></select>
     <button onclick="quickAddEventItem()">+</button>
+  </div>
   </div>
   <div id="listEventItems"></div>
   <button class="extractbtn" onclick="extractEvent()">Extraire la liste par rayon</button>
@@ -249,6 +251,9 @@ function foldFilters(){
   filtersOpen=!filtersOpen;
   document.getElementById('filtersCourses').style.display=filtersOpen?'':'none';
   document.getElementById('filtersRecettes').style.display=filtersOpen?'':'none';
+  document.getElementById('eventTop').style.display=filtersOpen?'':'none';
+  document.getElementById('eventActions').style.display=filtersOpen?'':'none';
+  document.getElementById('eventSummary').style.display=filtersOpen?'none':'block';
   document.getElementById('toggleFilters').textContent=filtersOpen?'Filtres ▴':'Filtres ▾';
   updateSummary();
 }
@@ -256,6 +261,11 @@ function updateSummary(){
   var el=document.getElementById('filterSummary');
   if(filtersOpen){el.style.display='none';return}
   var courses=document.getElementById('viewCourses').style.display!=='none';
+  var events=document.getElementById('viewEvents').style.display!=='none';
+  if(events){el.style.display='none';
+    var ev=(typeof curEvent==='function')?curEvent():null;
+    document.getElementById('eventSummary').textContent=ev?ev.name+' · '+curItems().length+' article(s)':'Aucun événement';
+    return}
   el.textContent=courses?
     'Rayon : '+F.rayon+' · À acheter : '+F.acheter+' · Panier : '+F.panier+' · Fréquence : '+F.freq:
     'Catégorie : '+F.cat+' · À acheter : '+F.racherter+' · Statut : '+F.statut;
