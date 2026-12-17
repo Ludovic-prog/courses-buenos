@@ -58,6 +58,7 @@
 @keyframes syncpulse{50%{opacity:.35}}
 .item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
 #syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
+.searchfield{position:relative;flex:1;min-width:0;display:flex}.searchfield input{flex:1;min-width:0;padding-right:44px}.searchwrap .searchclear{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:34px;height:34px;padding:0;border:0;border-radius:50%;background:#eef4ee;color:#5a6b5a;font-size:17px;line-height:1;cursor:pointer;display:none;align-items:center;justify-content:center}
 </style>
 </head>
 <body>
@@ -82,7 +83,7 @@
   <div class="flabel">Jour</div><div class="chipsrow" id="chipsDays"></div>
   <div class="flabel">Repas ou catégorie</div><div class="chipsrow" id="chipsMeals"></div>
   <div class="mealtitle" id="mealTitleBox" style="display:none"></div>
-  <div class="searchwrap"><input id="evSearch" placeholder="Rechercher dans la liste…" oninput="render()"></div>
+  <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans la liste…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div class="flabel">Ajout rapide</div>
   <div class="quick">
     <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
@@ -206,6 +207,9 @@ function recap(){
  document.getElementById('recapBody').innerHTML=html||'<div class="sub">Liste vide.</div>';
  document.getElementById('recapOverlay').style.display='flex';
 }
+
+function updateSearchClear(input){var b=input.parentNode.querySelector('.searchclear');if(b)b.style.display=input.value?'flex':'none'}
+function clearSearch(id){var input=document.getElementById(id);input.value='';updateSearchClear(input);render();input.focus()}
 function render(){
   if(!DATA)return;
   var days=eventDays();
