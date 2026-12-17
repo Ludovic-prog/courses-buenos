@@ -586,8 +586,9 @@ function pickMeal(m){curMeal=m;render()}
 function changeEventDates(){
  var e=curEvent();if(!e)return;
  var debut=document.getElementById('evStart').value,fin=document.getElementById('evEnd').value;
- if((debut&&!fin)||(!debut&&fin)){msg('Renseigne début et fin, ou laisse les deux vides');return}
- if(debut&&fin<debut){msg('Date de fin avant la date de début');return}
+ if(debut&&!fin){fin=debut;document.getElementById('evEnd').value=fin}
+ if(!debut&&fin){debut=fin;document.getElementById('evStart').value=debut}
+ if(debut&&fin<debut){fin=debut;document.getElementById('evEnd').value=fin;msg('Date de fin ajustée au '+fin)}
  var oldD=e.dateDebut,oldF=e.dateFin;e.dateDebut=debut;e.dateFin=fin;
  curItems().forEach(function(it){if(!isCatMeal(it.repas)&&(!debut||!it.jour||it.jour<debut||it.jour>fin)){it.jour='';it.repas='À classer'}});
  render();
