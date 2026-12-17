@@ -234,12 +234,12 @@
   </div>
   <div class="mealtitle" id="mealTitleBox"><span>🍽️</span><input id="mealTitleInput" placeholder="Titre du repas, ex. Raclette" onchange="saveMealTitle(this.value)"></div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
+  </div>
   <div class="flabel">Ajout rapide</div>
   <div class="quick">
     <input id="qEventName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAddEventItem()">
     <select id="qEventRayon"></select>
     <button onclick="quickAddEventItem()">+</button>
-  </div>
   </div>
   <div id="listEventItems"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap des repas</button>
