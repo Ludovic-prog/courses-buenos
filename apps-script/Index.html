@@ -35,6 +35,8 @@
   #toggleFilters{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer}
   .flabel{padding:10px 12px 4px;font-size:12px;font-weight:700;color:#5a6b5a;text-transform:uppercase;letter-spacing:.04em}
   .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 4px;scrollbar-width:none}
+  .trio{display:flex;gap:14px;overflow-x:auto;padding:0 12px 2px;scrollbar-width:none}.trio::-webkit-scrollbar{display:none}
+  .trio .group{flex:none}.trio .flabel{padding:8px 0 4px}.trio .chips{padding:2px 0 4px;overflow:visible}
   .chips::-webkit-scrollbar{display:none}
   .chip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer}
   .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
@@ -95,9 +97,11 @@
 <div id="viewCourses">
   <div class="filterzone" id="filtersCourses">
     <div class="flabel">Rayon</div><div class="chips" id="chipsRayon"></div>
-    <div class="flabel">À acheter</div><div class="chips" id="chipsAcheter"></div>
-    <div class="flabel">Panier</div><div class="chips" id="chipsPanier"></div>
-    <div class="flabel">Fréquence</div><div class="chips" id="chipsFreq"></div>
+    <div class="trio">
+      <div class="group"><div class="flabel">À acheter</div><div class="chips" id="chipsAcheter"></div></div>
+      <div class="group"><div class="flabel">Panier</div><div class="chips" id="chipsPanier"></div></div>
+      <div class="group"><div class="flabel">Fréquence</div><div class="chips" id="chipsFreq"></div></div>
+    </div>
     <div class="searchwrap"><input id="fSearch" placeholder="Rechercher un article…" oninput="render()"><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button></div>
   </div>
   <div id="filterSummary"></div>
@@ -106,8 +110,10 @@
 <div id="viewRecettes" style="display:none">
   <div class="filterzone" id="filtersRecettes">
     <div class="flabel">Catégorie</div><div class="chips" id="chipsCat"></div>
-    <div class="flabel">À acheter</div><div class="chips" id="chipsRAcheter"></div>
-    <div class="flabel">Statut</div><div class="chips" id="chipsStatut"></div>
+    <div class="trio">
+      <div class="group"><div class="flabel">À acheter</div><div class="chips" id="chipsRAcheter"></div></div>
+      <div class="group"><div class="flabel">Statut</div><div class="chips" id="chipsStatut"></div></div>
+    </div>
     <div class="searchwrap"><input id="rSearch" placeholder="Rechercher une recette…" oninput="render()"></div>
   </div>
 </div>
