@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 47;
+var APP_VERSION = 48;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -131,42 +131,61 @@ function configUsage_(kind, name) {
   }
   return count;
 }
-function addAdminItem(kind, name) {
-  checkUser_();
-  if (kind !== 'theme' && kind !== 'eventCat') throw new Error('Type invalide');
-  name = configName_(name);
-  return withLock_(function() {
-    var cfg = readConfig_(true);
-    var list = kind === 'theme' ? cfg.themes : cfg.eventCats;
-    if (list.some(function(v) { return v.toLowerCase() === name.toLowerCase(); })) {
-      throw new Error('« ' + name + ' » existe déjà');
-    }
-    if (kind === 'eventCat' && MEALS.indexOf(name) > -1) throw new Error('« ' + name + ' » est déjà un repas');
-    if (kind === 'theme' && name.toLowerCase() === 'tous') throw new Error('« Tous » est réservé au filtre');
-    list.splice(list.length - 1, 0, name);
-    return saveConfig_(cfg);
+function reclassifyColumn_(sheetName, col, removed, target, skipMeals) {
+  if (!removed.length) return 0;
+  var sh = ss_().getSheetByName(sheetName);
+  if (!sh || sh.getMaxRows() < 2) return 0;
+  var range = sh.getRange(2, col, sh.getMaxRows() - 1, 1);
+  var vals = range.getValues(), changed = 0;
+  var gone = {};
+  removed.forEach(function(v) { gone[v.toLowerCase()] = true; });
+  vals.forEach(function(r) {
+    var v = String(r[0] || '').trim();
+    if (skipMeals && MEALS.indexOf(v) > -1) return;
+    if (gone[v.toLowerCase()]) { r[0] = target; changed++; }
   });
+  if (changed) range.setValues(vals);
+  return changed;
 }
-function deleteAdminItem(kind, name) {
+function saveAdminConfig(themes, eventCats) {
   checkUser_();
-  if (kind !== 'theme' && kind !== 'eventCat') throw new Error('Type invalide');
-  name = configName_(name);
-  if ((kind === 'theme' && name === 'Autre') || (kind === 'eventCat' && name === 'À classer')) {
-    throw new Error('« ' + name + ' » est indispensable et ne peut pas être supprimé');
+  function cleanList(values, essential, kind) {
+    if (!Array.isArray(values)) throw new Error('Liste invalide');
+    var out = [], seen = {};
+    values.forEach(function(v) {
+      v = configName_(v);
+      if (seen[v.toLowerCase()]) throw new Error('« ' + v + ' » est en double');
+      if (kind === 'eventCat' && MEALS.indexOf(v) > -1) throw new Error('« ' + v + ' » est déjà un repas');
+      if (kind === 'theme' && v.toLowerCase() === 'tous') throw new Error('« Tous » est réservé au filtre');
+      seen[v.toLowerCase()] = true;
+      out.push(v);
+    });
+    out = out.filter(function(v) { return v.toLowerCase() !== essential.toLowerCase(); });
+    out.push(essential);
+    return out;
   }
+  var next = {
+    themes: cleanList(themes, 'Autre', 'theme'),
+    eventCats: cleanList(eventCats, 'À classer', 'eventCat')
+  };
   return withLock_(function() {
-    var cfg = readConfig_(true);
-    var list = kind === 'theme' ? cfg.themes : cfg.eventCats;
-    var index = -1;
-    list.forEach(function(v, i) { if (v.toLowerCase() === name.toLowerCase()) index = i; });
-    if (index === -1) throw new Error('« ' + name + ' » introuvable');
-    var used = configUsage_(kind, list[index]);
-    if (used) {
-      throw new Error('« ' + list[index] + ' » est encore utilisé par ' + used +
-        ' article(s) : reclasse-les avant de le supprimer');
+    var current = readConfig_(true);
+    function removed(oldList, newList) {
+      var keep = {};
+      newList.forEach(function(v) { keep[v.toLowerCase()] = true; });
+      return oldList.filter(function(v) { return !keep[v.toLowerCase()]; });
     }
-    list.splice(index, 1);
-    return saveConfig_(cfg);
+    var removedThemes = removed(current.themes, next.themes);
+    var removedCats = removed(current.eventCats, next.eventCats);
+    var reclassified = 0;
+    reclassified += reclassifyColumn_('Courses', 5, removedThemes, 'Autre', false);
+    reclassified += reclassifyColumn_('Articles événements', 3, removedThemes, 'Autre', false);
+    reclassified += reclassifyColumn_('Articles événements', 9, removedCats, 'À classer', true);
+    var cfg = saveConfig_(next);
+    cfg.removedThemes = removedThemes;
+    cfg.removedEventCats = removedCats;
+    cfg.reclassified = reclassified;
+    return cfg;
   });
 }
 
