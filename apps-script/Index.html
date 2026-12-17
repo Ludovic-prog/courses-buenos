@@ -94,12 +94,20 @@
   .recap h3{margin:12px 0 4px;color:#28511f;font-size:15px}.recap ul{margin:2px 0 6px;padding-left:18px}
   .destgrid{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0}
   @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
+.sync{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;background:rgba(255,255,255,.16);padding:6px 10px;border-radius:999px;white-space:nowrap}
+.sync .dot{width:9px;height:9px;border-radius:50%;background:#7ee08a;flex:none}
+.sync .dot.check{background:#ffd54f;animation:syncpulse 1s infinite}
+.sync .dot.off{background:#ef9a9a}
+@keyframes syncpulse{50%{opacity:.35}}
+.item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
+#syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
 </style>
 </head>
 <body>
 <div class="sticky">
 <div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
-<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses — Famille Bueno</span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses — Famille Bueno</span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button><span class="sync"><span class="dot" id="syncDot"></span><span id="syncText">à jour</span></span></header>
+<div id="syncToast"></div>
 <div class="tabs">
   <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
   <button id="tabRecettes" onclick="show('recettes')">Recettes</button>
@@ -279,7 +287,7 @@ function show(v){
   document.getElementById('tabCourses').className=v==='courses'?'on':'';
   document.getElementById('tabRecettes').className=v==='recettes'?'on':'';
   document.getElementById('tabEvents').className=v==='events'?'on':'';
-}
+checkSync();}
 var F={rayon:'Tous',acheter:'Toutes',panier:'Tous',freq:'Toutes',cat:'Toutes',racherter:'Toutes',statut:'Tous'};
 var filtersOpen=true;
 function foldFilters(){
@@ -346,11 +354,12 @@ function adjustRows(kind,deletedRow){
 }
 function load(){
   google.script.run.withSuccessHandler(function(d){
-    DATA=d;
+    DATA=d;_syncVersion=d.version;_syncAt=Date.now();setSync('ok');
     buildChips();
     document.getElementById('nTheme').innerHTML=d.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
     render();
     try { window.parent.postMessage('courses-buenos-loaded', '*'); } catch (e) {}
+    startSync();
   }).withFailureHandler(function(e){msg('Erreur : '+e.message)}).getData();
 }
 function render(){
@@ -370,7 +379,7 @@ function render(){
       ?'<span class="selcircle'+(courseSel[r.row]?' on':'')+'" onclick="toggleCourseSel('+r.row+')">'+(courseSel[r.row]?'✓':'')+'</span>'
       :(nb===0)?'<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('+r.row+',1)">🛒</button>'
       :'<span class="stepper"><button aria-label="Augmenter" onclick="setNb('+r.row+','+(nb+1)+')">+</button><span class="n">'+nb+'</span><button aria-label="Diminuer" onclick="setNb('+r.row+','+(nb-1)+')">−</button></span>';
-    return '<div class="item">'+qty+
+    return '<div class="item'+(_newKeys['c'+r.row]?' newitem':'')+'">'+qty+
       iconHtml(r)+'<div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c5)+(r.c6?' · '+esc(r.c6):'')+'</div></div>'+
       '<div class="side"><select class="'+cls+'" onchange="setPanier('+r.row+',this.value)">'+
       [['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map(function(p){return '<option value="'+p[0]+'" '+(p[0]===r.c3?'selected':'')+'>'+p[1]+'</option>'}).join('')+'</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('+r.row+')">🗑</button></div></div></div>';
@@ -383,7 +392,7 @@ function render(){
   });
   countRecettes.textContent=rl.length+' recette(s)';
   listRecettes.innerHTML=rl.map(function(r){
-    return '<div class="item"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleRecette('+r.row+',this.checked)">'+
+    return '<div class="item'+(_newKeys['r'+r.row]?' newitem':'')+'"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleRecette('+r.row+',this.checked)">'+
       '<span class="icon">'+iconRecette(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c6)+'</div></div>'+
       '<div class="side"><span class="badge '+(r.c3==='Dans le panier'?'danspanier':'')+'" style="text-align:center">'+esc(r.c3)+'</span><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div></div></div>';
   }).join('')||'<div class="count">Aucune recette</div>';
@@ -700,7 +709,7 @@ function renderEvents(){
         ?'<input class="nameInput" id="itemNameInput" value="'+esc(it.name)+'" onblur="saveItemName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingItemNameRow=null;render()}">'
         :'<div class="name" title="Toucher pour renommer" style="'+(it.achete&&!selectingEvent?'text-decoration:line-through;color:#8a9a8a':'')+'" onclick="editItemName('+it.row+')">'+esc(it.name)+'</div>'+
          '<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+(it.ajoutePar?' · ajouté par '+esc(it.ajoutePar):'')+'</div>';
-      return '<div class="item">'+left+thumb+'<div class="grow">'+nameHtml+'</div>'+
+      return '<div class="item'+(_newKeys['e'+it.row]?' newitem':'')+'">'+left+thumb+'<div class="grow">'+nameHtml+'</div>'+
         '<span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setEventQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
         '<button class="movebtn" title="Déplacer" onclick="openMoveItem('+it.row+')">⇄</button>'+
         '<button class="editbtn" title="Modifier" onclick="openEditItem('+it.row+')">✎</button>'+
@@ -711,7 +720,7 @@ function renderEvents(){
   document.getElementById('listEventItems').innerHTML=html;
   if(editingItemNameRow!==null){var inp=document.getElementById('itemNameInput');if(inp){inp.focus();inp.select()}}
 }
-function pickEvent(id){curEventId=id;eventSel={};editingItemNameRow=null;curDay='';curMeal='À classer';render()}
+function pickEvent(id){curEventId=id;eventSel={};editingItemNameRow=null;curDay='';curMeal='À classer';render();checkSync()}
 function newEvent(){
   server('createEvent',['✨ Nouvel événement'],'Événement créé',function(e){curEventId=e.id;setTimeout(showRenameEvent,600)});
 }
@@ -891,6 +900,80 @@ function putInEvent(){
 }
 
 load();
+
+// --- Synchronisation quasi temps réel ---
+var _syncVersion=null,_syncAt=Date.now(),_syncTimer=null,_syncChecking=false,_newKeys={},_syncStarted=false;
+function setSync(state){
+  var dot=document.getElementById('syncDot'),txt=document.getElementById('syncText');
+  if(!dot)return;
+  dot.className='dot'+(state==='check'?' check':state==='off'?' off':'');
+  if(state==='check')txt.textContent='vérification…';
+  else if(state==='off')txt.textContent='hors ligne';
+  else{var sec=Math.floor((Date.now()-_syncAt)/1000);
+    txt.textContent=sec<3?'à jour':'à jour il y a '+sec+' s';}
+}
+function syncBusy(){
+  if(_running||_queue.length)return true;
+  var ae=document.activeElement;
+  if(ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName)&&ae.value)return true;
+  var ovs=document.querySelectorAll('.overlay');
+  for(var i=0;i<ovs.length;i++)if(ovs[i].style.display==='flex')return true;
+  return false;
+}
+function syncToast(t){
+  var el=document.getElementById('syncToast');el.textContent=t;el.style.display='block';
+  setTimeout(function(){el.style.display='none'},5000);
+}
+function itemKeys(d){
+  var k={};
+  (d.courses||[]).forEach(function(r){k['c'+r.row]={name:r.c1,by:r.c8}});
+  (d.recettes||[]).forEach(function(r){k['r'+r.row]={name:r.c1,by:r.c9}});
+  (d.eventItems||[]).forEach(function(it){k['e'+it.row]={name:it.name,by:it.ajoutePar}});
+  return k;
+}
+function applySyncData(d){
+  var before=itemKeys(DATA),after=itemKeys(d),news=[];
+  Object.keys(after).forEach(function(k){
+    if(!before[k]&&after[k].by!==d.user)news.push({k:k,name:after[k].name,by:after[k].by});
+  });
+  var y=window.scrollY,qRayon=(document.getElementById('qEventRayon')||{}).value;
+  DATA=d;_syncVersion=d.version;_syncAt=Date.now();
+  _newKeys={};news.forEach(function(n){_newKeys[n.k]=true});
+  render();
+  if(qRayon)document.getElementById('qEventRayon').value=qRayon;
+  window.scrollTo(0,y);
+  if(news.length){
+    var n=news[0];
+    syncToast(news.length===1?((n.by?n.by+' a':'Quelqu’un a')+' ajouté « '+n.name+' »')
+      :news.length+' nouveaux articles ajoutés');
+    setTimeout(function(){_newKeys={};render()},6000);
+  }
+  setSync('ok');
+}
+function checkSync(){
+  if(_syncChecking||document.visibilityState!=='visible')return;
+  if(syncBusy())return; // reporté à la prochaine vérification
+  _syncChecking=true;setSync('check');
+  google.script.run.withSuccessHandler(function(v){
+    if(v===_syncVersion){_syncChecking=false;_syncAt=Date.now();setSync('ok');return}
+    if(syncBusy()){_syncChecking=false;setSync('ok');return}
+    google.script.run.withSuccessHandler(function(d){
+      _syncChecking=false;applySyncData(d);
+    }).withFailureHandler(function(){_syncChecking=false;setSync('off')}).getData();
+  }).withFailureHandler(function(){_syncChecking=false;setSync('off')}).getVersion();
+}
+function startSync(){
+  if(_syncStarted)return;_syncStarted=true;
+  setInterval(function(){
+    if(document.visibilityState==='visible'){checkSync();setSync(document.getElementById('syncDot').className.indexOf('off')>-1?'off':'ok')}
+  },20000);
+  setInterval(function(){var d=document.getElementById('syncDot');
+    if(d&&d.className==='dot')setSync('ok')},1000);
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible')checkSync();
+  });
+  window.addEventListener('focus',checkSync);
+}
 </script>
 </body>
 </html>

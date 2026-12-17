@@ -25,8 +25,11 @@ function doGet(e) {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
+function version_() { return DriveApp.getFileById(SPREADSHEET_ID).getLastUpdated().getTime(); }
+function getVersion() { checkUser_(); return version_(); }
+function guestVersion(code) { resolveGuestEvent_(code); return version_(); }
 function getData() {
-  checkUser_();
+  var email = checkUser_();
   var ss = ss_();
   function rows(sheetName, nCols) {
     var sh = ss.getSheetByName(sheetName);
@@ -46,7 +49,7 @@ function getData() {
     }
     return out;
   }
-  return { courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: THEMES,
+  return { version: version_(), user: who_(email), courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: THEMES,
     events: readEventsRaw_().map(publicEvent_), eventItems: readItemsRaw_(), mealTitles: readTitlesRaw_() };
 }
 function setNb(row, nb) {
@@ -524,7 +527,7 @@ function requirePrenom_(prenom) {
   return prenom;
 }
 function guestData_(e) {
-  return { event: { id: e.id, name: e.name, expiration: fmtDate_(e.expiration),
+  return { version: version_(), event: { id: e.id, name: e.name, expiration: fmtDate_(e.expiration),
       dateDebut: e.dateDebut || '', dateFin: e.dateFin || '' },
     items: readItemsRaw_().filter(function(it) { return it.eventId === e.id; }),
     mealTitles: readTitlesRaw_().filter(function(t) { return t.eventId === e.id; }),

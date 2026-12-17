@@ -52,10 +52,18 @@
   .chip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer}
   .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
   @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
+.sync{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;background:rgba(255,255,255,.16);padding:6px 10px;border-radius:999px;white-space:nowrap}
+.sync .dot{width:9px;height:9px;border-radius:50%;background:#7ee08a;flex:none}
+.sync .dot.check{background:#ffd54f;animation:syncpulse 1s infinite}
+.sync .dot.off{background:#ef9a9a}
+@keyframes syncpulse{50%{opacity:.35}}
+.item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
+#syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
 </style>
 </head>
 <body>
-<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span></header>
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><span class="sync"><span class="dot" id="syncDot"></span><span id="syncText">à jour</span></span></header>
+<div id="syncToast"></div>
 <div id="toast" style="display:none;position:sticky;top:72px;z-index:19;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
 
 <div class="gate" id="gate">
@@ -163,7 +171,7 @@ function enter(){
     .withFailureHandler(function(e){msg('Erreur : '+e.message)}).guestGet(CODE);
 }
 function onData(d){
-  DATA=d;
+  DATA=d;_syncVersion=d.version;_syncAt=Date.now();setSync('ok');startSync();
   document.getElementById('gate').style.display='none';
   document.getElementById('main').style.display='';
   document.getElementById('title').textContent=d.event.name;
@@ -190,8 +198,8 @@ function fmtDay(iso){var d=new Date(iso+'T12:00:00');
  return {j:['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'][d.getDay()],s:d.getDate()+' '+['janv','févr','mars','avr','mai','juin','juil','août','sept','oct','nov','déc'][d.getMonth()]}}
 function slotLabel(day,meal){return EVENT_CATS.indexOf(meal)>-1?meal:(fmtDay(day).j+' '+fmtDay(day).s+' '+meal.toLowerCase())}
 function mealTitle(day,meal){var t=(DATA.mealTitles||[]).filter(function(x){return x.jour===day&&x.repas===meal})[0];return t?t.titre:''}
-function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render()}
-function pickMeal(m){curMeal=m;render()}
+function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render();checkSync()}
+function pickMeal(m){curMeal=m;render();checkSync()}
 function openMove(row){
  var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
  movingRow=row;document.getElementById('moveTitle').textContent='Déplacer « '+it.name+' »';
@@ -252,7 +260,7 @@ function render(){
         ?'<input class="nameInput" id="nameInput" value="'+esc(it.name)+'" onblur="saveName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingNameRow=null;render()}">'
         :'<div class="name" title="Toucher pour renommer" style="'+(it.achete?'text-decoration:line-through;color:#8a9a8a':'')+'" onclick="editName('+it.row+')">'+esc(it.name)+'</div>'+
          '<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+(it.ajoutePar?' · ajouté par '+esc(it.ajoutePar):'')+'</div>';
-      return '<div class="item"><input type="checkbox" '+(it.achete?'checked':'')+' onchange="toggleItem('+it.row+',this.checked)">'+
+      return '<div class="item'+(_newKeys[it.row]?' newitem':'')+'"><input type="checkbox" '+(it.achete?'checked':'')+' onchange="toggleItem('+it.row+',this.checked)">'+
         (it.image?'<img class="thumb" loading="lazy" src="'+esc(it.image)+'" alt="">':'')+
         '<div class="grow">'+nameHtml+'</div>'+
         '<span class="hstep"><button aria-label="Diminuer" onclick="setQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
@@ -364,6 +372,70 @@ function copyExtract(){
   }else document.execCommand('copy');
 }
 init();
+
+// --- Synchronisation quasi temps réel (invité) ---
+var _syncVersion=null,_syncAt=Date.now(),_syncChecking=false,_newKeys={},_syncStarted=false;
+function setSync(state){
+  var dot=document.getElementById('syncDot'),txt=document.getElementById('syncText');
+  if(!dot)return;
+  dot.className='dot'+(state==='check'?' check':state==='off'?' off':'');
+  if(state==='check')txt.textContent='vérification…';
+  else if(state==='off')txt.textContent='hors ligne';
+  else{var sec=Math.floor((Date.now()-_syncAt)/1000);
+    txt.textContent=sec<3?'à jour':'à jour il y a '+sec+' s';}
+}
+function syncBusy(){
+  if(_running||_queue.length)return true;
+  var ae=document.activeElement;
+  if(ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName)&&ae.value)return true;
+  var ovs=document.querySelectorAll('.overlay');
+  for(var i=0;i<ovs.length;i++)if(ovs[i].style.display==='flex')return true;
+  return false;
+}
+function syncToast(t){
+  var el=document.getElementById('syncToast');el.textContent=t;el.style.display='block';
+  setTimeout(function(){el.style.display='none'},5000);
+}
+function applySyncData(d){
+  var before={};(DATA.items||[]).forEach(function(it){before[it.row]=true});
+  var news=(d.items||[]).filter(function(it){return !before[it.row]&&it.ajoutePar!==PRENOM});
+  var y=window.scrollY,qRayon=(document.getElementById('qRayon')||{}).value;
+  DATA=d;_syncVersion=d.version;_syncAt=Date.now();
+  document.getElementById('title').textContent=d.event.name;
+  _newKeys={};news.forEach(function(it){_newKeys[it.row]=true});
+  render();
+  if(qRayon)document.getElementById('qRayon').value=qRayon;
+  window.scrollTo(0,y);
+  if(news.length){
+    var n=news[0];
+    syncToast(news.length===1?((n.ajoutePar?n.ajoutePar+' a':'Quelqu’un a')+' ajouté « '+n.name+' »')
+      :news.length+' nouveaux articles ajoutés');
+    setTimeout(function(){_newKeys={};render()},6000);
+  }
+  setSync('ok');
+}
+function checkSync(){
+  if(_syncChecking||!CODE||document.visibilityState!=='visible')return;
+  if(syncBusy())return;
+  _syncChecking=true;setSync('check');
+  google.script.run.withSuccessHandler(function(v){
+    if(v===_syncVersion){_syncChecking=false;_syncAt=Date.now();setSync('ok');return}
+    if(syncBusy()){_syncChecking=false;setSync('ok');return}
+    google.script.run.withSuccessHandler(function(d){
+      _syncChecking=false;applySyncData(d);
+    }).withFailureHandler(function(){_syncChecking=false;setSync('off')}).guestGet(CODE);
+  }).withFailureHandler(function(){_syncChecking=false;setSync('off')}).guestVersion(CODE);
+}
+function startSync(){
+  if(_syncStarted)return;_syncStarted=true;
+  setInterval(function(){if(document.visibilityState==='visible')checkSync()},20000);
+  setInterval(function(){var d=document.getElementById('syncDot');
+    if(d&&d.className==='dot')setSync('ok')},1000);
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible')checkSync();
+  });
+  window.addEventListener('focus',checkSync);
+}
 </script>
 </body>
 </html>
