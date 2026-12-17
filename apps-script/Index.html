@@ -653,8 +653,10 @@ function renderEvents(){
   document.getElementById('chipsEvents').innerHTML=evs.map(function(e){
     return '<button class="chip'+(e.id===curEventId?' on':'')+'" onclick="pickEvent(\''+e.id+'\')">'+esc(e.name)+'</button>';
   }).join('')+'<button class="chip" onclick="newEvent()">＋ Nouvel événement</button>';
-  document.getElementById('qEventRayon').innerHTML=DATA.themes.map(function(t){
+  var _qr=document.getElementById('qEventRayon'),_qrv=_qr.value;
+  _qr.innerHTML=DATA.themes.map(function(t){
     return '<option value="'+esc(t)+'">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</option>'}).join('');
+  if(_qrv&&DATA.themes.indexOf(_qrv)>-1)_qr.value=_qrv;
   document.getElementById('toEventDest').innerHTML=evs.map(function(e){
     return '<option value="'+e.id+'">'+esc(e.name)+'</option>'}).join('');
   document.getElementById('copyEventDest').innerHTML=evs.filter(function(e){return e.id!==curEventId}).map(function(e){

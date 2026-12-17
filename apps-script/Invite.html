@@ -168,8 +168,10 @@ function onData(d){
   document.getElementById('main').style.display='';
   document.getElementById('title').textContent=d.event.name;
   document.getElementById('hello').textContent='Bonjour '+PRENOM+' ! Tu peux ajouter, cocher, ajuster et supprimer les articles de cette liste.';
-  document.getElementById('qRayon').innerHTML=d.themes.map(function(t){
+  var _qr=document.getElementById('qRayon'),_qrv=_qr.value;
+  _qr.innerHTML=d.themes.map(function(t){
     return '<option value="'+esc(t)+'">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</option>'}).join('');
+  if(_qrv&&d.themes.indexOf(_qrv)>-1)_qr.value=_qrv;
   render();
 }
 function reload(){
