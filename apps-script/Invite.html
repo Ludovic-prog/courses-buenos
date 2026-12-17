@@ -46,6 +46,7 @@
 </head>
 <body>
 <header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span></header>
+<div id="toast" style="display:none;position:sticky;top:72px;z-index:19;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
 
 <div class="gate" id="gate">
   <h2>Bienvenue !</h2>
@@ -97,6 +98,22 @@
 <script>
 var DATA=null,CODE='',PRENOM='',editingRow=null,editRayon=null,editingNameRow=null,deleteRow=null;
 var RAYON_ICONS={'Fruits et légumes':'🥦','Viandes et poissons':'🍖','Crèmerie et œufs':'🧀','Boulangerie':'🥖','Épicerie salée':'🥫','Épicerie sucrée':'🍪','Boissons':'🥤','Surgelés':'🧊','Apéro':'🥨','Hygiène et maison':'🧴','Autre':'🛒'};
+
+function errorToast(t){document.getElementById('toastText').textContent=t;document.getElementById('toast').style.display='block'}
+var _queue=[],_running=false,_tempRow=-1;
+function enqueue(key,callFn,rollback,error,onOk){
+  var ex=_queue.filter(function(j){return j.key===key})[0];
+  if(ex){ex.call=callFn;ex.onOk=onOk;return}
+  _queue.push({key:key,call:callFn,rollback:rollback,error:error,onOk:onOk});pumpQueue();
+}
+function pumpQueue(){
+  if(_running||!_queue.length)return;
+  _running=true;var job=_queue.shift();
+  var runner=google.script.run
+    .withSuccessHandler(function(res){_running=false;if(job.onOk)job.onOk(res);render();pumpQueue()})
+    .withFailureHandler(function(e){_running=false;if(job.rollback)job.rollback();errorToast(job.error||('Erreur : '+e.message));render();pumpQueue()});
+  job.call(runner);
+}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function msg(t){document.getElementById('msg').textContent=t||''}
 var INITIAL_CODE='<?= initialCode ?>';
@@ -156,33 +173,45 @@ function render(){
   if(editingNameRow!==null){var inp=document.getElementById('nameInput');if(inp){inp.focus();inp.select()}}
 }
 function call(fn,args){
-  var runner=google.script.run.withSuccessHandler(onData)
-    .withFailureHandler(function(e){msg('Erreur : '+e.message);reload()});
-  runner[fn].apply(runner,args);
+  enqueue('call-'+fn+'-'+Date.now()+'-'+Math.random(),function(runner){runner[fn].apply(runner,args)},
+    function(){reload()},'Erreur serveur, la liste a été rechargée.',function(d){onData(d)});
 }
 function quickAdd(){
   var inp=document.getElementById('qName'),v=inp.value.trim();
   if(!v)return;
   var rayon=document.getElementById('qRayon').value;
-  inp.value='';
-  call('guestAdd',[CODE,PRENOM,v,rayon]);
-  setTimeout(function(){document.getElementById('qName').focus()},600);
+  inp.value='';inp.focus();
+  if(DATA.items.some(function(it){return it.name.toLowerCase()===v.toLowerCase()&&it.rayon===rayon}))return;
+  var it={row:_tempRow--,name:v,rayon:rayon,quantite:1,achete:false,ajoutePar:PRENOM};
+  DATA.items.push(it);render();document.getElementById('qName').focus();
+  enqueue('add-'+it.row,function(runner){runner.guestAdd(CODE,PRENOM,v,rayon)},
+    function(){DATA.items=DATA.items.filter(function(x){return x!==it})},
+    'Erreur serveur : « '+v+' » n’a pas pu être ajouté, il a été retiré.',
+    function(d){onData(d)});
 }
 function toggleItem(row,v){
-  var it=DATA.items.filter(function(x){return x.row===row})[0];if(it)it.achete=v;render();
-  call('guestUpdate',[CODE,PRENOM,row,{achete:v}]);
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
+  var old=it.achete;it.achete=v;render();
+  enqueue('achete-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,{achete:it.achete})},
+    function(){it.achete=old},'Erreur serveur : « '+it.name+' » revenu à son état précédent.');
 }
 function setQty(row,v){
   v=Math.max(1,v);
-  var it=DATA.items.filter(function(x){return x.row===row})[0];if(it)it.quantite=v;render();
-  call('guestUpdate',[CODE,PRENOM,row,{quantite:v}]);
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
+  var old=it.quantite;it.quantite=v;render();
+  enqueue('qty-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,{quantite:it.quantite})},
+    function(){it.quantite=old},'Erreur serveur : quantité de « '+it.name+' » revenue à '+old+'.');
 }
 function editName(row){editingNameRow=row;render()}
 function saveName(row){
   var inp=document.getElementById('nameInput');
   var v=inp?inp.value.trim():'';
   editingNameRow=null;
-  if(v)call('guestUpdate',[CODE,PRENOM,row,{name:v}]);else render();
+  var it=DATA.items.filter(function(x){return x.row===row})[0];
+  if(v&&it&&v!==it.name){var old=it.name;it.name=v;render();
+    enqueue('name-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,{name:it.name})},
+      function(){it.name=old},'Erreur serveur : renommage annulé.');
+  }else render();
 }
 function openEdit(row){
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
@@ -202,7 +231,7 @@ function saveEdit(){
   var v=document.getElementById('editName').value.trim();
   if(!v){msg('Nom de l’article manquant');return}
   var row=editingRow;closeEdit();
-  call('guestUpdate',[CODE,PRENOM,row,{name:v,rayon:editRayon}]);
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(it){var oldN=it.name,oldR=it.rayon;it.name=v;it.rayon=editRayon;render();enqueue('edit-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,{name:it.name,rayon:it.rayon})},function(){it.name=oldN;it.rayon=oldR},'Erreur serveur : modification annulée.');}
 }
 function askDelete(row){
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
@@ -214,7 +243,12 @@ function closeConfirm(){document.getElementById('confirmOverlay').style.display=
 function doDelete(){
   if(deleteRow===null)return;
   var row=deleteRow;closeConfirm();
-  call('guestDelete',[CODE,PRENOM,row]);
+  var idx=DATA.items.findIndex(function(x){return x.row===row});if(idx<0)return;
+  var it=DATA.items[idx];DATA.items.splice(idx,1);render();
+  enqueue('del-'+row,function(runner){runner.guestDelete(CODE,PRENOM,it.row)},
+    function(){DATA.items.splice(Math.min(idx,DATA.items.length),0,it)},
+    'Erreur serveur : « '+it.name+' » n’a pas pu être supprimé, il est revenu.',
+    function(d){onData(d)});
 }
 function extract(){
   if(!DATA)return;

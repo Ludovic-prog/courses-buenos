@@ -84,6 +84,7 @@
 </head>
 <body>
 <div class="sticky">
+<div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
 <header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses — Famille Bueno</span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
 <div class="tabs">
   <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
@@ -289,6 +290,26 @@ function buildChips(){
   chipRow('chipsStatut','statut',['Tous','Idée','Dans le panier']);
 }
 
+
+function errorToast(t){document.getElementById('toastText').textContent=t;document.getElementById('toast').style.display='block'}
+var _queue=[],_running=false,_tempRow=-1;
+function enqueue(key,call,rollback,error,onOk){
+  var ex=_queue.filter(function(j){return j.key===key})[0];
+  if(ex){ex.call=call;ex.onOk=onOk;return}
+  _queue.push({key:key,call:call,rollback:rollback,error:error,onOk:onOk});pumpQueue();
+}
+function pumpQueue(){
+  if(_running||!_queue.length)return;
+  _running=true;var job=_queue.shift();
+  var runner=google.script.run
+    .withSuccessHandler(function(res){_running=false;if(job.onOk)job.onOk(res);render();pumpQueue()})
+    .withFailureHandler(function(e){_running=false;if(job.rollback)job.rollback();errorToast(job.error||('Erreur : '+e.message));render();pumpQueue()});
+  job.call(runner);
+}
+function adjustRows(kind,deletedRow){
+  var arr=kind==='courses'?DATA.courses:kind==='recettes'?DATA.recettes:DATA.eventItems;
+  arr.forEach(function(r){if(r.row>deletedRow)r.row--});
+}
 function load(){
   google.script.run.withSuccessHandler(function(d){
     DATA=d;
@@ -336,34 +357,46 @@ function render(){
 }
 function setNb(row,v){
   v=Math.max(0,v);
-  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(r)r.c0=v;
-  render();
-  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).setNb(row,v);
+  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
+  var old=r.c0; r.c0=v; render();
+  enqueue('nb-'+row,function(runner){runner.setNb(r.row,r.c0)},
+    function(){r.c0=old},'Erreur serveur : quantité de « '+r.c1+' » revenue à '+old+'.');
 }
 function setPanier(row,v){
-  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(r)r.c3=v; render();
-  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).setPanier(row,v);
+  var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
+  var old=r.c3; r.c3=v; render();
+  enqueue('panier-'+row,function(runner){runner.setPanier(r.row,r.c3)},
+    function(){r.c3=old},'Erreur serveur : panier de « '+r.c1+' » revenu à '+old+'.');
 }
 function toggleRecette(row,v){
-  var r=DATA.recettes.filter(function(x){return x.row===row})[0]; if(r)r.c0=v;
-  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).toggleRecette(row,v);
+  var r=DATA.recettes.filter(function(x){return x.row===row})[0]; if(!r)return;
+  var old=r.c0; r.c0=v; render();
+  enqueue('recette-'+row,function(runner){runner.toggleRecette(r.row,r.c0)},
+    function(){r.c0=old},'Erreur serveur : « '+r.c1+' » revenue à son état précédent.');
 }
 function addCourse(){
   if(!nArticle.value.trim()){msg('Nom de l’article manquant');return}
   var item={article:nArticle.value.trim(),quantite:nQuantite.value,theme:nTheme.value,frequence:nFreq.value,
       panier:nPanier.value,recette:nRecette.value,notes:nNotes.value,nb:Number(nNb.value)||0};
-  var runner=google.script.run.withSuccessHandler(function(){msg(editingCourse?'Article modifié':'Article ajouté');cancelEditCourse();load()})
-    .withFailureHandler(function(e){msg('Erreur : '+e.message)});
-  if(editingCourse)runner.updateCourse(editingCourse,item);else runner.addCourse(item);
+  var r={row:_tempRow--,c0:item.nb,c1:item.article,c2:item.quantite,c3:item.panier,c4:item.theme,c5:item.frequence,c6:item.recette,c7:item.notes,c8:''};
+  DATA.courses.push(r);render();
+  nArticle.value='';nQuantite.value='';nRecette.value='';nNotes.value='';nNb.value=1;
+  enqueue('addcourse-'+r.row,function(runner){runner.addCourse(item)},
+    function(){DATA.courses=DATA.courses.filter(function(x){return x!==r})},
+    'Erreur serveur : « '+item.article+' » n’a pas pu être ajouté, il a été retiré.',
+    function(row){r.row=row});
 }
 function addRecette(){
   if(!nrNom.value.trim()){msg('Nom de la recette manquant');return}
   var item={recette:nrNom.value.trim(),categorie:nrCat.value,portions:nrPortions.value,jour:nrJour.value,
       occasion:nrOccasion.value,ingredients:nrIngredients.value,etapes:nrEtapes.value,aAcheter:nrAcheter.checked};
-  if(editingRecette){var r=DATA.recettes.filter(function(x){return x.row===editingRecette})[0];item.statut=r?r.c3:'Idée';}
-  var runner=google.script.run.withSuccessHandler(function(){msg(editingRecette?'Recette modifiée':'Recette ajoutée');cancelEditRecette();load()})
-    .withFailureHandler(function(e){msg('Erreur : '+e.message)});
-  if(editingRecette)runner.updateRecette(editingRecette,item);else runner.addRecette(item);
+  var r={row:_tempRow--,c0:item.aAcheter,c1:item.recette,c2:item.categorie,c3:'Idée',c4:item.jour,c5:item.occasion,c6:item.portions,c7:item.ingredients,c8:item.etapes,c9:''};
+  DATA.recettes.push(r);render();
+  nrNom.value='';nrPortions.value='';nrJour.value='';nrOccasion.value='';nrIngredients.value='';nrEtapes.value='';nrAcheter.checked=false;
+  enqueue('addrecette-'+r.row,function(runner){runner.addRecette(item)},
+    function(){DATA.recettes=DATA.recettes.filter(function(x){return x!==r})},
+    'Erreur serveur : « '+item.recette+' » n’a pas pu être ajoutée, elle a été retirée.',
+    function(row){r.row=row});
 }
 
 function iconFor(r){
@@ -426,18 +459,26 @@ function editRecette(row){
 function saveEdit(){
   if(editingCourse){
     if(!eArticle.value.trim()){msg('Nom de l’article manquant');return}
+    var r=DATA.courses.filter(function(x){return x.row===editingCourse})[0]; if(!r){closeEdit();return}
+    var before=JSON.parse(JSON.stringify(r));
     var item={article:eArticle.value.trim(),quantite:eQuantite.value,theme:eTheme.value,frequence:eFreq.value,
       panier:ePanier.value,recette:eRecette.value,notes:eNotes.value,nb:Number(eNb.value)||0};
-    google.script.run.withSuccessHandler(function(){msg('Article modifié');closeEdit();load()})
-      .withFailureHandler(function(e){msg('Erreur : '+e.message)}).updateCourse(editingCourse,item);
+    r.c0=item.nb;r.c1=item.article;r.c2=item.quantite;r.c3=item.panier;r.c4=item.theme;r.c5=item.frequence;r.c6=item.recette;r.c7=item.notes;
+    closeEdit();render();
+    enqueue('editcourse-'+r.row,function(runner){runner.updateCourse(r.row,item)},
+      function(){Object.keys(before).forEach(function(k){r[k]=before[k]})},
+      'Erreur serveur : modification de « '+before.c1+' » annulée.');
   } else if(editingRecette){
     if(!eNom.value.trim()){msg('Nom de la recette manquant');return}
-    var r=DATA.recettes.filter(function(x){return x.row===editingRecette})[0];
+    var r2=DATA.recettes.filter(function(x){return x.row===editingRecette})[0]; if(!r2){closeEdit();return}
+    var before2=JSON.parse(JSON.stringify(r2));
     var item2={recette:eNom.value.trim(),categorie:eCat.value,portions:ePortions.value,jour:eJour.value,
-      occasion:eOccasion.value,ingredients:eIngredients.value,etapes:eEtapes.value,aAcheter:eAcheter.checked,
-      statut:r?r.c3:'Idée'};
-    google.script.run.withSuccessHandler(function(){msg('Recette modifiée');closeEdit();load()})
-      .withFailureHandler(function(e){msg('Erreur : '+e.message)}).updateRecette(editingRecette,item2);
+      occasion:eOccasion.value,ingredients:eIngredients.value,etapes:eEtapes.value,aAcheter:eAcheter.checked,statut:r2.c3};
+    r2.c0=item2.aAcheter;r2.c1=item2.recette;r2.c2=item2.categorie;r2.c4=item2.jour;r2.c5=item2.occasion;r2.c6=item2.portions;r2.c7=item2.ingredients;r2.c8=item2.etapes;
+    closeEdit();render();
+    enqueue('editrecette-'+r2.row,function(runner){runner.updateRecette(r2.row,item2)},
+      function(){Object.keys(before2).forEach(function(k){r2[k]=before2[k]})},
+      'Erreur serveur : modification de « '+before2.c1+' » annulée.');
   }
 }
 function askDeleteCourse(row){
@@ -458,13 +499,33 @@ function closeConfirm(){confirmOverlay.style.display='none';deleteTarget=null}
 function doDelete(){
   if(!deleteTarget)return;
   var t=deleteTarget; closeConfirm();
-  var msgs={course:'Article supprimé',recette:'Recette supprimée',event:'Événement supprimé',eventItem:'Article supprimé'};
-  var runner=google.script.run.withSuccessHandler(function(){msg(msgs[t.type]||'Supprimé');load()})
-    .withFailureHandler(function(e){msg('Erreur : '+e.message);load()});
-  if(t.type==='course')runner.deleteCourse(t.row);
-  else if(t.type==='recette')runner.deleteRecette(t.row);
-  else if(t.type==='event'){curEventId=null;runner.deleteEvent(t.id)}
-  else if(t.type==='eventItem')runner.deleteEventItem(t.row);
+  if(t.type==='course'||t.type==='recette'){
+    var arr=t.type==='course'?DATA.courses:DATA.recettes;
+    var idx=arr.findIndex(function(x){return x.row===t.row}); if(idx<0)return;
+    var r=arr[idx]; arr.splice(idx,1); render();
+    var fn=t.type==='course'?'deleteCourse':'deleteRecette';
+    enqueue('del-'+t.type+'-'+t.row,function(runner){runner[fn](r.row)},
+      function(){arr.splice(Math.min(idx,arr.length),0,r)},
+      'Erreur serveur : « '+r.c1+' » n’a pas pu être supprimé, il est revenu.',
+      function(){adjustRows(t.type==='course'?'courses':'recettes',r.row)});
+  } else if(t.type==='event'){
+    var ev=DATA.events.filter(function(x){return x.id===t.id})[0];
+    var its=DATA.eventItems.filter(function(x){return x.eventId===t.id});
+    DATA.events=DATA.events.filter(function(x){return x.id!==t.id});
+    DATA.eventItems=DATA.eventItems.filter(function(x){return x.eventId!==t.id});
+    curEventId=DATA.events.length?DATA.events[0].id:null; render();
+    enqueue('delevent-'+t.id,function(runner){runner.deleteEvent(t.id)},
+      function(){if(ev)DATA.events.push(ev);DATA.eventItems=DATA.eventItems.concat(its)},
+      'Erreur serveur : l’événement n’a pas pu être supprimé, il est revenu.',
+      function(){load()});
+  } else if(t.type==='eventItem'){
+    var idx2=DATA.eventItems.findIndex(function(x){return x.row===t.row}); if(idx2<0)return;
+    var it=DATA.eventItems[idx2]; DATA.eventItems.splice(idx2,1); render();
+    enqueue('deleventitem-'+t.row,function(runner){runner.deleteEventItem(it.row)},
+      function(){DATA.eventItems.splice(Math.min(idx2,DATA.eventItems.length),0,it)},
+      'Erreur serveur : « '+it.name+' » n’a pas pu être supprimé, il est revenu.',
+      function(){adjustRows('eventItems',it.row)});
+  }
 }
 function cancelEditCourse(){}
 function cancelEditRecette(){}
@@ -476,10 +537,9 @@ var RAYON_ICONS={'Fruits et légumes':'🥦','Viandes et poissons':'🍖','Crèm
 function curEvent(){return (DATA.events||[]).filter(function(e){return e.id===curEventId})[0]||null}
 function curItems(){return (DATA.eventItems||[]).filter(function(it){return it.eventId===curEventId})}
 function server(fn,args,okMsg,after){
-  var runner=google.script.run.withSuccessHandler(function(res){
-    if(okMsg)msg(okMsg); if(after)after(res); load();
-  }).withFailureHandler(function(e){msg('Erreur : '+e.message);load()});
-  runner[fn].apply(runner,args);
+  enqueue('server-'+fn+'-'+Date.now()+'-'+Math.random(),function(runner){runner[fn].apply(runner,args)},
+    function(){load()},'Erreur serveur, la liste a été rechargée.',
+    function(res){if(okMsg)msg(okMsg);if(after)after(res);load()});
 }
 function renderEvents(){
   var evs=DATA.events||[];
@@ -531,7 +591,7 @@ function showRenameEvent(){
 function doRenameEvent(){
   var v=document.getElementById('renameEventInput').value.trim();if(!v||!curEventId)return;
   document.getElementById('renameEventRow').style.display='none';
-  server('renameEvent',[curEventId,v],'Événement renommé');
+  var ev=curEvent();var old=ev?ev.name:'';if(ev)ev.name=v;render();enqueue('renameevent-'+curEventId,function(runner){runner.renameEvent(ev?ev.id:curEventId,v)},function(){if(ev)ev.name=old},'Erreur serveur : renommage annulé.');
 }
 function askDeleteEvent(){
   var e=curEvent();if(!e)return;
@@ -561,24 +621,40 @@ function quickAddEventItem(){
   var inp=document.getElementById('qEventName'),v=inp.value.trim();
   if(!v||!curEventId)return;
   var rayon=document.getElementById('qEventRayon').value;
-  inp.value='';
-  server('addEventItem',[curEventId,v,rayon],null,function(){setTimeout(function(){document.getElementById('qEventName').focus()},600)});
+  inp.value='';inp.focus();
+  var ev=curEvent();
+  if(curItems().some(function(it){return it.name.toLowerCase()===v.toLowerCase()&&it.rayon===rayon}))return;
+  var it={row:_tempRow--,eventId:curEventId,name:v,rayon:rayon,quantite:1,achete:false,ajoutePar:''};
+  DATA.eventItems.push(it);render();
+  document.getElementById('qEventName').focus();
+  enqueue('addevitem-'+it.row,function(runner){runner.addEventItem(ev?ev.id:curEventId,v,rayon)},
+    function(){DATA.eventItems=DATA.eventItems.filter(function(x){return x!==it})},
+    'Erreur serveur : « '+v+' » n’a pas pu être ajouté, il a été retiré.',
+    function(res){if(res&&res.row)it.row=res.row});
 }
 function toggleEventItem(row,v){
-  var it=curItems().filter(function(x){return x.row===row})[0];if(it)it.achete=v;render();
-  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).updateEventItem(row,{achete:v});
+  var it=DATA.eventItems.filter(function(x){return x.row===row})[0];if(!it)return;
+  var old=it.achete;it.achete=v;render();
+  enqueue('evachete-'+row,function(runner){runner.updateEventItem(it.row,{achete:it.achete})},
+    function(){it.achete=old},'Erreur serveur : « '+it.name+' » revenu à son état précédent.');
 }
 function setEventQty(row,v){
   v=Math.max(1,v);
-  var it=curItems().filter(function(x){return x.row===row})[0];if(it)it.quantite=v;render();
-  google.script.run.withFailureHandler(function(e){msg('Erreur : '+e.message);load()}).updateEventItem(row,{quantite:v});
+  var it=DATA.eventItems.filter(function(x){return x.row===row})[0];if(!it)return;
+  var old=it.quantite;it.quantite=v;render();
+  enqueue('evqty-'+row,function(runner){runner.updateEventItem(it.row,{quantite:it.quantite})},
+    function(){it.quantite=old},'Erreur serveur : quantité de « '+it.name+' » revenue à '+old+'.');
 }
 function editItemName(row){editingItemNameRow=row;render()}
 function saveItemName(row){
   var inp=document.getElementById('itemNameInput');
   var v=inp?inp.value.trim():'';
   editingItemNameRow=null;
-  if(v)server('updateEventItem',[row,{name:v}],null);else render();
+  var it=DATA.eventItems.filter(function(x){return x.row===row})[0];
+  if(v&&it&&v!==it.name){var old=it.name;it.name=v;render();
+    enqueue('evname-'+row,function(runner){runner.updateEventItem(it.row,{name:it.name})},
+      function(){it.name=old},'Erreur serveur : renommage de « '+old+' » annulé.');
+  }else render();
 }
 function openEditItem(row){
   var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
@@ -598,7 +674,7 @@ function saveEditItem(){
   var v=document.getElementById('editItemName').value.trim();
   if(!v){msg('Nom de l’article manquant');return}
   var row=editingItemRow;closeEditItem();
-  server('updateEventItem',[row,{name:v,rayon:editItemRayon}],'Article modifié');
+  var it=DATA.eventItems.filter(function(x){return x.row===row})[0];if(it){var oldN=it.name,oldR=it.rayon;it.name=v;it.rayon=editItemRayon;render();enqueue('evedit-'+row,function(runner){runner.updateEventItem(it.row,{name:it.name,rayon:it.rayon})},function(){it.name=oldN;it.rayon=oldR},'Erreur serveur : modification annulée.');}
 }
 function askDeleteEventItem(row){
   var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
