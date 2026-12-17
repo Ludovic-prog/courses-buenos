@@ -537,7 +537,7 @@ function adjustRows(kind,deletedRow){
 }
 function load(){
   google.script.run.withSuccessHandler(function(d){
-    DATA=d;_syncVersion=d.version;_syncAt=Date.now();setSync('ok');
+    DATA=d;_syncVersion=d.version;_appVersion=d.appVersion;_syncAt=Date.now();setSync('ok');
     buildChips();
     document.getElementById('nTheme').innerHTML=d.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
     render();
@@ -1316,15 +1316,36 @@ function checkSync(){
     }).withFailureHandler(function(){_syncChecking=false;setSync('off')}).getData();
   }).withFailureHandler(function(){_syncChecking=false;setSync('off')}).getVersion();
 }
+
+// --- Nouvelle version : vérification uniquement au retour au premier plan ---
+var _appVersion=null,_appVersionChecking=false,_appVersionCheckedAt=0;
+function appVersionBusy(){
+  if(_running||_queue.length)return true;
+  var ae=document.activeElement;
+  if(ae&&/INPUT|TEXTAREA/.test(ae.tagName)&&ae.value)return true;
+  var ovs=document.querySelectorAll('.overlay');
+  for(var i=0;i<ovs.length;i++)if(ovs[i].style.display==='flex')return true;
+  return false;
+}
+function checkAppVersion(){
+  if(_appVersion==null||_appVersionChecking||document.visibilityState!=='visible')return;
+  if(Date.now()-_appVersionCheckedAt<10000)return;
+  _appVersionChecking=true;_appVersionCheckedAt=Date.now();
+  google.script.run.withSuccessHandler(function(v){
+    _appVersionChecking=false;
+    if(Number(v)>Number(_appVersion)&&!appVersionBusy())window.location.reload();
+  }).withFailureHandler(function(){_appVersionChecking=false}).getAppVersion();
+}
+function onForeground(){checkAppVersion();checkSync()}
 function startSync(){
   if(_syncStarted)return;_syncStarted=true;
   setInterval(function(){
     if(document.visibilityState==='visible'){checkSync();setSync(document.getElementById('syncDot').className.indexOf('off')>-1?'off':'ok')}
   },20000);
   document.addEventListener('visibilitychange',function(){
-    if(document.visibilityState==='visible')checkSync();
+    if(document.visibilityState==='visible')onForeground();
   });
-  window.addEventListener('focus',checkSync);
+  window.addEventListener('focus',onForeground);
 }
 </script>
 <div id="printArea"></div>
