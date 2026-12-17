@@ -488,3 +488,20 @@ function guestDelete(code, prenom, row) {
     return guestData_(e);
   });
 }
+
+var IMAGES_FOLDER_ID = '1NrPlHRFtLiUD-14blcuWW_t1ywpI5Q1G';
+function importImagesZip() {
+  var folder = DriveApp.getFolderById(IMAGES_FOLDER_ID);
+  var zip = DriveApp.getFileById('1_Dd-FZ-Uw1NL10RfVhoETlmvbo1xmgUE');
+  var blobs = Utilities.unzip(zip.getBlob());
+  var existing = {};
+  var it = folder.getFiles();
+  while (it.hasNext()) { var f = it.next(); existing[f.getName()] = f.getId(); }
+  var out = {};
+  blobs.forEach(function(b) {
+    var name = b.getName();
+    if (existing[name]) { out[name] = existing[name]; return; }
+    out[name] = folder.createFile(b).getId();
+  });
+  return out;
+}
