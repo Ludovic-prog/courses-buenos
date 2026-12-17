@@ -166,7 +166,7 @@ function eventsSheet_() { return ss_().getSheetByName('Événements'); }
 function itemsSheet_() { return ss_().getSheetByName('Articles événements'); }
 function titlesSheet_() { return ss_().getSheetByName('Titres repas'); }
 var MEALS = ['Midi', 'Soir'];
-var EVENT_CATS = ['Petit déjeuner', 'Goûter', 'Apéro', 'Boissons', 'Condiments', 'Hygiène', 'Divers', 'À classer'];
+var EVENT_CATS = ['Petit déjeuner', 'Goûter', 'Dessert', 'Apéro', 'Boissons', 'Condiments', 'Hygiène', 'Divers', 'À classer'];
 function validSlot_(slot) { return MEALS.concat(EVENT_CATS).indexOf(slot) > -1 ? slot : 'À classer'; }
 function validDay_(day) { return /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? String(day) : ''; }
 function fmtDay_(v) { return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'yyyy-MM-dd') : validDay_(v); }
@@ -332,12 +332,11 @@ function setEventDates(id, debut, fin) {
     return publicEvent_(findEvent_(id));
   });
 }
-function setMealTitle(eventId, jour, repas, titre) {
-  checkUser_();
+function setMealTitle_(e, jour, repas, titre) {
   jour = validDay_(jour); titre = String(titre || '').trim();
   if (!jour || MEALS.indexOf(repas) < 0) throw new Error('Jour ou repas invalide');
+  if (!e.dateDebut || jour < e.dateDebut || jour > e.dateFin) throw new Error('Repas hors des dates de l’événement');
   return withLock_(function() {
-    var e = findEvent_(eventId);
     var tsh = titlesSheet_();
     var found = readTitlesRaw_().filter(function(t) {
       return t.eventId === e.id && t.jour === jour && t.repas === repas; })[0];
@@ -351,6 +350,63 @@ function setMealTitle(eventId, jour, repas, titre) {
     }
     return true;
   });
+}
+function setMealTitle(eventId, jour, repas, titre) {
+  checkUser_();
+  return setMealTitle_(findEvent_(eventId), jour, repas, titre);
+}
+function validMealSlot_(e, jour, repas) {
+  jour = validDay_(jour);
+  if (!jour || MEALS.indexOf(repas) < 0) throw new Error('Jour ou repas invalide');
+  if (!e.dateDebut || jour < e.dateDebut || jour > e.dateFin) throw new Error('Repas hors des dates de l’événement');
+  return { jour: jour, repas: repas };
+}
+function swapMeals_(e, aJour, aRepas, bJour, bRepas, auteur) {
+  var a = validMealSlot_(e, aJour, aRepas), b = validMealSlot_(e, bJour, bRepas);
+  if (a.jour === b.jour && a.repas === b.repas) throw new Error('Choisis un autre repas');
+  var ish = itemsSheet_();
+  readItemsRaw_().forEach(function(it) {
+    if (it.eventId !== e.id) return;
+    var dest = null;
+    if (it.jour === a.jour && it.repas === a.repas) dest = b;
+    else if (it.jour === b.jour && it.repas === b.repas) dest = a;
+    if (!dest) return;
+    ish.getRange(it.row, 8, 1, 2).setValues([[dest.jour, dest.repas]]);
+    ish.getRange(it.row, 7).setValue(auteur);
+    formatItemRow_(ish, it.row);
+  });
+  var titles = readTitlesRaw_().filter(function(t) { return t.eventId === e.id; });
+  var ta = titles.filter(function(t) { return t.jour === a.jour && t.repas === a.repas; })[0];
+  var tb = titles.filter(function(t) { return t.jour === b.jour && t.repas === b.repas; })[0];
+  var tsh = titlesSheet_();
+  if (ta && tb) {
+    tsh.getRange(ta.row, 4).setValue(tb.titre);
+    tsh.getRange(tb.row, 4).setValue(ta.titre);
+  } else if (ta) {
+    tsh.getRange(ta.row, 2, 1, 2).setValues([[b.jour, b.repas]]);
+  } else if (tb) {
+    tsh.getRange(tb.row, 2, 1, 2).setValues([[a.jour, a.repas]]);
+  }
+  return true;
+}
+function clearMeal_(e, jour, repas) {
+  var slot = validMealSlot_(e, jour, repas);
+  var rows = readItemsRaw_().filter(function(it) {
+    return it.eventId === e.id && it.jour === slot.jour && it.repas === slot.repas;
+  }).sort(function(x, y) { return y.row - x.row; });
+  var ish = itemsSheet_();
+  rows.forEach(function(it) { ish.deleteRow(it.row); });
+  return { deleted: rows.length };
+}
+function swapMeals(eventId, aJour, aRepas, bJour, bRepas) {
+  var email = checkUser_();
+  return withLock_(function() {
+    return swapMeals_(findEvent_(eventId), aJour, aRepas, bJour, bRepas, who_(email));
+  });
+}
+function clearMeal(eventId, jour, repas) {
+  checkUser_();
+  return withLock_(function() { return clearMeal_(findEvent_(eventId), jour, repas); });
 }
 function deleteEvent(id) {
   checkUser_();
@@ -577,6 +633,23 @@ function guestDelete(code, prenom, row) {
   });
 }
 
+function guestSwapMeals(code, prenom, aJour, aRepas, bJour, bRepas) {
+  prenom = requirePrenom_(prenom);
+  return withLock_(function() {
+    var e = resolveGuestEvent_(code);
+    swapMeals_(e, aJour, aRepas, bJour, bRepas, prenom);
+    return guestData_(e);
+  });
+}
+function guestClearMeal(code, prenom, jour, repas) {
+  requirePrenom_(prenom);
+  return withLock_(function() {
+    var e = resolveGuestEvent_(code);
+    clearMeal_(e, jour, repas);
+    return guestData_(e);
+  });
+}
+
 var IMAGES_FOLDER_ID = '1NrPlHRFtLiUD-14blcuWW_t1ywpI5Q1G';
 function importImagesZip() {
   var folder = DriveApp.getFolderById(IMAGES_FOLDER_ID);
@@ -592,4 +665,11 @@ function importImagesZip() {
     out[name] = folder.createFile(b).getId();
   });
   return out;
+}
+
+function guestSetMealTitle(code, prenom, jour, repas, titre) {
+  requirePrenom_(prenom);
+  var e = resolveGuestEvent_(code);
+  setMealTitle_(e, jour, repas, titre);
+  return guestData_(e);
 }
