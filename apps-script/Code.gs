@@ -149,7 +149,7 @@ function deleteRecette(row) {
 }
 
 // ---------- Événements (issues 6 et 7) ----------
-var GUEST_URL = ''; // À remplir après création du déploiement invité (URL /exec du second déploiement).
+var GUEST_URL = 'https://script.google.com/macros/s/AKfycbxIzei_soN_X-XJQKHSMDrAgg92v6KKFD6ARae7WGuarmL_ebVboJzUUAyYBw-uU4lW/exec'; // À remplir après création du déploiement invité (URL /exec du second déploiement).
 function who_(email) {
   return email === 'marjoriechapuy@gmail.com' ? 'Marjorie' : email === 'bueno.milo@gmail.com' ? 'Milo' :
     email === 'mathis.bueno@gmail.com' ? 'Mathis' : 'Ludovic';
