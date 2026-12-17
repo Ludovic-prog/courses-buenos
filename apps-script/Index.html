@@ -136,7 +136,7 @@
   .recettetaken{font-size:13px;color:#5a6b5a;margin-top:2px}
   .recetteings{display:none;background:#fff;border-radius:12px;margin-top:6px;padding:2px 14px 8px}
   .recetteings.open{display:block}
-  .recetteing{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #edf3ed}
+  .recetteing{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:9px 0;border:0;border-top:1px solid #edf3ed;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
   .recetteing:first-child{border-top:0}
   .recetteing .ingname{flex:1;min-width:0}
   .recetteing .ingqty{color:#5a6b5a;font-size:13px}
@@ -146,6 +146,13 @@
   .ingpill.list{background:#e8f5e9;color:#28511f}
   .ingpill.none{background:#f1f1f1;color:#777}
   .recettelegend{color:#5a6b5a;font-size:13px;line-height:1.6;padding:8px 4px 0}
+  .ingstepper{display:flex;align-items:center;gap:14px}
+  .sheet .ingstepper button{flex:none;width:52px;height:52px;margin-top:0;padding:0;border:1px solid #b9cbb9;background:#fff;color:#1c2b1c;font-size:24px;line-height:1;cursor:pointer}
+  .sheet .ingstepper button:disabled{opacity:.4;cursor:default}
+  .ingstepper .nb{font-size:28px;font-weight:800;min-width:44px;text-align:center}
+  .ingstepper .hint{color:#5a6b5a;font-size:13px}
+  .sheet .ingactions{display:flex;gap:8px;margin-top:16px}
+  .sheet .ingactions button{flex:1;width:auto;margin-top:0}
   .sheet .swapdest button{margin-top:0;background:#fff;color:#1c2b1c;border:1px solid #b9cbb9;text-align:left;font-size:15px;font-weight:600}
   #printArea{display:none}
   @media print{
@@ -295,6 +302,13 @@
   <div id="confirmText"></div>
   <button class="danger" onclick="doDelete()">Supprimer</button>
   <button class="grey" onclick="closeConfirm()">Annuler</button>
+</div></div>
+<div class="overlay" id="ingredientNbOverlay" style="z-index:60" onclick="if(event.target===this)closeIngredientNb()"><div class="sheet">
+  <h2 id="ingredientNbTitle">Ingrédient</h2>
+  <div class="sub" id="ingredientNbSub"></div>
+  <div class="flabel" style="padding-left:0">Quantité à acheter, Nb</div>
+  <div class="ingstepper"><button type="button" id="ingredientNbMinus" aria-label="Diminuer" onclick="changeIngredientNb(-1)">−</button><span class="nb" id="ingredientNbValue">0</span><button type="button" id="ingredientNbPlus" aria-label="Augmenter" onclick="changeIngredientNb(1)">＋</button><span class="hint" id="ingredientNbHint"></span></div>
+  <div class="ingactions"><button type="button" class="grey" onclick="closeIngredientNb()">Annuler</button><button type="button" onclick="saveIngredientNb()">Enregistrer</button></div>
 </div></div>
 
 
@@ -572,7 +586,7 @@ function render(){
     var open=!!_recetteOpen[r.row];
     var ingHtml=open?'<div class="recetteings open">'+(ings.length?ings.map(function(c){
       var st=ingredientState(c);
-      return '<div class="recetteing"><span class="ingname">'+esc(c.c1)+(c.c2?' <span class="ingqty">'+esc(c.c2)+'</span>':'')+'</span><span class="ingpill '+st.cls+'">'+st.label+'</span></div>';
+      return '<button type="button" class="recetteing" onclick="openIngredientNb('+c.row+','+r.row+')"><span class="ingname">'+esc(c.c1)+' <span class="ingqty">'+esc((c.c2?c.c2+' · ':'')+'Nb '+(Number(c.c0)||0))+'</span></span><span class="ingpill '+st.cls+'">'+st.label+'</span></button>';
     }).join(''):'<div class="recetteing"><span class="ingname">Aucun ingrédient lié</span></div>')+'</div>':'';
     return '<div class="recettewrap"><div class="item'+(_newKeys['r'+r.row]?' newitem':'')+'"><input type="checkbox" '+(r.c0===true?'checked':'')+' onchange="toggleRecette('+r.row+',this.checked)">'+
       '<span class="icon">'+iconRecette(r)+'</span><div class="grow" onclick="toggleRecetteIngs('+r.row+')" style="cursor:pointer"><div class="name">'+esc(r.c1)+' <span style="color:#28511f;font-weight:800">'+(open?'▴':'▾')+'</span></div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c6)+'</div><div class="recettetaken">'+taken+'/'+ings.length+' ingrédients pris</div><div class="recetteprogress"><div class="bar" style="width:'+pct+'%"></div></div></div>'+
@@ -581,12 +595,62 @@ function render(){
   updateSummary();
   renderEvents();
 }
+var _ingredientNbRow=null,_ingredientNbValue=0;
+function openIngredientNb(row,recetteRow){
+  var c=DATA.courses.filter(function(x){return x.row===row})[0]; if(!c)return;
+  var rec=DATA.recettes.filter(function(x){return x.row===recetteRow})[0];
+  _ingredientNbRow=row;
+  _ingredientNbValue=Math.max(0,Math.min(999,Math.round(Number(c.c0)||0)));
+  document.getElementById('ingredientNbTitle').textContent=c.c1;
+  document.getElementById('ingredientNbSub').textContent=(c.c2?c.c2+' · ':'')+(rec?'pour '+rec.c1:'');
+  updateIngredientNbPopup();
+  document.getElementById('ingredientNbOverlay').style.display='flex';
+}
+function updateIngredientNbPopup(){
+  document.getElementById('ingredientNbValue').textContent=_ingredientNbValue;
+  document.getElementById('ingredientNbHint').textContent=_ingredientNbValue===0?'Retiré des courses':'Dans les courses';
+  document.getElementById('ingredientNbMinus').disabled=_ingredientNbValue===0;
+  document.getElementById('ingredientNbPlus').disabled=_ingredientNbValue>=999;
+}
+function changeIngredientNb(delta){
+  _ingredientNbValue=Math.max(0,Math.min(999,_ingredientNbValue+delta));
+  updateIngredientNbPopup();
+}
+function closeIngredientNb(){
+  document.getElementById('ingredientNbOverlay').style.display='none';
+  _ingredientNbRow=null;
+}
+function saveIngredientNb(){
+  var row=_ingredientNbRow,value=_ingredientNbValue;
+  var c=DATA.courses.filter(function(x){return x.row===row})[0];
+  closeIngredientNb();
+  if(!c)return;
+  if((Number(c.c0)||0)===value&&!(value===0&&c.c3!=='Vide'))return;
+  setNb(row,value);
+}
+var _nbTx={};
 function setNb(row,v){
-  v=Math.max(0,v);
+  v=Math.max(0,Math.min(999,Math.round(Number(v)||0)));
   var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
-  var old=r.c0; r.c0=v; render();
+  var tx=_nbTx[row];
+  if(!tx){tx={oldNb:r.c0,oldPanier:r.c3,panierQueued:false};_nbTx[row]=tx}
+  r.c0=v;
+  if(v===0)r.c3='Vide';
+  else if(tx.panierQueued&&r.c3==='Vide'&&tx.oldPanier!=='Vide')r.c3=tx.oldPanier;
+  render();
   enqueue('nb-'+row,function(runner){runner.setNb(r.row,r.c0)},
-    function(){r.c0=old},'Erreur serveur : quantité de « '+r.c1+' » revenue à '+old+'.');
+    function(){
+      r.c0=tx.oldNb;r.c3=tx.oldPanier;
+      if(tx.panierQueued)enqueue('panier-'+row,function(runner){runner.setPanier(r.row,tx.oldPanier)},
+        function(){r.c3=tx.oldPanier},'Erreur serveur : panier de « '+r.c1+' » revenu à '+tx.oldPanier+'.');
+      if(_nbTx[row]===tx)delete _nbTx[row];
+    },'Erreur serveur : quantité de « '+r.c1+' » revenue à '+tx.oldNb+'.',
+    function(){if(_nbTx[row]===tx)delete _nbTx[row]});
+  if(r.c3!==tx.oldPanier||tx.panierQueued){
+    tx.panierQueued=true;
+    enqueue('panier-'+row,function(runner){runner.setPanier(r.row,r.c3)},
+      function(){r.c3=tx.oldPanier},'Erreur serveur : panier de « '+r.c1+' » revenu à '+tx.oldPanier+'.');
+  }
 }
 function setPanier(row,v){
   var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
