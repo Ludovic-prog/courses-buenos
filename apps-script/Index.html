@@ -107,10 +107,17 @@
   .recapbar button.pdf{background:#28511f;color:#fff}
   .recapday{margin:14px 2px 6px;font-weight:800;color:#28511f;font-size:16px}
   .recapmeal{background:#f4f7f4;border:1px solid #d7e4d7;border-radius:12px;margin:6px 0;overflow:hidden}
-  .recaphead{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border:0;background:#f4f7f4;cursor:pointer;text-align:left;font-size:15px;margin-top:0;color:#1c2b1c}
+  .sheet .recaphead{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border:0;background:#f4f7f4;cursor:pointer;text-align:left;font-size:15px;margin-top:0;color:#1c2b1c}
   .recaphead .count{color:#5a6b5a;font-size:13px;flex:none;font-weight:400}
   .recaphead .chev{color:#28511f;font-weight:700;flex:none}
   .recapbody{padding:0 14px 12px}.recapbody ul{margin:0;padding-left:18px}.recapbody li{margin:3px 0}
+  .recaplegend{color:#5a6b5a;font-size:13px;line-height:1.5;margin:2px 2px 8px}
+  .recaprow{display:flex;align-items:stretch}
+  .recaprow .recaphead{flex:1;min-width:0;width:auto}
+  .sheet .recapact{flex:none;width:42px;padding:0;border:0;border-left:1px solid #d7e4d7;background:#f4f7f4;font-size:17px;cursor:pointer;margin-top:0;color:#1c2b1c}
+  .recapact.danger{color:#c62828}
+  .swapdest{display:flex;flex-direction:column;gap:6px}
+  .sheet .swapdest button{margin-top:0;background:#fff;color:#1c2b1c;border:1px solid #b9cbb9;text-align:left;font-size:15px;font-weight:600}
   #printArea{display:none}
   @media print{
     body>*{display:none!important}
@@ -242,7 +249,7 @@
     <button onclick="quickAddEventItem()">+</button>
   </div>
   <div id="listEventItems"></div>
-  <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap des repas</button>
+  <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap/orga des repas</button>
   <button class="extractbtn" onclick="extractEvent()">Extraire la liste par rayon</button>
 </div>
 <div id="msg"></div>
@@ -286,8 +293,20 @@
   <button class="grey" onclick="closeShare()">Fermer</button>
 </div></div>
 <div class="overlay" id="recapOverlay"><div class="sheet">
-  <h2>Récap des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
+  <h2>Récap/orga des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
   <button class="grey" onclick="document.getElementById('recapOverlay').style.display='none'">Fermer</button>
+</div></div>
+<div class="overlay" id="swapOverlay" style="z-index:60" onclick="if(event.target===this)closeSwapMeal()"><div class="sheet">
+  <h2 id="swapTitle">Échanger ce menu</h2>
+  <div class="sub" style="margin-bottom:10px">Choisis le repas avec lequel échanger titre et ingrédients.</div>
+  <div class="swapdest" id="swapDests"></div>
+  <button class="grey" onclick="closeSwapMeal()">Annuler</button>
+</div></div>
+<div class="overlay" id="clearMealOverlay" style="z-index:60" onclick="if(event.target===this)closeClearMeal()"><div class="sheet">
+  <h2 id="clearMealTitle">Vider ce repas ?</h2>
+  <div id="clearMealText"></div>
+  <button class="danger" onclick="confirmClearMeal()">Vider les ingrédients</button>
+  <button class="grey" onclick="closeClearMeal()">Annuler</button>
 </div></div>
 <div class="overlay" id="extractOverlay"><div class="sheet">
   <h2>Liste par rayon</h2>
@@ -648,7 +667,7 @@ function recapSections(){
   var meals=MEALS.map(function(m){
    var list=items.filter(function(it){return it.jour===iso&&it.repas===m});
    var t=mealTitle(iso,m);
-   return {key:iso+'|'+m,title:MEAL_ICONS[m]+' '+m+(t?' — '+t:''),items:list};
+   return {key:iso+'|'+m,jour:iso,repas:m,isMeal:true,dayLabel:fmtDay(iso).j+' '+fmtDay(iso).s,title:MEAL_ICONS[m]+' '+m+(t?' — '+t:''),items:list};
   });
   sections.push({day:fmtDay(iso).j+' '+fmtDay(iso).s,meals:meals});
  });
@@ -663,11 +682,14 @@ function recapSections(){
 function recapItemLi(it){return '<li>'+esc(it.quantite)+' × '+esc(it.name)+(it.achete?' ✓':'')+'</li>'}
 function renderRecap(){
  var sections=recapSections(),html='';
+ if(sections.some(function(sec){return !sec.cats}))html+='<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 vide les ingrédients du repas, avec confirmation, le titre reste.</div>';
  sections.forEach(function(sec){
   html+='<div class="recapday">'+esc(sec.day)+'</div>';
   sec.meals.forEach(function(m){
    var isOpen=!!_recapOpen[m.key];
-   html+='<div class="recapmeal"><button class="recaphead" onclick="toggleRecap(\''+m.key+'\')"><b>'+esc(m.title)+'</b><span class="count">'+m.items.length+' article(s)</span><span class="chev">'+(isOpen?'▴':'▾')+'</span></button>';
+   html+='<div class="recapmeal"><div class="recaprow"><button class="recaphead" onclick="toggleRecap(\''+m.key+'\')"><b>'+esc(m.title)+'</b><span class="count">'+m.items.length+' article(s)</span><span class="chev">'+(isOpen?'▴':'▾')+'</span></button>'
+    +(m.isMeal?'<button class="recapact" title="Échanger ce menu" onclick="openSwapMeal(\''+m.jour+'\',\''+m.repas+'\')">⇄</button><button class="recapact danger" title="Vider les ingrédients" onclick="openClearMeal(\''+m.jour+'\',\''+m.repas+'\')">🧹</button>':'')
+    +'</div>';
    if(isOpen)html+='<div class="recapbody">'+(m.items.length?'<ul>'+m.items.map(recapItemLi).join('')+'</ul>':'<span class="sub">à prévoir</span>')+'</div>';
    html+='</div>';
   });
@@ -678,6 +700,65 @@ function toggleRecap(key){_recapOpen[key]=!_recapOpen[key];renderRecap()}
 function setRecapAll(v){
  recapSections().forEach(function(sec){sec.meals.forEach(function(m){_recapOpen[m.key]=v})});
  renderRecap();
+}
+var _swapFrom=null,_clearSlot=null;
+function mealSlotLabel(jour,repas){
+ var t=mealTitle(jour,repas);
+ return fmtDay(jour).j+' '+fmtDay(jour).s+' '+MEAL_ICONS[repas]+' '+repas+(t?' — '+t:'');
+}
+function openSwapMeal(jour,repas){
+ _swapFrom={jour:jour,repas:repas};
+ document.getElementById('swapTitle').textContent='Échanger « '+mealSlotLabel(jour,repas)+' »';
+ var html='';
+ eventDays(curEvent()).forEach(function(iso){MEALS.forEach(function(m){
+  if(iso===jour&&m===repas)return;
+  html+='<button onclick="doSwapMeal(\''+iso+'\',\''+m+'\')">'+esc(mealSlotLabel(iso,m))+'</button>';
+ })});
+ document.getElementById('swapDests').innerHTML=html||'<div class="sub">Aucun autre repas.</div>';
+ document.getElementById('swapOverlay').style.display='flex';
+}
+function closeSwapMeal(){document.getElementById('swapOverlay').style.display='none';_swapFrom=null}
+function snapshotMeals(){
+ return {items:JSON.parse(JSON.stringify(DATA.eventItems)),
+  titles:JSON.parse(JSON.stringify(DATA.mealTitles||[]))};
+}
+function restoreMeals(snap){DATA.eventItems=snap.items;DATA.mealTitles=snap.titles;render();renderRecap()}
+function doSwapMeal(jour,repas){
+ var a=_swapFrom,b={jour:jour,repas:repas};
+ closeSwapMeal();if(!a)return;
+ var snap=snapshotMeals();
+ DATA.eventItems.forEach(function(it){
+  if(!(it.eventId===curEventId&&true))return;
+  if(it.jour===a.jour&&it.repas===a.repas){it.jour=b.jour;it.repas=b.repas}
+  else if(it.jour===b.jour&&it.repas===b.repas){it.jour=a.jour;it.repas=a.repas}
+ });
+ var ta=(DATA.mealTitles||[]).filter(function(x){return x.eventId===curEventId&&x.jour===a.jour&&x.repas===a.repas})[0];
+ var tb=(DATA.mealTitles||[]).filter(function(x){return x.eventId===curEventId&&x.jour===b.jour&&x.repas===b.repas})[0];
+ if(ta&&tb){var tmp=ta.titre;ta.titre=tb.titre;tb.titre=tmp}
+ else if(ta){ta.jour=b.jour;ta.repas=b.repas}
+ else if(tb){tb.jour=a.jour;tb.repas=a.repas}
+ render();renderRecap();
+ enqueue('swapmeal-'+Date.now(),function(runner){runner.swapMeals(curEventId,a.jour,a.repas,b.jour,b.repas)},
+  function(){restoreMeals(snap)},'Erreur serveur : échange annulé.',function(){renderRecap()});
+}
+function openClearMeal(jour,repas){
+ _clearSlot={jour:jour,repas:repas};
+ var n=DATA.eventItems.filter(function(it){return it.eventId===curEventId&&it.jour===jour&&it.repas===repas}).length;
+ document.getElementById('clearMealTitle').textContent='Vider « '+mealSlotLabel(jour,repas)+' » ?';
+ document.getElementById('clearMealText').textContent=n+' ingrédient(s) seront supprimés. Le titre du repas reste.';
+ document.getElementById('clearMealOverlay').style.display='flex';
+}
+function closeClearMeal(){document.getElementById('clearMealOverlay').style.display='none';_clearSlot=null}
+function confirmClearMeal(){
+ var slot=_clearSlot;closeClearMeal();if(!slot)return;
+ var snap=snapshotMeals();
+ var deletedRows=DATA.eventItems.filter(function(it){return it.eventId===curEventId&&it.jour===slot.jour&&it.repas===slot.repas})
+  .map(function(it){return it.row}).sort(function(x,y){return x-y});
+ DATA.eventItems=DATA.eventItems.filter(function(it){return !(it.eventId===curEventId&&it.jour===slot.jour&&it.repas===slot.repas)});
+ DATA.eventItems.forEach(function(it){deletedRows.forEach(function(r){if(it.row>r)it.row--})});
+ render();renderRecap();
+ enqueue('clearmeal-'+Date.now(),function(runner){runner.clearMeal(curEventId,slot.jour,slot.repas)},
+  function(){restoreMeals(snap)},'Erreur serveur : vidage annulé.',function(){renderRecap()});
 }
 function printRecap(full){
  var e=curEvent();if(!e)return;
