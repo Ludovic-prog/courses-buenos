@@ -1299,7 +1299,7 @@ function openAdmin(){
   document.getElementById('adminOverlay').style.display='flex';
 }
 function closeAdmin(){document.getElementById('adminOverlay').style.display='none'}
-function cancelAdmin(){adminDraft=adminBase();adminConfirm=false;renderAdmin()}
+function cancelAdmin(){adminDraft=adminBase();adminConfirm=false;renderAdmin();closeAdmin()}
 function adminUsage(kind,name){
   var t=name.toLowerCase(),n=0;
   if(kind==='theme'){
