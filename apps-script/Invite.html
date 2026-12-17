@@ -59,6 +59,28 @@
 .item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
 #syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
 .searchfield{position:relative;flex:1;min-width:0;display:flex}.searchfield input{flex:1;min-width:0;padding-right:44px}.searchwrap .searchclear{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:34px;height:34px;padding:0;border:0;border-radius:50%;background:#eef4ee;color:#5a6b5a;font-size:17px;line-height:1;cursor:pointer;display:none;align-items:center;justify-content:center}
+
+  .recapbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .recapbar button{flex:1;min-width:44%;width:auto;margin-top:0;padding:11px;font-size:14px;background:#dde8dd;color:#28511f}
+  .recapbar button.pdf{background:#28511f;color:#fff}
+  .recapday{margin:14px 2px 6px;font-weight:800;color:#28511f;font-size:16px}
+  .recapmeal{background:#f4f7f4;border:1px solid #d7e4d7;border-radius:12px;margin:6px 0;overflow:hidden}
+  .recaphead{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border:0;background:#f4f7f4;cursor:pointer;text-align:left;font-size:15px;margin-top:0;color:#1c2b1c}
+  .recaphead .count{color:#5a6b5a;font-size:13px;flex:none;font-weight:400}
+  .recaphead .chev{color:#28511f;font-weight:700;flex:none}
+  .recapbody{padding:0 14px 12px}.recapbody ul{margin:0;padding-left:18px}.recapbody li{margin:3px 0}
+  #printArea{display:none}
+  @media print{
+    body>*{display:none!important}
+    #printArea{display:block!important;font-family:system-ui,sans-serif;color:#1c2b1c;padding:24px}
+    #printArea h1{color:#28511f;font-size:24px;margin:0 0 2px}
+    #printArea .psub{color:#5a6b5a;margin-bottom:16px}
+    #printArea .pday{margin:18px 0 6px;font-weight:800;color:#28511f;font-size:17px;page-break-after:avoid}
+    #printArea .pmeal{font-weight:700;margin:10px 0 2px;page-break-after:avoid}
+    #printArea ul{margin:2px 0 8px;padding-left:20px}
+    #printArea li{margin:3px 0}
+    @page{size:A4;margin:15mm}
+  }
 </style>
 </head>
 <body>
@@ -114,7 +136,7 @@
   <button class="grey" onclick="closeConfirm()">Annuler</button>
 </div></div>
 <div class="overlay" id="recapOverlay"><div class="sheet">
-  <h2>Récap des repas</h2><div class="recap" id="recapBody"></div>
+  <h2>Récap des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
   <button class="grey" onclick="document.getElementById('recapOverlay').style.display='none'">Fermer</button>
 </div></div>
 <div class="overlay" id="extractOverlay"><div class="sheet">
@@ -196,17 +218,60 @@ function slotLabel(day,meal){return EVENT_CATS.indexOf(meal)>-1?meal:(fmtDay(day
 function mealTitle(day,meal){var t=(DATA.mealTitles||[]).filter(function(x){return x.jour===day&&x.repas===meal})[0];return t?t.titre:''}
 function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render();checkSync()}
 function pickMeal(m){curMeal=m;render();checkSync()}
-function recap(){
- var html='';
- eventDays().forEach(function(iso){MEALS.forEach(function(m){
-  var list=DATA.items.filter(function(it){return it.jour===iso&&it.repas===m});var t=mealTitle(iso,m);
-  html+='<h3>'+fmtDay(iso).j+' '+fmtDay(iso).s+' '+m.toLowerCase()+(t?' — '+esc(t):'')+'</h3>';
-  html+=list.length?'<ul>'+list.map(function(it){return '<li>'+it.quantite+' × '+esc(it.name)+(it.achete?' ✓':'')+'</li>'}).join('')+'</ul>':'<div class="sub">à prévoir</div>';})});
- EVENT_CATS.forEach(function(c){var list=DATA.items.filter(function(it){return it.repas===c});
-  if(list.length)html+='<h3>'+MEAL_ICONS[c]+' '+c+'</h3><ul>'+list.map(function(it){return '<li>'+it.quantite+' × '+esc(it.name)+'</li>'}).join('')+'</ul>';});
- document.getElementById('recapBody').innerHTML=html||'<div class="sub">Liste vide.</div>';
- document.getElementById('recapOverlay').style.display='flex';
+
+var _recapOpen={};
+function recapSections(){
+ var items=DATA.items,days=eventDays(),sections=[];
+ days.forEach(function(iso){
+  var meals=MEALS.map(function(m){
+   var list=items.filter(function(it){return it.jour===iso&&it.repas===m});
+   var t=mealTitle(iso,m);
+   return {key:iso+'|'+m,title:MEAL_ICONS[m]+' '+m+(t?' — '+t:''),items:list};
+  });
+  sections.push({day:fmtDay(iso).j+' '+fmtDay(iso).s,meals:meals});
+ });
+ var cats=[];
+ EVENT_CATS.forEach(function(c){
+  var list=items.filter(function(it){return it.repas===c});
+  if(list.length)cats.push({key:'cat|'+c,title:MEAL_ICONS[c]+' '+c,items:list});
+ });
+ if(cats.length)sections.push({day:'Catégories',meals:cats,cats:true});
+ return sections;
 }
+function recapItemLi(it){return '<li>'+esc(it.quantite)+' × '+esc(it.name)+(it.achete?' ✓':'')+'</li>'}
+function renderRecap(){
+ var sections=recapSections(),html='';
+ sections.forEach(function(sec){
+  html+='<div class="recapday">'+esc(sec.day)+'</div>';
+  sec.meals.forEach(function(m){
+   var isOpen=!!_recapOpen[m.key];
+   html+='<div class="recapmeal"><button class="recaphead" onclick="toggleRecap(\''+m.key+'\')"><b>'+esc(m.title)+'</b><span class="count">'+m.items.length+' article(s)</span><span class="chev">'+(isOpen?'▴':'▾')+'</span></button>';
+   if(isOpen)html+='<div class="recapbody">'+(m.items.length?'<ul>'+m.items.map(recapItemLi).join('')+'</ul>':'<span class="sub">à prévoir</span>')+'</div>';
+   html+='</div>';
+  });
+ });
+ document.getElementById('recapBody').innerHTML=html||'<div class="sub">Liste vide.</div>';
+}
+function toggleRecap(key){_recapOpen[key]=!_recapOpen[key];renderRecap()}
+function setRecapAll(v){
+ recapSections().forEach(function(sec){sec.meals.forEach(function(m){_recapOpen[m.key]=v})});
+ renderRecap();
+}
+function printRecap(full){
+ var e=DATA.event;if(!e)return;
+ var html='<h1>'+esc(e.name)+'</h1><div class="psub">Récap des repas'+(full?' avec ingrédients':' — titres seulement')+'</div>';
+ recapSections().forEach(function(sec){
+  if(sec.cats&&!full)return;
+  html+='<div class="pday">'+esc(sec.day)+'</div>';
+  sec.meals.forEach(function(m){
+   html+='<div class="pmeal">'+esc(m.title)+'</div>';
+   if(full&&m.items.length)html+='<ul>'+m.items.map(recapItemLi).join('')+'</ul>';
+  });
+ });
+ document.getElementById('printArea').innerHTML=html;
+ setTimeout(function(){window.print()},50);
+}
+function recap(){_recapOpen={};renderRecap();document.getElementById('recapOverlay').style.display='flex'}
 
 function updateSearchClear(input){var b=input.parentNode.querySelector('.searchclear');if(b)b.style.display=input.value?'flex':'none'}
 function clearSearch(id){var input=document.getElementById(id);input.value='';updateSearchClear(input);render();input.focus()}
@@ -439,5 +504,6 @@ function startSync(){
   window.addEventListener('focus',checkSync);
 }
 </script>
+<div id="printArea"></div>
 </body>
 </html>
