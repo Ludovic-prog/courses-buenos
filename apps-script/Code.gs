@@ -46,7 +46,7 @@ function getData() {
     }
     return out;
   }
-  return { courses: rows('Courses', 9), recettes: rows('Recettes', 10), themes: THEMES,
+  return { courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: THEMES,
     events: readEventsRaw_().map(publicEvent_), eventItems: readItemsRaw_() };
 }
 function setNb(row, nb) {
@@ -98,7 +98,7 @@ function addRecette(item) {
     item.jour || '', item.occasion || '', item.portions || '', item.ingredients || '', item.etapes || '', who]]);
   formatNewRow_(sh, row, 10, [
     { col: 1, rule: checkbox_() },
-    { col: 3, rule: list_(['Entrée', 'Plat', 'Dessert', 'Boisson']) },
+    { col: 3, rule: list_(['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson']) },
     { col: 4, rule: list_(['Idée', 'Dans le panier']) }
   ]);
   sh.getRange(row, 8, 1, 2).setWrap(true).setVerticalAlignment('top');
@@ -129,7 +129,7 @@ function updateRecette(row, item) {
     item.ingredients || '', item.etapes || '', who]]);
   formatNewRow_(sh, row, 10, [
     { col: 1, rule: checkbox_() },
-    { col: 3, rule: list_(['Entrée', 'Plat', 'Dessert', 'Boisson']) },
+    { col: 3, rule: list_(['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson']) },
     { col: 4, rule: list_(['Idée', 'Dans le panier']) }
   ]);
   sh.getRange(row, 8, 1, 2).setWrap(true).setVerticalAlignment('top');

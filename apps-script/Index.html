@@ -16,6 +16,7 @@
   .grow{flex:1;min-width:0}
   .name{font-weight:600}
   .icon{flex:none;font-size:24px;width:34px;text-align:center}
+  .thumb{flex:none;width:46px;height:46px;border-radius:11px;object-fit:cover;background:#eef4ee}
   .sub{color:#5a6b5a;font-size:13px}
   .badge{flex:none;width:auto;padding:6px;border-radius:8px;font-size:13px}
   .side{display:flex;flex-direction:column;gap:6px;flex:none;width:104px}
@@ -343,7 +344,7 @@ function render(){
       :(nb===0)?'<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('+r.row+',1)">🛒</button>'
       :'<span class="stepper"><button aria-label="Augmenter" onclick="setNb('+r.row+','+(nb+1)+')">+</button><span class="n">'+nb+'</span><button aria-label="Diminuer" onclick="setNb('+r.row+','+(nb-1)+')">−</button></span>';
     return '<div class="item">'+qty+
-      '<span class="icon">'+iconFor(r)+'</span><div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c5)+(r.c6?' · '+esc(r.c6):'')+'</div></div>'+
+      iconHtml(r)+'<div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c5)+(r.c6?' · '+esc(r.c6):'')+'</div></div>'+
       '<div class="side"><select class="'+cls+'" onchange="setPanier('+r.row+',this.value)">'+
       [['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map(function(p){return '<option value="'+p[0]+'" '+(p[0]===r.c3?'selected':'')+'>'+p[1]+'</option>'}).join('')+'</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('+r.row+')">🗑</button></div></div></div>';
   }).join('')||'<div class="count">Aucun article</div>';
@@ -405,6 +406,7 @@ function addRecette(){
     function(row){r.row=row});
 }
 
+function iconHtml(r){if(r.c9)return '<img class="thumb" loading="lazy" src="'+esc(r.c9)+'" alt="">';return '<span class="icon">'+iconFor(r)+'</span>';}
 function iconFor(r){
   var n=String(r.c1||'').toLowerCase();
   var map=[['banane','🍌'],['pomme de terre','🥔'],['pomme','🍎'],['poire','🍐'],['citron','🍋'],['orange','🍊'],['kiwi','🥝'],['avocat','🥑'],['tomate','🍅'],['carotte','🥕'],['concombre','🥒'],['poivron','🫑'],['oignon','🧅'],['ail','🧄'],['champignon','🍄'],['salade','🥬'],['chou','🥬'],['endive','🥬'],['radis','🌱'],['betterave','🫜'],['haricot','🫘'],['petit pois','🫛'],['maïs','🌽'],['fraise','🍓'],['raisin','🍇'],['mangue','🥭'],['ananas','🍍'],['pêche','🍑'],['cerise','🍒'],['pain','🍞'],['baguette','🥖'],['croissant','🥐'],['fromage','🧀'],['raclette','🧀'],['mont d','🧀'],['comté','🧀'],['chèvre','🧀'],['lait','🥛'],['yaourt','🥛'],['crème','🥛'],['beurre','🧈'],['œuf','🥚'],['oeuf','🥚'],['poulet','🍗'],['viande','🥩'],['bœuf','🥩'],['porc','🥓'],['jambon','🍖'],['saucisson','🍖'],['charcuterie','🍖'],['lardon','🥓'],['saumon','🐟'],['poisson','🐟'],['merlu','🐟'],['crevette','🦐'],['thon','🐟'],['pâte','🍝'],['tagliatelle','🍝'],['tortellini','🍝'],['gnocchi','🍝'],['riz','🍚'],['pizza','🍕'],['farine','🌾'],['sucre','🍬'],['chocolat','🍫'],['café','☕'],['thé','🍵'],['vin','🍷'],['bière','🍺'],['jus','🧃'],['coca','🥤'],['soda','🥤'],['eau','💧'],['huile','🫒'],['vinaigre','🍶'],['moutarde','🌭'],['mayonnaise','🥚'],['ketchup','🍅'],['sauce','🥫'],['cornichon','🥒'],['noix','🌰'],['amande','🌰'],['cajou','🌰'],['houmous','🥣'],['tzatziki','🥣'],['ktipiti','🥣'],['cracker','🍪'],['biscuit','🍪'],['glace','🍦'],['magnum','🍦'],['céréales','🥣'],['confiture','🍓'],['miel','🍯'],['éponge','🧽'],['vaisselle','🧴'],['savon','🧼'],['shampooing','🧴'],['dentifrice','🪥'],['papier','🧻'],['mouchoir','🤧'],['surgelé','🧊'],['frite','🍟']];
