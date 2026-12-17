@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <style>
   body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
-  header{background:#28511f;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;position:sticky;top:0;z-index:20}
+  header{background:#28511f;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  header button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:8px 14px;font-size:14px;cursor:pointer;flex:none}
   .subhead{padding:10px 12px 0;color:#5a6b5a;font-size:13px}
   select,input,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #b9cbb9;border-radius:10px;font-size:16px;background:#fff}
   .gate{margin:16px 12px;background:#fff;border-radius:12px;padding:16px}
@@ -36,7 +37,9 @@
   .daychip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:12px;padding:7px 11px;cursor:pointer;text-align:center;font-size:14px}
   .daychip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
   .daychip small{display:block;font-size:11px;opacity:.8}
-  .mealtitle{margin:6px 12px 0;padding:11px 12px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-weight:700;color:#28511f}
+  .mealtitle{margin:6px 12px 0;padding:11px 12px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-weight:700;color:#28511f;display:flex;gap:8px;align-items:center}
+  .mealtitle input{flex:1;min-width:0;border:0;padding:0;font-size:16px;font-weight:700;color:#28511f;outline:none;background:transparent}
+  .eventsummary{padding:10px 14px 2px;font-weight:700;color:#28511f}
   .thumb{flex:none;width:46px;height:46px;border-radius:11px;object-fit:cover;background:#eef4ee}
   .searchwrap{padding:8px 12px 2px}
   .recap h3{margin:12px 0 4px;color:#28511f;font-size:15px}.recap ul{margin:2px 0 6px;padding-left:18px}
@@ -91,7 +94,7 @@
 </style>
 </head>
 <body>
-<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><span class="sync"><span class="dot" id="syncDot" title="à jour" aria-label="à jour"></span></span></header>
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button><span class="sync"><span class="dot" id="syncDot" title="à jour" aria-label="à jour"></span></span></header>
 <div id="syncToast"></div>
 <div id="toast" style="display:none;position:sticky;top:72px;z-index:19;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
 
@@ -109,9 +112,12 @@
 
 <div id="main" style="display:none">
   <div class="subhead" id="hello"></div>
+  <div id="eventTop">
   <div class="flabel">Jour</div><div class="chipsrow" id="chipsDays"></div>
   <div class="flabel">Repas ou catégorie</div><div class="chipsrow" id="chipsMeals"></div>
-  <div class="mealtitle" id="mealTitleBox" style="display:none"></div>
+  </div>
+  <div class="eventsummary" id="eventSummary" style="display:none"></div>
+  <div class="mealtitle" id="mealTitleBox" style="display:none"><span>🍽️</span><input id="mealTitleInput" placeholder="Titre du repas, ex. Raclette" onchange="saveMealTitle(this.value)"></div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans la liste…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div class="flabel">Ajout rapide</div>
   <div class="quick">
@@ -224,9 +230,10 @@ function reload(){
     .withFailureHandler(function(e){msg('Erreur : '+e.message)}).guestGet(CODE);
 }
 
-var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
-var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
-var curDay='',curMeal='À classer';
+var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Dessert','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
+var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Dessert':'🍰','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
+var curDay='',curMeal='À classer',filtersOpen=true;
+function foldFilters(){filtersOpen=!filtersOpen;render()}
 function isCatMeal(m){return EVENT_CATS.indexOf(m||curMeal)>-1}
 function eventDays(){var e=DATA&&DATA.event,out=[];if(!e||!e.dateDebut||!e.dateFin)return out;
  var d=new Date(e.dateDebut+'T12:00:00'),end=new Date(e.dateFin+'T12:00:00');
@@ -352,6 +359,16 @@ function printRecap(full){
  document.getElementById('printArea').innerHTML=html;
  setTimeout(function(){window.print()},50);
 }
+function saveMealTitle(v){
+  if(isCatMeal())return;
+  v=v.trim();var day=curDay,meal=curMeal;
+  DATA.mealTitles=(DATA.mealTitles||[]).filter(function(x){return !(x.jour===day&&x.repas===meal)});
+  if(v)DATA.mealTitles.push({jour:day,repas:meal,titre:v});
+  render();
+  enqueue('mealtitle-'+day+'-'+meal,function(runner){runner.guestSetMealTitle(CODE,PRENOM,day,meal,v)},
+    function(){reload()},'Erreur serveur : titre annulé, liste rechargée.',
+    function(d){if(d&&d.items)DATA=d;render()});
+}
 function recap(){_recapOpen={};renderRecap();document.getElementById('recapOverlay').style.display='flex'}
 
 function updateSearchClear(input){var b=input.parentNode.querySelector('.searchclear');if(b)b.style.display=input.value?'flex':'none'}
@@ -369,9 +386,15 @@ function render(){
     var cnt=m==='À classer'?DATA.items.filter(function(it){return it.repas===m}).length:0;
     return '<button class="chip'+(curMeal===m?' on':'')+(m==='À classer'?' inbox':'')+'" onclick="pickMeal(\''+m+'\')">'+MEAL_ICONS[m]+' '+m+(cnt?' ('+cnt+')':'')+'</button>';
   }).join('');
+  document.getElementById('eventTop').style.display=filtersOpen?'':'none';
+  document.getElementById('toggleFilters').textContent=filtersOpen?'Filtres ▴':'Filtres ▾';
+  var summary=document.getElementById('eventSummary');
+  summary.style.display=filtersOpen?'none':'';
+  summary.textContent=DATA.event.name+' · '+slotLabel(curDay,curMeal)+(!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+mealTitle(curDay,curMeal):'');
   var tb=document.getElementById('mealTitleBox');
-  if(!isCatMeal()&&mealTitle(curDay,curMeal)){tb.style.display='';tb.textContent='🍽️ '+slotLabel(curDay,curMeal)+' — '+mealTitle(curDay,curMeal)}
-  else tb.style.display='none';
+  tb.style.display=isCatMeal()?'none':'flex';
+  if(!isCatMeal()&&document.activeElement!==document.getElementById('mealTitleInput'))
+    document.getElementById('mealTitleInput').value=mealTitle(curDay,curMeal);
   document.getElementById('qName').placeholder='Ajouter dans '+slotLabel(curDay,curMeal)+'…';
   var q=(document.getElementById('evSearch').value||'').trim().toLowerCase();
   var visible=q?DATA.items.filter(function(it){return it.name.toLowerCase().indexOf(q)>-1})
