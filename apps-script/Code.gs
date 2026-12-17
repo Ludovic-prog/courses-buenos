@@ -1,3 +1,6 @@
+// IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
+// comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
+var APP_VERSION = 46;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -28,6 +31,8 @@ function doGet(e) {
 function version_() { return DriveApp.getFileById(SPREADSHEET_ID).getLastUpdated().getTime(); }
 function getVersion() { checkUser_(); return version_(); }
 function guestVersion(code) { resolveGuestEvent_(code); return version_(); }
+function getAppVersion() { checkUser_(); return APP_VERSION; }
+function guestAppVersion(code) { resolveGuestEvent_(code); return APP_VERSION; }
 function getData() {
   var email = checkUser_();
   var ss = ss_();
@@ -49,7 +54,7 @@ function getData() {
     }
     return out;
   }
-  return { version: version_(), user: who_(email), courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: THEMES,
+  return { version: version_(), appVersion: APP_VERSION, user: who_(email), courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: THEMES,
     events: readEventsRaw_().map(publicEvent_), eventItems: readItemsRaw_(), mealTitles: readTitlesRaw_() };
 }
 function setNb(row, nb) {
@@ -583,7 +588,7 @@ function requirePrenom_(prenom) {
   return prenom;
 }
 function guestData_(e) {
-  return { version: version_(), event: { id: e.id, name: e.name, expiration: fmtDate_(e.expiration),
+  return { version: version_(), appVersion: APP_VERSION, event: { id: e.id, name: e.name, expiration: fmtDate_(e.expiration),
       dateDebut: e.dateDebut || '', dateFin: e.dateFin || '' },
     items: readItemsRaw_().filter(function(it) { return it.eventId === e.id; }),
     mealTitles: readTitlesRaw_().filter(function(t) { return t.eventId === e.id; }),
