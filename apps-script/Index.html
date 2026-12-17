@@ -625,8 +625,8 @@ var curEventId=null,selectingCourses=false,courseSel={},lastCourseRows=[],
     selectingEvent=false,eventSel={},editingItemRow=null,editItemRayon=null,editingItemNameRow=null;
 var RAYON_ICONS={'Fruits et légumes':'🥦','Viandes et poissons':'🍖','Crèmerie et œufs':'🧀','Boulangerie':'🥖','Épicerie salée':'🥫','Épicerie sucrée':'🍪','Boissons':'🥤','Surgelés':'🧊','Apéro':'🥨','Hygiène et maison':'🧴','Autre':'🛒'};
 
-var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
-var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
+var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Dessert','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
+var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Dessert':'🍰','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
 var curDay='',curMeal='À classer';
 function isCatMeal(m){return EVENT_CATS.indexOf(m||curMeal)>-1}
 function eventDays(e){var out=[];if(!e||!e.dateDebut||!e.dateFin)return out;
