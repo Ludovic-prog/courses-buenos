@@ -188,6 +188,10 @@
   .recapLine .rname{flex:1;min-width:0}
   .recapLine .rprov{font-size:12px;color:#5a6b5a}
   .recapLine .rqty{font-weight:800;white-space:nowrap}
+  .recapLine.clickable{cursor:pointer}
+  .recapLine .rchev{color:#5a6b5a;font-weight:700;align-self:center;flex:none}
+  .sheet .recapPickBtn{text-align:left}
+  .sheet .recapPickBtn .pq{display:block;font-size:13px;font-weight:400;opacity:.85}
   .ingstepper{display:flex;align-items:center;gap:14px}
   .sheet .ingstepper button{flex:none;width:52px;height:52px;margin-top:0;padding:0;border:1px solid #b9cbb9;background:#fff;color:#1c2b1c;font-size:24px;line-height:1;cursor:pointer}
   .sheet .ingstepper button:disabled{opacity:.4;cursor:default}
@@ -362,6 +366,11 @@
   </div>
   <div class="ingactions"><button type="button" class="grey" onclick="closeIngEdit()">Annuler</button><button type="button" onclick="saveIngEdit()">Enregistrer</button></div>
 </div></div>
+<div class="overlay" id="recapPickOverlay" style="z-index:60" onclick="if(event.target===this)closeRecapPick()"><div class="sheet">
+  <h2 id="recapPickTitle">Ingrédient</h2>
+  <div id="recapPickList"></div>
+  <button class="grey" onclick="closeRecapPick()">Annuler</button>
+</div></div>
 
 
 <div class="overlay" id="dupOverlay" onclick="if(event.target===this)closeDupEvent()"><div class="sheet">
@@ -443,7 +452,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 function msg(t){document.getElementById('msg').textContent=t}
 var currentView='courses';
 function show(v){
-  currentView=v; openRecetteRow=null;
+  currentView=v; openRecetteRow=null; recetteReturnTo='list'; _recapHistPushed=false;
   document.getElementById('viewCourses').style.display=v==='courses'?'':'none';
   document.getElementById('viewRecettes').style.display=v==='recettes'?'':'none';
   document.getElementById('viewEvents').style.display=v==='events'?'':'none';
@@ -779,8 +788,10 @@ function doDelete(){
     var arr=t.type==='course'?DATA.courses:DATA.recettes;
     var idx=arr.findIndex(function(x){return x.row===t.row}); if(idx<0)return;
     var r=arr[idx]; arr.splice(idx,1);
+    var openFromRecap=(t.type==='recette'&&openRecetteRow===r.row&&recetteReturnTo==='recap');
     if(t.type==='recette'){DATA.recetteIngs=DATA.recetteIngs.filter(function(x){return x.recetteRow!==r.row});if(openRecetteRow===r.row)openRecetteRow=null;}
     render();
+    if(openFromRecap)closeRecette();
     var fn=t.type==='course'?'deleteCourse':'deleteRecette';
     enqueue('del-'+t.type+'-'+t.row,function(runner){runner[fn](r.row)},
       function(){arr.splice(Math.min(idx,arr.length),0,r)},
@@ -818,6 +829,7 @@ function cancelEditRecette(){}
 
 // ---------- Recettes : ingrédients internes et récap (issue 43) ----------
 var openRecetteRow=null;
+var recetteReturnTo='list', _recapHistPushed=false;
 var ING_UNITS=['g','kg','cl','ml','l','pièce','gousse','lamelle','bouteille','bocal','botte','pincée','c.c.','c.s.','noisette','laitue','pain',''];
 function personsOf(r){
   var m=String(r.c6==null?'':r.c6).match(/\d+/);
@@ -835,6 +847,7 @@ function ingsOf(recetteRow){
     .sort(function(a,b){return String(a.rayon).localeCompare(b.rayon)||String(a.name).localeCompare(b.name)});
 }
 function openRecette(row){
+  recetteReturnTo='list'; _recapHistPushed=false;
   openRecetteRow=row;
   document.getElementById('viewRecettes').style.display='none';
   document.getElementById('viewRecettesBody').style.display='none';
@@ -842,6 +855,14 @@ function openRecette(row){
   window.scrollTo(0,0);
 }
 function closeRecette(){
+  if(recetteReturnTo==='recap'){
+    if(_recapHistPushed){
+      _recapHistPushed=false;
+      try{history.back()}catch(e){backToRecapFromPane()}
+      setTimeout(function(){if(recetteReturnTo==='recap')backToRecapFromPane()},400);
+    } else backToRecapFromPane();
+    return;
+  }
   openRecetteRow=null;
   document.getElementById('viewRecetteDetail').style.display='none';
   if(currentView==='recettes'){
@@ -954,6 +975,7 @@ function saveIngEdit(){
       function(res){if(res&&res.row)local.row=res.row});
   }
 }
+var _recapLines=[];
 function renderRecap(){
   var box=document.getElementById('listRecap');
   if(!box)return;
@@ -963,20 +985,23 @@ function renderRecap(){
     ingsOf(r.row).forEach(function(ing){
       var q=ingQty(r,ing);
       var key=String(ing.name).trim().toLowerCase()+'|'+ing.unit;
-      if(!merged[key]){merged[key]={name:ing.name,unit:ing.unit,rayon:ing.rayon,total:0,prov:[]};order.push(key)}
+      if(!merged[key]){merged[key]={name:ing.name,unit:ing.unit,rayon:ing.rayon,total:0,srcs:[]};order.push(key)}
       merged[key].total+=q;
-      merged[key].prov.push(short+' '+fmtQty(q));
+      merged[key].srcs.push({row:r.row,name:String(r.c1||''),short:short,qty:q});
     });
   });
   var byRayon={};
   order.forEach(function(k){var m=merged[k];(byRayon[m.rayon]=byRayon[m.rayon]||[]).push(m)});
   var html='';
+  _recapLines=[];
   var rayonOrder=DATA.themes.slice();
   Object.keys(byRayon).forEach(function(ray){if(rayonOrder.indexOf(ray)===-1)rayonOrder.push(ray)});
   rayonOrder.forEach(function(ray){
     var lines=byRayon[ray]; if(!lines||!lines.length)return;
     html+='<div class="recapRayon">'+esc(ray)+'</div>'+lines.map(function(m){
-      return '<div class="recapLine"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(m.prov.join(' · '))+'</div></span><span class="rqty">'+fmtQty(m.total)+' '+esc(m.unit)+'</span></div>';
+      var idx=_recapLines.length; _recapLines.push(m);
+      var prov=m.srcs.map(function(s){return s.short+' '+fmtQty(s.qty)}).join(' · ');
+      return '<div class="recapLine clickable" title="Voir la recette" onclick="recapIngClick('+idx+')"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(prov)+'</div></span><span class="rqty">'+fmtQty(m.total)+' '+esc(m.unit)+'</span><span class="rchev">›</span></div>';
     }).join('');
   });
   var direct=DATA.courses.filter(function(c){return Number(c.c0)>0})
@@ -988,6 +1013,46 @@ function renderRecap(){
   }
   box.innerHTML=html||'<div class="count">Rien à acheter</div>';
 }
+
+// ---------- Récap → recette (issue 53) ----------
+var _recapPickIdx=null;
+function recapIngClick(idx){
+  var m=_recapLines[idx]; if(!m||!m.srcs||!m.srcs.length)return;
+  if(m.srcs.length===1){openRecetteFromRecap(m.srcs[0].row);return}
+  _recapPickIdx=idx;
+  document.getElementById('recapPickTitle').textContent=m.name;
+  document.getElementById('recapPickList').innerHTML=m.srcs.map(function(s,i){
+    return '<button class="recapPickBtn" onclick="recapPickChoose('+i+')">'+esc(s.name)+'<span class="pq">'+fmtQty(s.qty)+' '+esc(m.unit)+'</span></button>';
+  }).join('');
+  document.getElementById('recapPickOverlay').style.display='flex';
+}
+function closeRecapPick(){document.getElementById('recapPickOverlay').style.display='none';_recapPickIdx=null}
+function recapPickChoose(i){
+  var m=_recapLines[_recapPickIdx];
+  if(!m||!m.srcs[i]){closeRecapPick();return}
+  var row=m.srcs[i].row;
+  closeRecapPick();
+  openRecetteFromRecap(row);
+}
+function openRecetteFromRecap(row){
+  closeRecapPick();
+  openRecette(row);
+  recetteReturnTo='recap';
+  currentView='recettes';
+  document.getElementById('viewRecapBody').style.display='none';
+  document.getElementById('tabCourses').className='';
+  document.getElementById('tabRecettes').className='on';
+  document.getElementById('tabEvents').className='';
+  document.getElementById('tabRecap').className='';
+  try{history.pushState({cbRecetteFromRecap:row},'');_recapHistPushed=true}catch(e){_recapHistPushed=false}
+}
+function backToRecapFromPane(){
+  recetteReturnTo='list'; _recapHistPushed=false;
+  show('recap');
+}
+window.addEventListener('popstate',function(){
+  if(recetteReturnTo==='recap')backToRecapFromPane();
+});
 
 // ---------- Événements (issues 6 et 7) ----------
 var curEventId=null,selectingCourses=false,courseSel={},lastCourseRows=[],
