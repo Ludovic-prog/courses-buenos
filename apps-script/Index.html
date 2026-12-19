@@ -991,13 +991,23 @@ function renderRecap(){
     });
   });
   var byRayon={};
-  order.forEach(function(k){var m=merged[k];(byRayon[m.rayon]=byRayon[m.rayon]||[]).push(m)});
+  order.forEach(function(k){
+    var m=merged[k];
+    if(Math.round(m.total*1e6)===0)return; // issue 56 : quantité totale nulle = ligne masquée
+    (byRayon[m.rayon]=byRayon[m.rayon]||[]).push(m);
+  });
   var html='';
   _recapLines=[];
   var rayonOrder=DATA.themes.slice();
   Object.keys(byRayon).forEach(function(ray){if(rayonOrder.indexOf(ray)===-1)rayonOrder.push(ray)});
   rayonOrder.forEach(function(ray){
     var lines=byRayon[ray]; if(!lines||!lines.length)return;
+    // issue 56 : tri alphabétique français (casse et accents ignorés), départage par unité puis total
+    lines.sort(function(a,b){
+      return String(a.name).localeCompare(String(b.name),'fr',{sensitivity:'base'})
+        || String(a.unit).localeCompare(String(b.unit),'fr',{sensitivity:'base'})
+        || (a.total-b.total);
+    });
     html+='<div class="recapRayon">'+esc(ray)+'</div>'+lines.map(function(m){
       var idx=_recapLines.length; _recapLines.push(m);
       var prov=m.srcs.map(function(s){return s.name}).join(' · ');
