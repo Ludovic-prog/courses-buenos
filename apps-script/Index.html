@@ -1000,7 +1000,7 @@ function renderRecap(){
     var lines=byRayon[ray]; if(!lines||!lines.length)return;
     html+='<div class="recapRayon">'+esc(ray)+'</div>'+lines.map(function(m){
       var idx=_recapLines.length; _recapLines.push(m);
-      var prov=m.srcs.map(function(s){return s.short+' '+fmtQty(s.qty)}).join(' · ');
+      var prov=m.srcs.map(function(s){return s.name}).join(' · ');
       return '<div class="recapLine clickable" title="Voir la recette" onclick="recapIngClick('+idx+')"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(prov)+'</div></span><span class="rqty">'+fmtQty(m.total)+' '+esc(m.unit)+'</span><span class="rchev">›</span></div>';
     }).join('');
   });

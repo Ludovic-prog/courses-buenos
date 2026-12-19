@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 60;
+var APP_VERSION = 61;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
