@@ -7,6 +7,7 @@
   header{background:#28511f;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;position:sticky;top:0}
   .tabs{display:flex;gap:8px;padding:10px 12px 0}
   .tabs button{flex:1;padding:10px;border:0;border-radius:10px;background:#dde8dd;font-size:16px}
+  .tabs button .ic{display:block;font-size:20px;line-height:1.2}
   .tabs button.on{background:#28511f;color:#fff;font-weight:700}
   .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px}
   select,input,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #b9cbb9;border-radius:10px;font-size:16px;background:#fff}
@@ -216,10 +217,10 @@
 <div id="syncToast"></div>
 <div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
 <div class="tabs">
-  <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
-  <button id="tabRecettes" onclick="show('recettes')">Recettes</button>
-  <button id="tabEvents" onclick="show('events')">Événements</button>
-  <button id="tabRecap" onclick="show('recap')">📋 Récap</button>
+  <button id="tabCourses" class="on" onclick="show('courses')"><span class="ic">🛒</span>Courses</button>
+  <button id="tabRecettes" onclick="show('recettes')"><span class="ic">🍳</span>Recettes</button>
+  <button id="tabRecap" onclick="show('recap')"><span class="ic">📋</span>Récap</button>
+  <button id="tabEvents" onclick="show('events')"><span class="ic">📅</span>Événements</button>
 </div>
 
 <div id="viewCourses">
