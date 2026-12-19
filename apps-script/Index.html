@@ -818,7 +818,7 @@ function cancelEditRecette(){}
 
 // ---------- Recettes : ingrédients internes et récap (issue 43) ----------
 var openRecetteRow=null;
-var ING_UNITS=['g','kg','cl','ml','l','pièce','gousse','bouteille','bocal','botte','pincée','c. à soupe','noisette','laitue','pain',''];
+var ING_UNITS=['g','kg','cl','ml','l','pièce','gousse','lamelle','bouteille','bocal','botte','pincée','c.c.','c.s.','noisette','laitue','pain',''];
 function personsOf(r){
   var m=String(r.c6==null?'':r.c6).match(/\d+/);
   return m?Math.max(1,parseInt(m[0],10)):4;
@@ -871,11 +871,11 @@ function renderRecetteDetail(){
     ings.map(function(ing){
       var q=ingQty(r,ing);
       var chip=ing.mode==='ajusté'
-        ?'<span class="ingchip adj">✎</span><button class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('+ing.row+')">↺</button>'
+        ?'<span class="ingchip adj">×'+pers+'</span><button class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('+ing.row+')">↺</button>'
         :'<span class="ingchip follow">×'+pers+'</span>';
       return '<div class="ingline"><div class="iname clickable" title="Modifier" onclick="openIngEdit('+ing.row+')"><div>'+esc(ing.name)+'</div><div class="isub">'+fmtQty(ing.base)+' '+esc(ing.unit)+' / pers. · '+esc(ing.rayon)+'</div></div>'+
         chip+
-        '<span class="istep"><button aria-label="Diminuer" onclick="stepIng('+ing.row+',-1)">−</button><span class="iqty">'+fmtQty(q)+' '+esc(ing.unit)+'</span><button aria-label="Augmenter" onclick="stepIng('+ing.row+',1)">+</button></span>'+
+        '<span class="istep"><button title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroIng('+ing.row+')">0</button><button aria-label="Diminuer" onclick="stepIng('+ing.row+',-1)">−</button><span class="iqty">'+fmtQty(q)+' '+esc(ing.unit)+'</span><button aria-label="Augmenter" onclick="stepIng('+ing.row+',1)">+</button></span>'+
         '<button class="iconbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('+ing.row+')">🗑</button></div>';
     }).join('');
   box.style.display='';
@@ -894,6 +894,14 @@ function stepIng(row,dir){
   var q=Math.max(0,Math.round((ingQty(rec,ing)+dir*(Number(ing.base)||0))*1000)/1000);
   ing.mode='ajusté'; ing.adj=q; render();
   enqueue('ing-'+row,function(runner){runner.updateRecetteIngredient(ing.row,{mode:'ajusté',adj:q})},
+    function(){ing.mode=before.mode;ing.adj=before.adj},
+    'Erreur serveur : quantité de « '+ing.name+' » revenue en arrière.');
+}
+function zeroIng(row){
+  var ing=DATA.recetteIngs.filter(function(x){return x.row===row})[0]; if(!ing)return;
+  var before={mode:ing.mode,adj:ing.adj};
+  ing.mode='ajusté'; ing.adj=0; render();
+  enqueue('ing-'+row,function(runner){runner.updateRecetteIngredient(ing.row,{mode:'ajusté',adj:0})},
     function(){ing.mode=before.mode;ing.adj=before.adj},
     'Erreur serveur : quantité de « '+ing.name+' » revenue en arrière.');
 }

@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 58;
+var APP_VERSION = 59;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -372,7 +372,7 @@ function setRecettePortions(row, n) {
 // Colonnes : 1 Recette (ligne classeur), 2 Nom, 3 Quantité par personne, 4 Unité,
 // 5 Rayon, 6 Mode (suivi/ajusté), 7 Quantité ajustée (totale, si ajusté).
 var ING_SHEET = 'Ingrédients recettes';
-var ING_UNITS = ['g','kg','cl','ml','l','pièce','gousse','bouteille','bocal','botte','pincée','c. à soupe','noisette','laitue','pain',''];
+var ING_UNITS = ['g','kg','cl','ml','l','pièce','gousse','lamelle','bouteille','bocal','botte','pincée','c.c.','c.s.','noisette','laitue','pain',''];
 function ingSheet_(create) {
   var ss = ss_();
   var sh = ss.getSheetByName(ING_SHEET);
@@ -480,12 +480,13 @@ function parseQtyToken_(txt) {
       var w1 = (words[1] || '').replace(/[,;]$/, '').toLowerCase().replace(/s$/, '');
       unit = ['bocal', 'pain', 'botte', 'gousse'].indexOf(w1) > -1 ? w1 : 'pièce';
       words.splice(0, unit === 'pièce' ? 1 : 2);
-    } else if (['bouteille', 'bocal', 'botte', 'gousse', 'pincée', 'laitue', 'noisette', 'pièce'].indexOf(cand) > -1) {
+    } else if (['bouteille', 'bocal', 'botte', 'gousse', 'lamelle', 'pincée', 'laitue', 'noisette', 'pièce'].indexOf(cand) > -1) {
       unit = cand; words.shift();
     } else if (w0 === 'cuillères' || w0 === 'cuillère') {
-      unit = 'c. à soupe'; words.shift();
+      words.shift();
       if ((words[0] || '') === 'à') words.shift();
-      if ((words[0] || '') === 'soupe') words.shift();
+      if ((words[0] || '') === 'café') { unit = 'c.c.'; words.shift(); }
+      else { unit = 'c.s.'; if ((words[0] || '') === 'soupe') words.shift(); }
     } else unit = 'pièce';
   } else unit = 'pièce';
   return { qty: qty, unit: unit, rest: words.join(' ') };
