@@ -34,9 +34,11 @@
   .count{padding:0 12px 8px;color:#5a6b5a}
   .chipsrow{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 6px;scrollbar-width:none}
   .chip.inbox{border-color:#e67e22;color:#b45f06}.chip.inbox.on{background:#e67e22;border-color:#e67e22;color:#fff}
-  .daychip{flex:none;border:1px solid #b9cbb9;background:#fff;border-radius:12px;padding:7px 11px;cursor:pointer;text-align:center;font-size:14px}
+  .daychip{flex:1 0 auto;border:1px solid #b9cbb9;background:#fff;border-radius:12px;padding:7px 11px;cursor:pointer;text-align:center;font-size:14px}
   .daychip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
-  .daychip small{display:block;font-size:11px;opacity:.8}
+  .daychip .daydate{display:block;white-space:nowrap}
+  .daychip small{display:block;font-size:11px;opacity:.8;white-space:nowrap}
+  @media(max-width:340px){.daychip .daydate,.daychip small{white-space:normal}}
   .mealtitle{margin:6px 12px 0;padding:11px 12px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-weight:700;color:#28511f;display:flex;gap:8px;align-items:center}
   .mealtitle input{flex:1;min-width:0;border:0;padding:0;font-size:16px;font-weight:700;color:#28511f;outline:none;background:transparent}
   .eventsummary{padding:10px 14px 2px;font-weight:700;color:#28511f}
@@ -379,7 +381,7 @@ function render(){
   if(!days.length&&!isCatMeal())curMeal='À classer';
   document.getElementById('chipsDays').innerHTML=days.length?days.map(function(iso){
     var cnt=DATA.items.filter(function(it){return it.jour===iso&&!it.achete}).length;
-    return '<button class="daychip'+(curDay===iso&&!isCatMeal()?' on':'')+'" onclick="pickDay(\''+iso+'\')">'+fmtDay(iso).j+'<small>'+fmtDay(iso).s+' · '+cnt+' à prendre</small></button>';
+    return '<button class="daychip'+(curDay===iso&&!isCatMeal()?' on':'')+'<span class="daydate">'+fmtDay(iso).j+' '+fmtDay(iso).s+'</span><small>'+cnt+' à prendre</small></button>';
   }).join(''):'<div class="sub" style="padding:4px 2px">Sans dates : catégories seulement.</div>';
   document.getElementById('chipsMeals').innerHTML=(days.length?MEALS:[]).concat(EVENT_CATS).map(function(m){
     var cnt=m==='À classer'?DATA.items.filter(function(it){return it.repas===m}).length:0;
