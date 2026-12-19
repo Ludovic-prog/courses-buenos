@@ -382,7 +382,7 @@ function render(){
   if(!days.length&&!isCatMeal())curMeal='À classer';
   document.getElementById('chipsDays').innerHTML=days.length?days.map(function(iso){
     var cnt=DATA.items.filter(function(it){return it.jour===iso&&!it.achete}).length;
-    return '<button class="daychip'+(curDay===iso&&!isCatMeal()?' on':'')+'<span class="daydate">'+fmtDay(iso).j+' '+fmtDay(iso).s+'</span><small>'+cnt+' à prendre</small></button>';
+    return '<button class="daychip'+(curDay===iso&&!isCatMeal()?' on':'')+'" onclick="pickDay(\''+iso+'\')"><span class="daydate">'+fmtDay(iso).j+' '+fmtDay(iso).s+'</span><small>'+cnt+' à prendre</small></button>';
   }).join(''):'<div class="sub" style="padding:4px 2px">Sans dates : catégories seulement.</div>';
   document.getElementById('chipsMeals').innerHTML=(days.length?MEALS:[]).concat(EVENT_CATS).map(function(m){
     var cnt=m==='À classer'?DATA.items.filter(function(it){return it.repas===m}).length:0;
