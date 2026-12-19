@@ -960,7 +960,9 @@ function renderRecap(){
   var byRayon={};
   order.forEach(function(k){var m=merged[k];(byRayon[m.rayon]=byRayon[m.rayon]||[]).push(m)});
   var html='';
-  DATA.themes.forEach(function(ray){
+  var rayonOrder=DATA.themes.slice();
+  Object.keys(byRayon).forEach(function(ray){if(rayonOrder.indexOf(ray)===-1)rayonOrder.push(ray)});
+  rayonOrder.forEach(function(ray){
     var lines=byRayon[ray]; if(!lines||!lines.length)return;
     html+='<div class="recapRayon">'+esc(ray)+'</div>'+lines.map(function(m){
       return '<div class="recapLine"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(m.prov.join(' · '))+'</div></span><span class="rqty">'+fmtQty(m.total)+' '+esc(m.unit)+'</span></div>';
@@ -1036,7 +1038,7 @@ function recapSections(){
  return sections;
 }
 function recapItemLi(it){return '<li>'+esc(it.quantite)+' × '+esc(it.name)+(it.achete?' ✓':'')+'</li>'}
-function renderRecap(){
+function renderEventRecap(){
  var sections=recapSections(),html='';
  if(sections.some(function(sec){return !sec.cats}))html+='<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 vide les ingrédients du repas, avec confirmation, le titre reste.</div>';
  sections.forEach(function(sec){
@@ -1052,10 +1054,10 @@ function renderRecap(){
  });
  document.getElementById('recapBody').innerHTML=html||'<div class="sub">Événement vide.</div>';
 }
-function toggleRecap(key){_recapOpen[key]=!_recapOpen[key];renderRecap()}
+function toggleRecap(key){_recapOpen[key]=!_recapOpen[key];renderEventRecap()}
 function setRecapAll(v){
  recapSections().forEach(function(sec){sec.meals.forEach(function(m){_recapOpen[m.key]=v})});
- renderRecap();
+ renderEventRecap();
 }
 var _swapFrom=null,_clearSlot=null;
 function mealSlotLabel(jour,repas){
@@ -1078,7 +1080,7 @@ function snapshotMeals(){
  return {items:JSON.parse(JSON.stringify(DATA.eventItems)),
   titles:JSON.parse(JSON.stringify(DATA.mealTitles||[]))};
 }
-function restoreMeals(snap){DATA.eventItems=snap.items;DATA.mealTitles=snap.titles;render();renderRecap()}
+function restoreMeals(snap){DATA.eventItems=snap.items;DATA.mealTitles=snap.titles;render();renderEventRecap()}
 function doSwapMeal(jour,repas){
  var a=_swapFrom,b={jour:jour,repas:repas};
  closeSwapMeal();if(!a)return;
@@ -1093,9 +1095,9 @@ function doSwapMeal(jour,repas){
  if(ta&&tb){var tmp=ta.titre;ta.titre=tb.titre;tb.titre=tmp}
  else if(ta){ta.jour=b.jour;ta.repas=b.repas}
  else if(tb){tb.jour=a.jour;tb.repas=a.repas}
- render();renderRecap();
+ render();renderEventRecap();
  enqueue('swapmeal-'+Date.now(),function(runner){runner.swapMeals(curEventId,a.jour,a.repas,b.jour,b.repas)},
-  function(){restoreMeals(snap)},'Erreur serveur : échange annulé.',function(){renderRecap()});
+  function(){restoreMeals(snap)},'Erreur serveur : échange annulé.',function(){renderEventRecap()});
 }
 function openClearMeal(jour,repas){
  _clearSlot={jour:jour,repas:repas};
@@ -1112,9 +1114,9 @@ function confirmClearMeal(){
   .map(function(it){return it.row}).sort(function(x,y){return x-y});
  DATA.eventItems=DATA.eventItems.filter(function(it){return !(it.eventId===curEventId&&it.jour===slot.jour&&it.repas===slot.repas)});
  DATA.eventItems.forEach(function(it){deletedRows.forEach(function(r){if(it.row>r)it.row--})});
- render();renderRecap();
+ render();renderEventRecap();
  enqueue('clearmeal-'+Date.now(),function(runner){runner.clearMeal(curEventId,slot.jour,slot.repas)},
-  function(){restoreMeals(snap)},'Erreur serveur : vidage annulé.',function(){renderRecap()});
+  function(){restoreMeals(snap)},'Erreur serveur : vidage annulé.',function(){renderEventRecap()});
 }
 function printRecap(full){
  var e=curEvent();if(!e)return;
@@ -1130,7 +1132,7 @@ function printRecap(full){
  document.getElementById('printArea').innerHTML=html;
  setTimeout(function(){window.print()},50);
 }
-function recapEvent(){if(!curEvent())return;_recapOpen={};renderRecap();document.getElementById('recapOverlay').style.display='flex'}
+function recapEvent(){if(!curEvent())return;_recapOpen={};renderEventRecap();document.getElementById('recapOverlay').style.display='flex'}
 function curEvent(){return (DATA.events||[]).filter(function(e){return e.id===curEventId})[0]||null}
 function curItems(){return (DATA.eventItems||[]).filter(function(it){return it.eventId===curEventId})}
 function server(fn,args,okMsg,after){
