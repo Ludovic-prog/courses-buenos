@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 54;
+var APP_VERSION = 55;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -431,6 +431,7 @@ function updateRecetteIngredient(row, fields) {
     var sh = ingSheet_(true);
     var vals = sh.getRange(row, 1, 1, 7).getValues()[0];
     if (!vals[0] || !vals[1]) throw new Error('Ingrédient introuvable');
+    if (fields.name !== undefined) { var nm = String(fields.name || '').trim(); if (!nm) throw new Error('Nom de l’ingrédient manquant'); vals[1] = nm; }
     if (fields.base !== undefined) { var b = Number(fields.base) || 0; if (!(b > 0)) throw new Error('Quantité par personne invalide'); vals[2] = b; }
     if (fields.unit !== undefined) vals[3] = ING_UNITS.indexOf(String(fields.unit || '')) > -1 ? String(fields.unit || '') : vals[3];
     if (fields.rayon !== undefined) vals[4] = validRayon_(fields.rayon);

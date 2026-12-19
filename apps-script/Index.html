@@ -174,6 +174,9 @@
   .ingline .istep{display:flex;align-items:center;gap:5px}
   .ingline .istep button{width:32px;height:32px;border-radius:50%;border:1px solid #b9cbb9;background:#fff;font-size:17px;font-weight:800;color:#28511f;cursor:pointer}
   .ingline .iqty{font-weight:800;min-width:64px;text-align:center}
+  .ingtoprow{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+  .newbtn{flex:none;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:15px;font-weight:700;padding:11px 16px;cursor:pointer;margin-top:8px}
+  .ingline .iname.clickable{cursor:pointer}
   .ingchip{font-size:12px;font-weight:800;border-radius:999px;padding:3px 8px;white-space:nowrap}
   .ingchip.follow{background:#e8f5e9;color:#2e7d32}
   .ingchip.adj{background:#fff3e0;color:#e65100}
@@ -345,6 +348,16 @@
   <div class="flabel" style="padding-left:0">Quantité à acheter, Nb</div>
   <div class="ingstepper"><button type="button" id="ingredientNbMinus" aria-label="Diminuer" onclick="changeIngredientNb(-1)">−</button><span class="nb" id="ingredientNbValue">0</span><button type="button" id="ingredientNbPlus" aria-label="Augmenter" onclick="changeIngredientNb(1)">＋</button><span class="hint" id="ingredientNbHint"></span></div>
   <div class="ingactions"><button type="button" class="grey" onclick="closeIngredientNb()">Annuler</button><button type="button" onclick="saveIngredientNb()">Enregistrer</button></div>
+</div></div>
+<div class="overlay" id="ingEditOverlay" style="z-index:60" onclick="if(event.target===this)closeIngEdit()"><div class="sheet">
+  <h2 id="ingEditTitle">Nouvel ingrédient</h2>
+  <div class="grid">
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Ingrédient *<input id="giNom" style="margin-top:4px"></label>
+    <label style="font-size:13px;color:#5a6b5a">Quantité / personne<input id="giBase" type="number" min="0" step="any" style="margin-top:4px"></label>
+    <label style="font-size:13px;color:#5a6b5a">Unité<select id="giUnit" style="margin-top:4px"></select></label>
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Rayon<select id="giRayon" style="margin-top:4px"></select></label>
+  </div>
+  <div class="ingactions"><button type="button" class="grey" onclick="closeIngEdit()">Annuler</button><button type="button" onclick="saveIngEdit()">Enregistrer</button></div>
 </div></div>
 
 
@@ -844,31 +857,24 @@ function renderRecetteDetail(){
   if(!r){openRecetteRow=null;box.style.display='none';box.innerHTML='';return}
   var pers=personsOf(r);
   var ings=ingsOf(r.row);
-  var unitOpts=ING_UNITS.map(function(u){return '<option value="'+esc(u)+'">'+esc(u||'pièce')+'</option>'}).join('');
-  var rayonOpts=DATA.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
   box.innerHTML=
     '<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button>'+
     '<span class="icon">'+iconRecette(r)+'</span><span class="vtitle">'+esc(r.c1)+'</span>'+
     '<input type="checkbox" '+(r.c0===true?'checked':'')+' title="Dans le récap" onchange="toggleRecette('+r.row+',this.checked)">'+
     '<button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button>'+
     '<button class="iconbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div>'+
-    '<div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('+r.row+','+(pers-1)+')">−</button><span>'+pers+'</span><button aria-label="Plus de personnes" onclick="setPersons('+r.row+','+(pers+1)+')">+</button></div>'+
+    '<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('+r.row+','+(pers-1)+')">−</button><span>'+pers+'</span><button aria-label="Plus de personnes" onclick="setPersons('+r.row+','+(pers+1)+')">+</button></div>'+
+    '<button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button></div>'+
     ings.map(function(ing){
       var q=ingQty(r,ing);
       var chip=ing.mode==='ajusté'
         ?'<span class="ingchip adj">✎</span><button class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('+ing.row+')">↺</button>'
         :'<span class="ingchip follow">×'+pers+'</span>';
-      return '<div class="ingline"><div class="iname"><div>'+esc(ing.name)+'</div><div class="isub">'+fmtQty(ing.base)+' '+esc(ing.unit)+' / pers. · '+esc(ing.rayon)+'</div></div>'+
+      return '<div class="ingline"><div class="iname clickable" title="Modifier" onclick="openIngEdit('+ing.row+')"><div>'+esc(ing.name)+'</div><div class="isub">'+fmtQty(ing.base)+' '+esc(ing.unit)+' / pers. · '+esc(ing.rayon)+'</div></div>'+
         chip+
         '<span class="istep"><button aria-label="Diminuer" onclick="stepIng('+ing.row+',-1)">−</button><span class="iqty">'+fmtQty(q)+' '+esc(ing.unit)+'</span><button aria-label="Augmenter" onclick="stepIng('+ing.row+',1)">+</button></span>'+
         '<button class="iconbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('+ing.row+')">🗑</button></div>';
-    }).join('')+
-    '<div class="add"><h2>Ajouter un ingrédient</h2><div class="grid">'+
-    '<input id="niNom" class="wide" placeholder="Ingrédient *">'+
-    '<label style="font-size:13px;color:#5a6b5a">Quantité / personne<input id="niBase" type="number" min="0" step="any" style="margin-top:4px"></label>'+
-    '<label style="font-size:13px;color:#5a6b5a">Unité<select id="niUnit" style="margin-top:4px">'+unitOpts+'</select></label>'+
-    '<label style="font-size:13px;color:#5a6b5a">Rayon<select id="niRayon" style="margin-top:4px">'+rayonOpts+'</select></label>'+
-    '</div><button onclick="addIngredient('+r.row+')">+ Ajouter</button></div>';
+    }).join('');
   box.style.display='';
 }
 function setPersons(row,n){
@@ -896,19 +902,46 @@ function resyncIng(row){
     function(){ing.mode=before.mode;ing.adj=before.adj},
     'Erreur serveur : « '+ing.name+' » n’a pas pu être remis au nombre de personnes.');
 }
-function addIngredient(recetteRow){
-  var name=document.getElementById('niNom').value.trim();
-  var base=Number(document.getElementById('niBase').value)||0;
+var editingIngRow=null;
+function openIngEdit(row){
+  editingIngRow=row||null;
+  var ing=row?DATA.recetteIngs.filter(function(x){return x.row===row})[0]:null;
+  if(row&&!ing)return;
+  document.getElementById('ingEditTitle').textContent=ing?'Modifier l’ingrédient':'Nouvel ingrédient';
+  document.getElementById('giUnit').innerHTML=ING_UNITS.map(function(u){return '<option value="'+esc(u)+'">'+esc(u||'pièce')+'</option>'}).join('');
+  document.getElementById('giRayon').innerHTML=DATA.themes.map(function(t){return '<option>'+esc(t)+'</option>'}).join('');
+  document.getElementById('giNom').value=ing?ing.name:'';
+  document.getElementById('giBase').value=ing?ing.base:'';
+  if(ing){document.getElementById('giUnit').value=ing.unit||'';document.getElementById('giRayon').value=ing.rayon}
+  document.getElementById('ingEditOverlay').style.display='flex';
+}
+function closeIngEdit(){document.getElementById('ingEditOverlay').style.display='none';editingIngRow=null}
+function saveIngEdit(){
+  var name=document.getElementById('giNom').value.trim();
+  var base=Number(document.getElementById('giBase').value)||0;
   if(!name){msg('Nom de l’ingrédient manquant');return}
   if(!(base>0)){msg('Quantité par personne manquante');return}
-  var ing={recetteRow:recetteRow,name:name,base:base,unit:document.getElementById('niUnit').value,
-    rayon:document.getElementById('niRayon').value,mode:'suivi',adj:0};
-  var local={row:_tempRow--,recetteRow:ing.recetteRow,name:ing.name,base:ing.base,unit:ing.unit,rayon:ing.rayon,mode:'suivi',adj:0};
-  DATA.recetteIngs.push(local); render();
-  enqueue('adding-'+local.row,function(runner){runner.addRecetteIngredient(recetteRow,ing)},
-    function(){DATA.recetteIngs=DATA.recetteIngs.filter(function(x){return x!==local})},
-    'Erreur serveur : « '+name+' » n’a pas pu être ajouté, il a été retiré.',
-    function(res){if(res&&res.row)local.row=res.row});
+  var unit=document.getElementById('giUnit').value;
+  var rayon=document.getElementById('giRayon').value;
+  if(editingIngRow){
+    var ing=DATA.recetteIngs.filter(function(x){return x.row===editingIngRow})[0];
+    if(!ing){closeIngEdit();return}
+    var before={name:ing.name,base:ing.base,unit:ing.unit,rayon:ing.rayon};
+    ing.name=name;ing.base=base;ing.unit=unit;ing.rayon=rayon;
+    closeIngEdit();render();
+    enqueue('ing-'+ing.row,function(runner){runner.updateRecetteIngredient(ing.row,{name:name,base:base,unit:unit,rayon:rayon})},
+      function(){ing.name=before.name;ing.base=before.base;ing.unit=before.unit;ing.rayon=before.rayon},
+      'Erreur serveur : modification de « '+before.name+' » annulée.');
+  } else {
+    var recetteRow=openRecetteRow; if(!recetteRow)return;
+    var local={row:_tempRow--,recetteRow:recetteRow,name:name,base:base,unit:unit,rayon:rayon,mode:'suivi',adj:0};
+    DATA.recetteIngs.push(local);
+    closeIngEdit();render();
+    enqueue('adding-'+local.row,function(runner){runner.addRecetteIngredient(recetteRow,{name:name,base:base,unit:unit,rayon:rayon})},
+      function(){DATA.recetteIngs=DATA.recetteIngs.filter(function(x){return x!==local})},
+      'Erreur serveur : « '+name+' » n’a pas pu être ajouté, il a été retiré.',
+      function(res){if(res&&res.row)local.row=res.row});
+  }
 }
 function renderRecap(){
   var box=document.getElementById('listRecap');
