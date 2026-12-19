@@ -46,7 +46,7 @@
   .thumb{flex:none;width:46px;height:46px;border-radius:11px;object-fit:cover;background:#eef4ee}
   .searchwrap{padding:8px 12px 2px}
   .recap h3{margin:12px 0 4px;color:#28511f;font-size:15px}.recap ul{margin:2px 0 6px;padding-left:18px}
-  #msg{padding:0 12px 16px;color:#c62828;font-weight:600}
+  #msg{padding:0 12px 16px;color:#28511f;font-weight:600}
   .overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;align-items:flex-end;justify-content:center}
   .sheet{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px;box-sizing:border-box}
   .sheet h2{margin:0 0 12px;font-size:18px}
@@ -116,7 +116,7 @@
   </div>
   <div class="eventsummary" id="eventSummary" style="display:none"></div>
   <div class="mealtitle" id="mealTitleBox" style="display:none"><span>🍽️</span><input id="mealTitleInput" placeholder="Titre du repas, ex. Raclette" onchange="saveMealTitle(this.value)"></div>
-  <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans la liste…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
+  <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div class="flabel">Ajout rapide</div>
   <div class="quick">
     <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
@@ -401,8 +401,9 @@ function render(){
   var q=(document.getElementById('evSearch').value||'').trim().toLowerCase();
   var visible=q?DATA.items.filter(function(it){return it.name.toLowerCase().indexOf(q)>-1})
     :DATA.items.filter(function(it){return it.repas===curMeal&&(isCatMeal()||it.jour===curDay)});
-  var html=q?'<div class="rayonhead">🔎 '+visible.length+' résultat(s)</div>'
-    :'<div class="rayonhead">'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+'</div>';
+  var html=q?'<div class="rayonhead">🔎 '+visible.length+' résultat(s) dans l\'événement</div>'
+    :'<div class="rayonhead">'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+
+    (!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+esc(mealTitle(curDay,curMeal)):'')+'</div>';
   DATA.themes.forEach(function(rayon){
     var sub=visible.filter(function(it){return it.rayon===rayon});
     if(!sub.length)return;
@@ -545,8 +546,8 @@ function extract(){
 function copyExtract(){
   var ta=document.getElementById('extractText');ta.select();
   if(navigator.clipboard&&navigator.clipboard.writeText){
-    navigator.clipboard.writeText(ta.value).then(function(){msg('')},function(){document.execCommand('copy')});
-  }else document.execCommand('copy');
+    navigator.clipboard.writeText(ta.value).then(function(){msg('Liste copiée')},function(){document.execCommand('copy');msg('Liste copiée')});
+  }else{document.execCommand('copy');msg('Liste copiée')}
 }
 init();
 
