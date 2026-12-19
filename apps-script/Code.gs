@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 53;
+var APP_VERSION = 54;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -239,8 +239,10 @@ function getData() {
     return out;
   }
   var cfg = readConfig_(true);
+  ingSheet_(true);
+  migrateRecetteIngredients_();
   return { version: version_(), appVersion: APP_VERSION, user: who_(email), courses: rows('Courses', 10), recettes: rows('Recettes', 10), themes: cfg.themes, eventCats: cfg.eventCats,
-    events: readEventsRaw_().map(publicEvent_), eventItems: readItemsRaw_(), mealTitles: readTitlesRaw_() };
+    events: readEventsRaw_().map(publicEvent_), eventItems: readItemsRaw_(), mealTitles: readTitlesRaw_(), recetteIngs: readIngsRaw_() };
 }
 function setNb(row, nb) {
   checkUser_();
@@ -273,8 +275,10 @@ function addCourse(item) {
   var sh = ss_().getSheetByName('Courses');
   var row = sh.getLastRow() + 1;
   var who = item.ajoutePar || (email === 'marjoriechapuy@gmail.com' ? 'Marjorie' : email === 'bueno.milo@gmail.com' ? 'Milo' : email === 'mathis.bueno@gmail.com' ? 'Mathis' : 'Ludovic');
-  sh.getRange(row, 1, 1, 9).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
-    validRayon_(item.theme), item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
+  // Colonne 7 (Recette liée) : ne plus l'écrire (refonte recettes, issue 43).
+  sh.getRange(row, 1, 1, 6).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
+    validRayon_(item.theme), item.frequence || 'Non définie']]);
+  sh.getRange(row, 8, 1, 2).setValues([[item.notes || '', who]]);
   formatNewRow_(sh, row, 9, [
     { col: 4, rule: list_(['Vide', 'Panier Auchan', 'Panier Leclerc']) },
     { col: 5, rule: list_(themes_()) },
@@ -304,8 +308,10 @@ function updateCourse(row, item) {
   if (!item || !item.article) throw new Error('Nom de l’article manquant');
   var sh = ss_().getSheetByName('Courses');
   var who = sh.getRange(row, 9).getValue();
-  sh.getRange(row, 1, 1, 9).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
-    validRayon_(item.theme), item.frequence || 'Non définie', item.recette || '', item.notes || '', who]]);
+  // Colonne 7 (Recette liée) : ne plus l'écrire (refonte recettes, issue 43).
+  sh.getRange(row, 1, 1, 6).setValues([[Math.max(0, Math.round(Number(item.nb) || 0)), item.article, item.quantite || '', item.panier || 'Vide',
+    validRayon_(item.theme), item.frequence || 'Non définie']]);
+  sh.getRange(row, 8, 1, 2).setValues([[item.notes || '', who]]);
   formatNewRow_(sh, row, 9, [
     { col: 4, rule: list_(['Vide', 'Panier Auchan', 'Panier Leclerc']) },
     { col: 5, rule: list_(themes_()) },
@@ -339,12 +345,214 @@ function deleteCourse(row) {
 function deleteRecette(row) {
   checkUser_();
   if (!row || row < 2) throw new Error('Ligne invalide');
-  ss_().getSheetByName('Recettes').deleteRow(row);
+  return withLock_(function() {
+    var ish = ingSheet_(false);
+    if (ish) {
+      readIngsRaw_().filter(function(i) { return i.recetteRow === row; })
+        .sort(function(a, b) { return b.row - a.row; })
+        .forEach(function(i) { ish.deleteRow(i.row); });
+    }
+    ss_().getSheetByName('Recettes').deleteRow(row);
+    return row;
+  });
+}
+function setRecettePortions(row, n) {
+  checkUser_();
+  if (!row || row < 2) throw new Error('Ligne invalide');
+  n = Math.max(1, Math.min(99, Math.round(Number(n) || 1)));
+  ss_().getSheetByName('Recettes').getRange(row, 7).setValue(n);
+  return n;
+}
+
+// ---------- Ingrédients structurés des recettes (issue 43) ----------
+// Onglet « Ingrédients recettes » : une ligne par ingrédient, propre à sa recette.
+// Colonnes : 1 Recette (ligne classeur), 2 Nom, 3 Quantité par personne, 4 Unité,
+// 5 Rayon, 6 Mode (suivi/ajusté), 7 Quantité ajustée (totale, si ajusté).
+var ING_SHEET = 'Ingrédients recettes';
+var ING_UNITS = ['g','kg','cl','ml','l','pièce','gousse','bouteille','bocal','botte','pincée','c. à soupe','noisette','laitue','pain',''];
+function ingSheet_(create) {
+  var ss = ss_();
+  var sh = ss.getSheetByName(ING_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(ING_SHEET);
+    sh.getRange(1, 1, 1, 7).setValues([['Recette (ligne)', 'Nom', 'Quantité par personne', 'Unité', 'Rayon', 'Mode', 'Quantité ajustée']]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function readIngsRaw_() {
+  var sh = ingSheet_(false);
+  if (!sh || sh.getMaxRows() < 2) return [];
+  var vals = sh.getRange(2, 1, sh.getMaxRows() - 1, 7).getValues();
+  var out = [];
+  for (var i = 0; i < vals.length; i++) {
+    if (!vals[i][0] || !vals[i][1]) continue;
+    out.push({ row: i + 2, recetteRow: Number(vals[i][0]), name: String(vals[i][1]),
+      base: Number(vals[i][2]) || 0, unit: String(vals[i][3] || ''), rayon: validRayon_(vals[i][4]),
+      mode: vals[i][5] === 'ajusté' ? 'ajusté' : 'suivi', adj: Number(vals[i][6]) || 0 });
+  }
+  return out;
+}
+function formatIngRow_(sh, row) {
+  sh.getRange(row, 5).setDataValidation(list_(themes_()));
+  sh.getRange(row, 6).setDataValidation(list_(['suivi', 'ajusté']));
+  sh.getRange(row, 4).setDataValidation(list_(ING_UNITS));
+}
+function appendIng_(recetteRow, name, base, unit, rayon) {
+  var sh = ingSheet_(true);
+  var row = nextRow_(sh);
+  sh.getRange(row, 1, 1, 7).setValues([[recetteRow, name, base, unit, validRayon_(rayon), 'suivi', '']]);
+  formatIngRow_(sh, row);
   return row;
+}
+function addRecetteIngredient(recetteRow, ing) {
+  checkUser_();
+  recetteRow = Number(recetteRow) || 0;
+  if (!recetteRow || recetteRow < 2) throw new Error('Recette invalide');
+  var rec = ss_().getSheetByName('Recettes').getRange(recetteRow, 2).getValue();
+  if (!rec) throw new Error('Recette introuvable');
+  ing = ing || {};
+  var name = String(ing.name || '').trim();
+  if (!name) throw new Error('Nom de l’ingrédient manquant');
+  var base = Number(ing.base) || 0;
+  if (!(base > 0)) throw new Error('Quantité par personne invalide');
+  var unit = ING_UNITS.indexOf(String(ing.unit || '')) > -1 ? String(ing.unit || '') : '';
+  return withLock_(function() {
+    var row = appendIng_(recetteRow, name, base, unit, ing.rayon);
+    return { row: row, recetteRow: recetteRow, name: name, base: base, unit: unit,
+      rayon: validRayon_(ing.rayon), mode: 'suivi', adj: 0 };
+  });
+}
+function updateRecetteIngredient(row, fields) {
+  checkUser_();
+  if (!row || row < 2) throw new Error('Ligne invalide');
+  fields = fields || {};
+  return withLock_(function() {
+    var sh = ingSheet_(true);
+    var vals = sh.getRange(row, 1, 1, 7).getValues()[0];
+    if (!vals[0] || !vals[1]) throw new Error('Ingrédient introuvable');
+    if (fields.base !== undefined) { var b = Number(fields.base) || 0; if (!(b > 0)) throw new Error('Quantité par personne invalide'); vals[2] = b; }
+    if (fields.unit !== undefined) vals[3] = ING_UNITS.indexOf(String(fields.unit || '')) > -1 ? String(fields.unit || '') : vals[3];
+    if (fields.rayon !== undefined) vals[4] = validRayon_(fields.rayon);
+    if (fields.mode !== undefined) vals[5] = fields.mode === 'ajusté' ? 'ajusté' : 'suivi';
+    if (fields.adj !== undefined) vals[6] = Math.max(0, Number(fields.adj) || 0);
+    if (vals[5] === 'suivi') vals[6] = '';
+    sh.getRange(row, 1, 1, 7).setValues([vals]);
+    formatIngRow_(sh, row);
+    return { row: row, recetteRow: Number(vals[0]), name: String(vals[1]), base: Number(vals[2]) || 0,
+      unit: String(vals[3] || ''), rayon: vals[4], mode: vals[5], adj: Number(vals[6]) || 0 };
+  });
+}
+function deleteRecetteIngredient(row) {
+  checkUser_();
+  if (!row || row < 2) throw new Error('Ligne invalide');
+  return withLock_(function() { ingSheet_(true).deleteRow(row); return true; });
+}
+// Migration unique (idempotente) : convertit le texte libre des ingrédients
+// (Recettes col. 8) en lignes structurées, recette par recette, seulement si la
+// recette n'a encore aucun ingrédient structuré. Le texte d'origine n'est jamais
+// touché ici : c'est la relecture qui décide de l'effacer ou non.
+function parsePortions_(v) {
+  var m = String(v == null ? '' : v).match(/\d+/);
+  return m ? Math.max(1, parseInt(m[0], 10)) : 0;
+}
+function parseQtyToken_(txt) {
+  // Renvoie {qty, unit, rest} ou null. Gère 1/2, 2,5, kg->g, l->cl.
+  var m = String(txt || '').trim().match(/^(\d+)\s*\/\s*(\d+)|^(\d+(?:[.,]\d+)?)/);
+  if (!m) return null;
+  var qty = m[1] !== undefined ? (Number(m[1]) / Number(m[2])) : Number(String(m[3]).replace(',', '.'));
+  var rest = String(txt).trim().slice(m[0].length).trim();
+  var unit = '';
+  var adjectives = ['grand', 'grande', 'gros', 'grosse', 'petit', 'petite'];
+  var words = rest.split(/\s+/);
+  var w0 = (words[0] || '').replace(/[,;]$/, '').toLowerCase();
+  if (w0 === 'kg') { qty *= 1000; unit = 'g'; words.shift(); }
+  else if (w0 === 'g' || w0 === 'mg') { unit = 'g'; if (w0 === 'mg') qty /= 1000; words.shift(); }
+  else if (w0 === 'l') { qty *= 100; unit = 'cl'; words.shift(); }
+  else if (w0 === 'cl' || w0 === 'ml') { unit = w0; words.shift(); }
+  else if (w0) {
+    var cand = w0.replace(/s$/, '');
+    if (adjectives.indexOf(w0) > -1) {
+      var w1 = (words[1] || '').replace(/[,;]$/, '').toLowerCase().replace(/s$/, '');
+      unit = ['bocal', 'pain', 'botte', 'gousse'].indexOf(w1) > -1 ? w1 : 'pièce';
+      words.splice(0, unit === 'pièce' ? 1 : 2);
+    } else if (['bouteille', 'bocal', 'botte', 'gousse', 'pincée', 'laitue', 'noisette', 'pièce'].indexOf(cand) > -1) {
+      unit = cand; words.shift();
+    } else if (w0 === 'cuillères' || w0 === 'cuillère') {
+      unit = 'c. à soupe'; words.shift();
+      if ((words[0] || '') === 'à') words.shift();
+      if ((words[0] || '') === 'soupe') words.shift();
+    } else unit = 'pièce';
+  } else unit = 'pièce';
+  return { qty: qty, unit: unit, rest: words.join(' ') };
+}
+function catalogueRayons_() {
+  var sh = ss_().getSheetByName('Courses');
+  var map = {};
+  if (sh && sh.getMaxRows() > 1) {
+    sh.getRange(2, 2, sh.getMaxRows() - 1, 4).getValues().forEach(function(r) {
+      if (r[0]) map[norm_(r[0])] = validRayon_(r[3]);
+    });
+  }
+  return map;
+}
+function guessRayon_(name, catalogue) {
+  var n = norm_(name);
+  if (catalogue[n]) return catalogue[n];
+  var keys = Object.keys(catalogue);
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i] && (n.indexOf(keys[i]) > -1 || keys[i].indexOf(n) > -1)) return catalogue[keys[i]];
+  }
+  if (/pommes? de terre|champignon|salade|endive|betterave|citron|ciboulette|ail|échalote/.test(n)) return 'Fruits et légumes';
+  if (/lait|crème|beurre|fromage|yaourt|œuf|oeuf/.test(n)) return 'Crèmerie et œufs';
+  if (/vin/.test(n)) return 'Boissons';
+  if (/pain|baguette/.test(n)) return 'Boulangerie';
+  if (/poulet|jambon|viande|saucisson/.test(n)) return 'Viandes et poissons';
+  if (/huile|bouillon|muscade|tagliatelle|pâtes/.test(n)) return 'Épicerie salée';
+  return 'Autre';
+}
+function parseIngredientLine_(line, portions, catalogue) {
+  var txt = String(line || '').replace(/^[-•]\s*/, '').trim();
+  if (!txt) return null;
+  var idx = txt.indexOf(' : ');
+  if (idx < 0) idx = txt.indexOf(': ');
+  if (idx < 0) return null;
+  var name = txt.slice(0, idx).trim();
+  var q = parseQtyToken_(txt.slice(idx + 2));
+  if (!name || !q || !(q.qty > 0)) return null;
+  return { name: name, base: Math.round(q.qty / portions * 1000) / 1000, unit: q.unit,
+    rayon: guessRayon_(name, catalogue) };
+}
+function migrateRecetteIngredients_() {
+  var sh = ingSheet_(true);
+  var existing = {};
+  readIngsRaw_().forEach(function(i) { existing[i.recetteRow] = true; });
+  var rsh = ss_().getSheetByName('Recettes');
+  var last = rsh.getLastRow();
+  if (last < 2) return { migrated: 0 };
+  var vals = rsh.getRange(2, 1, last - 1, 10).getValues();
+  var catalogue = catalogueRayons_();
+  var migrated = 0;
+  for (var i = 0; i < vals.length; i++) {
+    var row = i + 2;
+    if (!vals[i][1] || existing[row]) continue;
+    var portions = parsePortions_(vals[i][6]) || 4;
+    var lines = String(vals[i][7] || '').split('\n');
+    var parsed = [];
+    var ok = true;
+    lines.forEach(function(line) {
+      if (!String(line).trim()) return;
+      var p = parseIngredientLine_(line, portions, catalogue);
+      if (p) parsed.push(p); else ok = false;
+    });
+    parsed.forEach(function(p) { appendIng_(row, p.name, p.base, p.unit, p.rayon); migrated++; });
+    if (parsed.length) existing[row] = true;
+  }
+  return { migrated: migrated };
 }
 
 // ---------- Événements (issues 6 et 7) ----------
-var GUEST_URL = 'https://script.google.com/macros/s/AKfycbxIzei_soN_X-XJQKHSMDrAgg92v6KKFD6ARae7WGuarmL_ebVboJzUUAyYBw-uU4lW/exec'; // À remplir après création du déploiement invité (URL /exec du second déploiement).
+var GUEST_URL = 'https://script.google.com/macros/s/AKfycbzMrAToI7BeU6Pw9vemOXsn3UtJYa8Fcg8dsNpVhd2YGAI8HFgO_xcVufSaUA_ZAz9i/exec'; // Déploiement invité dédié du même projet (issue 44) : créé pendant que le manifeste déclarait USER_DEPLOYING / ANYONE_ANONYMOUS, il garde cette configuration propre (exécution propriétaire, accès anonyme, seul le code d'événement fait foi).
 function who_(email) {
   return email === 'marjoriechapuy@gmail.com' ? 'Marjorie' : email === 'bueno.milo@gmail.com' ? 'Milo' :
     email === 'mathis.bueno@gmail.com' ? 'Mathis' : 'Ludovic';
