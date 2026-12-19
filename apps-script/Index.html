@@ -112,6 +112,7 @@
   @media(min-width:640px){.overlay{align-items:center}.sheet{border-radius:18px}}
 .item.newitem{outline:2px solid #66bb6a;background:#e8f5e9}
 #syncToast{display:none;background:#e8f5e9;border-bottom:1px solid #a5d6a7;color:#28511f;padding:10px 14px;font-size:14px;font-weight:600}
+#versionBanner{display:none;background:#fff8e1;border-bottom:1px solid #ffe082;color:#6d4c00;padding:10px 14px;font-size:14px;font-weight:600;cursor:pointer}
 .searchfield{position:relative;flex:1;min-width:0;display:flex}.searchfield input{flex:1;min-width:0;padding-right:44px}.searchwrap .searchclear{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:34px;height:34px;padding:0;border:0;border-radius:50%;background:#eef4ee;color:#5a6b5a;font-size:17px;line-height:1;cursor:pointer;display:none;align-items:center;justify-content:center}
 
   .recapbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
@@ -213,6 +214,7 @@
 <div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
 <header><span class="brand"><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="adminBtn" title="Administration" aria-label="Administration" onclick="openAdmin()">⚙️</button><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
 <div id="syncToast"></div>
+<div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
 <div class="tabs">
   <button id="tabCourses" class="on" onclick="show('courses')">Courses</button>
   <button id="tabRecettes" onclick="show('recettes')">Recettes</button>
@@ -1595,13 +1597,45 @@ function appVersionBusy(){
   for(var i=0;i<ovs.length;i++)if(ovs[i].style.display==='flex')return true;
   return false;
 }
+// Issue 47 : ne JAMAIS recharger la page servie (adresse temporaire
+// googleusercontent, son rechargement peut donner une page blanche).
+// On navigue vers l'adresse /exec du déploiement, fournie par le serveur,
+// avec un paramètre anti-cache. Garde anti-boucle : une seule navigation
+// automatique par version et par session (sessionStorage) ; ensuite, un
+// bandeau tactile propose la navigation, sans jamais boucler.
+var _newVersion=null; // {version, url} de la nouvelle version détectée
+function versionNavTried_(v){
+  try{return window.sessionStorage.getItem('cbVersionNav')===String(v)}catch(e){return false}
+}
+function versionNavMark_(v){
+  try{window.sessionStorage.setItem('cbVersionNav',String(v))}catch(e){}
+}
+function versionTargetUrl_(){
+  var u=String(_newVersion.url||'');
+  return u+(u.indexOf('?')===-1?'?':'&')+'v='+encodeURIComponent(_newVersion.version);
+}
+function goToNewVersion_(){
+  if(!_newVersion||!_newVersion.url)return;
+  window.location.href=versionTargetUrl_();
+}
+function onVersionBannerTap(){goToNewVersion_()}
+function showVersionBanner_(){
+  var el=document.getElementById('versionBanner');
+  if(el)el.style.display='block';
+}
 function checkAppVersion(){
   if(_appVersion==null||_appVersionChecking||document.visibilityState!=='visible')return;
   if(Date.now()-_appVersionCheckedAt<10000)return;
   _appVersionChecking=true;_appVersionCheckedAt=Date.now();
-  google.script.run.withSuccessHandler(function(v){
+  google.script.run.withSuccessHandler(function(info){
     _appVersionChecking=false;
-    if(Number(v)>Number(_appVersion)&&!appVersionBusy())window.location.reload();
+    var v=info?Number(info.version):NaN;
+    if(!(v>Number(_appVersion))||!info||!info.url)return;
+    if(appVersionBusy())return; // reporté à la prochaine vérification
+    _newVersion={version:v,url:String(info.url)};
+    if(versionNavTried_(v)){showVersionBanner_();return}
+    versionNavMark_(v);
+    goToNewVersion_();
   }).withFailureHandler(function(){_appVersionChecking=false}).getAppVersion();
 }
 function onForeground(){checkAppVersion();checkSync()}

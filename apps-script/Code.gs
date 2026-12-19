@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 56;
+var APP_VERSION = 57;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -215,8 +215,11 @@ function doGet(e) {
 function version_() { return DriveApp.getFileById(SPREADSHEET_ID).getLastUpdated().getTime(); }
 function getVersion() { checkUser_(); return version_(); }
 function guestVersion(code) { resolveGuestEvent_(code); return version_(); }
-function getAppVersion() { checkUser_(); return APP_VERSION; }
-function guestAppVersion(code) { resolveGuestEvent_(code); return APP_VERSION; }
+// Issue 47 : renvoie aussi l'adresse /exec du déploiement qui sert la demande
+// (famille ou invité), pour que le client navigue vers une adresse fraîche au
+// lieu de recharger l'adresse temporaire googleusercontent (page blanche).
+function getAppVersion() { checkUser_(); return { version: APP_VERSION, url: ScriptApp.getService().getUrl() }; }
+function guestAppVersion(code) { resolveGuestEvent_(code); return { version: APP_VERSION, url: ScriptApp.getService().getUrl() }; }
 function getData() {
   var email = checkUser_();
   var ss = ss_();
