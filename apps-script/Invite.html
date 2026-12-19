@@ -6,6 +6,7 @@
   body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
   header{background:#28511f;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:8px}
   header button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:8px 14px;font-size:14px;cursor:pointer;flex:none}
+  #toggleFilters{background:#d32f2f;color:#fff;padding:9px 16px;font-size:15px;font-weight:800;box-shadow:0 2px 6px rgba(0,0,0,.35)}
   .subhead{padding:10px 12px 0;color:#5a6b5a;font-size:13px}
   select,input,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #b9cbb9;border-radius:10px;font-size:16px;background:#fff}
   .gate{margin:16px 12px;background:#fff;border-radius:12px;padding:16px}
@@ -133,10 +134,10 @@
   <div class="flabel" style="padding-left:0">Nom</div>
   <input id="editName">
   <div class="flabel" style="padding-left:0">Rayon</div>
-  <div class="chips" id="editRayons"></div>
+  <select id="editRayon"></select>
   <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
-  <div class="chips" id="editSlots"></div>
-  <button onclick="saveEdit()">Enregistrer le nom</button>
+  <select id="editSlot"></select>
+  <button onclick="saveEdit()">Enregistrer</button>
   <button class="grey" onclick="closeEdit()">Fermer</button>
 </div></div>
 <div class="overlay" id="confirmOverlay"><div class="sheet">
@@ -467,26 +468,27 @@ function openEdit(row){
   editingRow=row;editRayon=it.rayon;
   document.getElementById('editTitle').textContent="Modifier l'article"+(it.ajoutePar?' - ajouté par '+it.ajoutePar:'');
   document.getElementById('editName').value=it.name;
-  renderEditRayons();renderEditSlots(it);
+  fillEditSelects(it);
   document.getElementById('editOverlay').style.display='flex';
 }
-function renderEditRayons(){
-  document.getElementById('editRayons').innerHTML=DATA.themes.map(function(t){
-    return '<button class="chip'+(t===editRayon?' on':'')+'" onclick="applyEditRayon(\''+t.replace(/'/g,"\\'")+'\')">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</button>';
+function fillEditSelects(it){
+  var themes=DATA.themes.slice();
+  if(it.rayon&&themes.indexOf(it.rayon)===-1)themes.push(it.rayon);
+  document.getElementById('editRayon').innerHTML=themes.map(function(t){
+    return '<option value="'+esc(t)+'"'+(t===it.rayon?' selected':'')+'>'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</option>';
   }).join('');
-}
-function renderEditSlots(it){
-  var days=eventDays();
-  var meals=days.length?days.map(function(iso){
-    return MEALS.map(function(m){
-      var on=it.jour===iso&&it.repas===m;
-      return '<button class="chip'+(on?' on':'')+'" onclick="applyEditSlot(\''+iso+'\',\''+m+'\')">'+fmtDay(iso).j+' '+fmtDay(iso).s+' '+MEAL_ICONS[m]+' '+m+'</button>';
-    }).join('');
-  }).join(''):'';
-  var cats=EVENT_CATS.map(function(c){
-    return '<button class="chip'+(it.repas===c?' on':'')+(c==='À classer'?' inbox':'')+'" onclick="applyEditSlot(\'\',\''+c+'\')">'+MEAL_ICONS[c]+' '+c+'</button>';
+  var opts=[],days=eventDays();
+  days.forEach(function(iso){
+    MEALS.forEach(function(m){
+      opts.push({v:iso+'|'+m,l:fmtDay(iso).j+' '+fmtDay(iso).s+' · '+(MEAL_ICONS[m]||'')+' '+m});
+    });
+  });
+  EVENT_CATS.forEach(function(c){opts.push({v:'|'+c,l:(MEAL_ICONS[c]||'')+' '+c})});
+  var cur=(it.jour||'')+'|'+(it.repas||'');
+  if(!opts.some(function(o){return o.v===cur}))opts.push({v:cur,l:(it.repas||'Sans catégorie')+(it.jour?' · '+it.jour:'')});
+  document.getElementById('editSlot').innerHTML=opts.map(function(o){
+    return '<option value="'+esc(o.v)+'"'+(o.v===cur?' selected':'')+'>'+esc(o.l)+'</option>';
   }).join('');
-  document.getElementById('editSlots').innerHTML=meals+cats;
 }
 function applyEdit(fields){
   if(editingRow===null)return;
@@ -501,13 +503,12 @@ function applyEdit(fields){
     function(){Object.keys(old).forEach(function(k){it[k]=old[k]})},
     'Erreur serveur : modification annulée.');
 }
-function applyEditRayon(t){applyEdit({rayon:t})}
-function applyEditSlot(day,meal){applyEdit({jour:day,repas:meal})}
 function closeEdit(){document.getElementById('editOverlay').style.display='none';editingRow=null}
 function saveEdit(){
   var v=document.getElementById('editName').value.trim();
   if(!v){msg('Nom de l’article manquant');return}
-  applyEdit({name:v});
+  var slot=(document.getElementById('editSlot').value||'').split('|');
+  applyEdit({name:v,rayon:document.getElementById('editRayon').value,jour:slot[0]||'',repas:slot[1]||''});
 }
 function askDelete(row){
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;

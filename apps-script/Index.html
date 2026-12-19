@@ -33,7 +33,7 @@
   .count{padding:0 12px 8px;color:#5a6b5a}
   .sticky{position:sticky;top:0;background:#f4f7f4;z-index:20;box-shadow:0 2px 8px rgba(0,0,0,.08)}
   header{display:flex;justify-content:space-between;align-items:center}
-  #toggleFilters{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer;flex:none}
+  #toggleFilters{background:#d32f2f;color:#fff;border:0;border-radius:999px;padding:9px 16px;font-size:15px;font-weight:800;cursor:pointer;flex:none;box-shadow:0 2px 6px rgba(0,0,0,.35)}
   header .brand{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #adminBtn{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;width:38px;height:34px;padding:0;font-size:19px;line-height:1;cursor:pointer;flex:none;margin-right:8px}
   .adminchips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
@@ -334,10 +334,10 @@
   <div class="flabel" style="padding-left:0">Nom</div>
   <input id="editItemName">
   <div class="flabel" style="padding-left:0">Rayon</div>
-  <div class="rayonGrid" id="editItemRayons"></div>
+  <select id="editItemRayon"></select>
   <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
-  <div class="destgrid" id="editItemSlots"></div>
-  <button onclick="saveEditItem()">Enregistrer le nom</button>
+  <select id="editItemSlot"></select>
+  <button onclick="saveEditItem()">Enregistrer</button>
   <button class="grey" onclick="closeEditItem()">Fermer</button>
 </div></div>
 <div class="overlay" id="shareOverlay"><div class="sheet">
@@ -1167,26 +1167,27 @@ function openEditItem(row){
   editingItemRow=row;editItemRayon=it.rayon;
   document.getElementById('editItemTitle').textContent="Modifier l'article"+(it.ajoutePar?' - ajouté par '+it.ajoutePar:'');
   document.getElementById('editItemName').value=it.name;
-  renderEditItemRayons();renderEditItemSlots(it);
+  fillEditItemSelects(it);
   document.getElementById('editItemOverlay').style.display='flex';
 }
-function renderEditItemRayons(){
-  document.getElementById('editItemRayons').innerHTML=DATA.themes.map(function(t){
-    return '<button class="chip'+(t===editItemRayon?' on':'')+'" onclick="applyEditItemRayon(\''+t.replace(/'/g,"\\'")+'\')">'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</button>';
+function fillEditItemSelects(it){
+  var themes=DATA.themes.slice();
+  if(it.rayon&&themes.indexOf(it.rayon)===-1)themes.push(it.rayon);
+  document.getElementById('editItemRayon').innerHTML=themes.map(function(t){
+    return '<option value="'+esc(t)+'"'+(t===it.rayon?' selected':'')+'>'+(RAYON_ICONS[t]||'')+' '+esc(t)+'</option>';
   }).join('');
-}
-function renderEditItemSlots(it){
-  var days=eventDays(curEvent());
-  var meals=days.length?days.map(function(iso){
-    return MEALS.map(function(m){
-      var on=it.jour===iso&&it.repas===m;
-      return '<button class="chip'+(on?' on':'')+'" onclick="applyEditItemSlot(\''+iso+'\',\''+m+'\')">'+fmtDay(iso).j+' '+fmtDay(iso).s+' '+MEAL_ICONS[m]+' '+m+'</button>';
-    }).join('');
-  }).join(''):'';
-  var cats=EVENT_CATS.map(function(c){
-    return '<button class="chip'+(it.repas===c?' on':'')+(c==='À classer'?' inbox':'')+'" onclick="applyEditItemSlot(\'\',\''+c+'\')">'+MEAL_ICONS[c]+' '+c+'</button>';
+  var opts=[],days=eventDays(curEvent());
+  days.forEach(function(iso){
+    MEALS.forEach(function(m){
+      opts.push({v:iso+'|'+m,l:fmtDay(iso).j+' '+fmtDay(iso).s+' · '+(MEAL_ICONS[m]||'')+' '+m});
+    });
+  });
+  EVENT_CATS.forEach(function(c){opts.push({v:'|'+c,l:(MEAL_ICONS[c]||'')+' '+c})});
+  var cur=(it.jour||'')+'|'+(it.repas||'');
+  if(!opts.some(function(o){return o.v===cur}))opts.push({v:cur,l:(it.repas||'Sans catégorie')+(it.jour?' · '+it.jour:'')});
+  document.getElementById('editItemSlot').innerHTML=opts.map(function(o){
+    return '<option value="'+esc(o.v)+'"'+(o.v===cur?' selected':'')+'>'+esc(o.l)+'</option>';
   }).join('');
-  document.getElementById('editItemSlots').innerHTML=meals+cats;
 }
 function applyEditItem(fields){
   if(editingItemRow===null)return;
@@ -1201,13 +1202,12 @@ function applyEditItem(fields){
     function(){Object.keys(old).forEach(function(k){it[k]=old[k]})},
     'Erreur serveur : modification annulée.');
 }
-function applyEditItemRayon(t){applyEditItem({rayon:t})}
-function applyEditItemSlot(day,meal){applyEditItem({jour:day,repas:meal})}
 function closeEditItem(){document.getElementById('editItemOverlay').style.display='none';editingItemRow=null}
 function saveEditItem(){
   var v=document.getElementById('editItemName').value.trim();
   if(!v){msg('Nom de l’article manquant');return}
-  applyEditItem({name:v});
+  var slot=(document.getElementById('editItemSlot').value||'').split('|');
+  applyEditItem({name:v,rayon:document.getElementById('editItemRayon').value,jour:slot[0]||'',repas:slot[1]||''});
 }
 function askDeleteEventItem(row){
   var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
