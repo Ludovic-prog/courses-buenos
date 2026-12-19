@@ -384,6 +384,14 @@
   <button onclick="recapQtyOpenRecette()">Ouvrir la recette ›</button>
   <button class="grey" onclick="closeRecapQty()">Fermer</button>
 </div></div>
+<div class="overlay" id="recapNbOverlay" style="z-index:60" onclick="if(event.target===this)closeRecapNb()"><div class="sheet">
+  <h2 id="recapNbTitle">Article</h2>
+  <div class="sub">Courses</div>
+  <div class="recapQtyKv"><span>Quantité unitaire</span><b id="recapNbUnit"></b></div>
+  <div class="ingstepper" style="justify-content:center;margin-top:16px"><button type="button" aria-label="Diminuer" onclick="recapNbStep(-1)">−</button><span class="nb" id="recapNbVal">0</span><button type="button" aria-label="Augmenter" onclick="recapNbStep(1)">＋</button></div>
+  <div class="recapQtyState"><span id="recapNbTotal"></span></div>
+  <button class="grey" onclick="closeRecapNb()">Fermer</button>
+</div></div>
 
 
 <div class="overlay" id="dupOverlay" onclick="if(event.target===this)closeDupEvent()"><div class="sheet">
@@ -989,24 +997,110 @@ function saveIngEdit(){
   }
 }
 var _recapLines=[];
+// ---------- Fusion Courses dans le Récap (issue 58) ----------
+// Familles d'unités pour la fusion : masse (facteurs vers g), volume (facteurs
+// vers cl) ; toute autre unité est une unité de comptage, convertible seulement
+// à l'identique. Mêmes conversions que parseQtyToken_ côté serveur (kg->g, l->cl).
+function unitFam_(u){
+  u=String(u==null?'':u).trim().toLowerCase(); if(!u)u='pièce';
+  if(u==='g'||u==='kg'||u==='mg')return{fam:'masse',f:u==='kg'?1000:(u==='mg'?0.001:1)};
+  if(u==='cl'||u==='ml'||u==='l')return{fam:'volume',f:u==='l'?100:(u==='ml'?0.1:1)};
+  return{fam:'unité:'+u,f:1};
+}
+function convertUnit_(qty,from,to){
+  var a=unitFam_(from),b=unitFam_(to);
+  if(a.fam!==b.fam)return null;
+  return qty*a.f/b.f;
+}
+// Analyse la Quantité texte d'un article Courses (« 25 cl », « 1 kg », « 6 »…).
+// Renvoie {qty, unit} (unité ramenée à g ou cl pour masse/volume) ou null si le
+// texte n'est pas un simple nombre + unité connue (« 1 boîte », « 1 boîte de 6 »…).
+function parseCourseQty_(txt){
+  var t=String(txt||'').trim();
+  if(!t)return null;
+  var m=t.match(/^(\d+)\s*\/\s*(\d+)|^(\d+(?:[.,]\d+)?)/);
+  if(!m)return null;
+  var qty=m[1]!==undefined?(Number(m[1])/Number(m[2])):Number(String(m[3]).replace(',','.'));
+  if(!(qty>0))return null;
+  var rest=t.slice(m[0].length).trim();
+  if(!rest)return{qty:qty,unit:'pièce'};
+  var words=rest.split(/\s+/);
+  if(words.length>1)return null;
+  var w0=words[0].toLowerCase();
+  var conv={'g':['g',1],'gramme':['g',1],'grammes':['g',1],'kg':['g',1000],'mg':['g',0.001],
+    'cl':['cl',1],'l':['cl',100],'litre':['cl',100],'litres':['cl',100],'ml':['cl',0.1],
+    'pièce':'pièce','pièces':'pièce','gousse':'gousse','gousses':'gousse',
+    'bouteille':'bouteille','bouteilles':'bouteille','bocal':'bocal','bocaux':'bocal',
+    'botte':'botte','bottes':'botte','pincée':'pincée','pincées':'pincée',
+    'laitue':'laitue','laitues':'laitue','noisette':'noisette','noisettes':'noisette',
+    'lamelle':'lamelle','lamelles':'lamelle','pain':'pain','pains':'pain',
+    'c.c.':'c.c.','c.s.':'c.s.'};
+  var c=conv[w0]||conv[w0.replace(/[,;]$/,'')];
+  if(!c)return null;
+  if(typeof c==='string')return{qty:qty,unit:c};
+  return{qty:qty*c[1],unit:c[0]};
+}
 function renderRecap(){
   var box=document.getElementById('listRecap');
   if(!box)return;
-  var merged={},order=[];
+  var merged={},order=[],byName={};
   DATA.recettes.filter(function(r){return r.c0===true}).forEach(function(r){
     var short=String(r.c1||'').trim().split(/\s+/)[0];
     ingsOf(r.row).forEach(function(ing){
       var q=ingQty(r,ing);
       var key=String(ing.name).trim().toLowerCase()+'|'+ing.unit;
-      if(!merged[key]){merged[key]={name:ing.name,unit:ing.unit,rayon:ing.rayon,total:0,srcs:[]};order.push(key)}
+      if(!merged[key]){
+        merged[key]={name:ing.name,unit:ing.unit,rayon:ing.rayon,total:0,srcs:[]};
+        order.push(key);
+        var nk=String(ing.name).trim().toLowerCase();
+        (byName[nk]=byName[nk]||[]).push(merged[key]);
+      }
       merged[key].total+=q;
-      merged[key].srcs.push({row:r.row,ingRow:ing.row,name:String(r.c1||''),short:short,qty:q});
+      merged[key].srcs.push({type:'recette',row:r.row,ingRow:ing.row,name:String(r.c1||''),short:short,qty:q});
     });
+  });
+  // Issue 58 : les articles Courses (Nb > 0) sont une source de fusion comme
+  // une recette, nommée « Courses ». Plus de section séparée en fin de Récap.
+  DATA.courses.filter(function(c){return Number(c.c0)>0}).forEach(function(c){
+    var nb=Number(c.c0)||0;
+    var name=String(c.c1||'').trim();
+    var nk=name.toLowerCase();
+    var p=parseCourseQty_(c.c2);
+    var done=false;
+    if(p){
+      var candidates=byName[nk]||[];
+      for(var i=0;i<candidates.length;i++){
+        var conv=convertUnit_(p.qty,p.unit,candidates[i].unit);
+        if(conv!=null){
+          candidates[i].total+=conv*nb;
+          candidates[i].srcs.push({type:'courses',row:c.row,name:'Courses',qty:conv*nb,unitQty:conv,rawQty:String(c.c2||''),nb:nb});
+          done=true;break;
+        }
+      }
+      if(!done){
+        // Pas d'équivalent recette compatible : ligne numérique autonome dans son rayon.
+        var key='direct|'+nk+'|'+p.unit;
+        if(!merged[key]){
+          merged[key]={name:name,unit:p.unit,rayon:c.c4,total:0,srcs:[]};
+          order.push(key);
+          (byName[nk]=byName[nk]||[]).push(merged[key]);
+        }
+        merged[key].total+=p.qty*nb;
+        merged[key].srcs.push({type:'courses',row:c.row,name:'Courses',qty:p.qty*nb,unitQty:p.qty,rawQty:String(c.c2||''),nb:nb});
+        done=true;
+      }
+    }
+    if(!done){
+      // Quantité non convertible : ligne propre dans son rayon, affichage habituel.
+      merged['raw|'+c.row]={name:name,unit:'',rayon:c.c4,total:0,raw:true,
+        srcs:[{type:'courses',row:c.row,name:'Courses',qty:null,unitQty:null,rawQty:String(c.c2||''),nb:nb}]};
+      order.push('raw|'+c.row);
+    }
   });
   var byRayon={};
   order.forEach(function(k){
     var m=merged[k];
-    if(Math.round(m.total*1e6)===0)return; // issue 56 : quantité totale nulle = ligne masquée
+    if(!m.raw&&Math.round(m.total*1e6)===0)return; // issue 56 : quantité totale nulle = ligne masquée
     (byRayon[m.rayon]=byRayon[m.rayon]||[]).push(m);
   });
   var html='';
@@ -1019,21 +1113,23 @@ function renderRecap(){
     lines.sort(function(a,b){
       return String(a.name).localeCompare(String(b.name),'fr',{sensitivity:'base'})
         || String(a.unit).localeCompare(String(b.unit),'fr',{sensitivity:'base'})
-        || (a.total-b.total);
+        || ((a.total||0)-(b.total||0));
     });
     html+='<div class="recapRayon">'+esc(ray)+'</div>'+lines.map(function(m){
       var idx=_recapLines.length; _recapLines.push(m);
-      var prov=m.srcs.map(function(s){return s.name}).join(' · ');
-      return '<div class="recapLine clickable" title="Quantités" onclick="recapIngClick('+idx+')"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(prov)+'</div></span><span class="rqty">'+fmtQty(m.total)+' '+esc(m.unit)+'</span><span class="rchev">›</span></div>';
+      var seen={},provParts=[];
+      m.srcs.forEach(function(s){if(!seen[s.name]){seen[s.name]=1;provParts.push(s.name)}});
+      var prov=provParts.join(' · ');
+      var qtyHtml;
+      if(m.raw){
+        var s0=m.srcs[0];
+        qtyHtml=esc(s0.rawQty)+(s0.rawQty?' · ':'')+'×'+s0.nb;
+      } else {
+        qtyHtml=fmtQty(m.total)+' '+esc(m.unit);
+      }
+      return '<div class="recapLine clickable" title="Quantités" onclick="recapIngClick('+idx+')"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(prov)+'</div></span><span class="rqty">'+qtyHtml+'</span><span class="rchev">›</span></div>';
     }).join('');
   });
-  var direct=DATA.courses.filter(function(c){return Number(c.c0)>0})
-    .sort(function(a,b){return String(a.c4).localeCompare(b.c4)||String(a.c1).localeCompare(b.c1)});
-  if(direct.length){
-    html+='<div class="recapRayon">🛒 Courses directes</div>'+direct.map(function(c){
-      return '<div class="recapLine"><span class="rname">'+esc(c.c1)+'<div class="rprov">'+esc(c.c4)+'</div></span><span class="rqty">'+esc(c.c2||'')+(c.c2?' · ':'')+'×'+(Number(c.c0)||0)+'</span></div>';
-    }).join('');
-  }
   box.innerHTML=html||'<div class="count">Rien à acheter</div>';
 }
 
@@ -1041,11 +1137,12 @@ function renderRecap(){
 var _recapPickIdx=null;
 function recapIngClick(idx){
   var m=_recapLines[idx]; if(!m||!m.srcs||!m.srcs.length)return;
-  if(m.srcs.length===1){openRecapQty(idx,0);return}
+  if(m.srcs.length===1){openRecapSrc(idx,0);return}
   _recapPickIdx=idx;
   document.getElementById('recapPickTitle').textContent=m.name;
   document.getElementById('recapPickList').innerHTML=m.srcs.map(function(s,i){
-    return '<button class="recapPickBtn" onclick="recapPickChoose('+i+')">'+esc(s.name)+'<span class="pq">'+fmtQty(s.qty)+' '+esc(m.unit)+'</span></button>';
+    var q=s.qty==null?(esc(s.rawQty)+(s.rawQty?' · ':'')+'×'+s.nb):(fmtQty(s.qty)+' '+esc(m.unit));
+    return '<button class="recapPickBtn" onclick="recapPickChoose('+i+')">'+esc(s.name)+'<span class="pq">'+q+'</span></button>';
   }).join('');
   document.getElementById('recapPickOverlay').style.display='flex';
 }
@@ -1055,7 +1152,14 @@ function recapPickChoose(i){
   if(!m||!m.srcs[i]){closeRecapPick();return}
   var lineIdx=_recapPickIdx;
   closeRecapPick();
-  openRecapQty(lineIdx,i);
+  openRecapSrc(lineIdx,i);
+}
+// Issue 58 : une source recette ouvre la pop-up quantités (#57), une source
+// Courses ouvre la pop-up Nb.
+function openRecapSrc(lineIdx,srcIdx){
+  var m=_recapLines[lineIdx]; if(!m||!m.srcs[srcIdx])return;
+  if(m.srcs[srcIdx].type==='courses'){openRecapNb(m,m.srcs[srcIdx]);return}
+  openRecapQty(lineIdx,srcIdx);
 }
 var _recapQtyIngRow=null;
 function recapQtyIng_(){
@@ -1104,6 +1208,41 @@ function recapQtyOpenRecette(){
 function closeRecapQty(){
   document.getElementById('recapQtyOverlay').style.display='none';
   _recapQtyIngRow=null;
+  render();
+}
+// ---------- Récap → article Courses : pop-up Nb (issue 58) ----------
+var _recapNbRow=null,_recapNbUnitQty=null,_recapNbLineUnit='';
+function recapNbCourse_(){
+  if(_recapNbRow==null)return null;
+  return DATA.courses.filter(function(x){return x.row===_recapNbRow})[0]||null;
+}
+function openRecapNb(line,src){
+  _recapNbRow=src.row; _recapNbUnitQty=src.unitQty; _recapNbLineUnit=line.unit||'';
+  renderRecapNb();
+  if(_recapNbRow==null)return;
+  document.getElementById('recapNbOverlay').style.display='flex';
+}
+function renderRecapNb(){
+  var c=recapNbCourse_(); if(!c){closeRecapNb();return}
+  var nb=Number(c.c0)||0;
+  document.getElementById('recapNbTitle').textContent=c.c1;
+  document.getElementById('recapNbUnit').textContent=String(c.c2||'')||'—';
+  document.getElementById('recapNbVal').textContent=nb;
+  var tot=document.getElementById('recapNbTotal');
+  if(_recapNbUnitQty!=null){
+    tot.textContent='Total : '+fmtQty(_recapNbUnitQty*nb)+' '+_recapNbLineUnit;
+  } else {
+    tot.textContent='Total : '+(String(c.c2||'')?(String(c.c2||'')+' · '):'')+'×'+nb;
+  }
+}
+function recapNbStep(dir){
+  var c=recapNbCourse_(); if(!c)return;
+  setNb(c.row,(Number(c.c0)||0)+dir); // chemin Nb existant : optimiste + rollback, re-render inclus
+  renderRecapNb();
+}
+function closeRecapNb(){
+  document.getElementById('recapNbOverlay').style.display='none';
+  _recapNbRow=null; _recapNbUnitQty=null; _recapNbLineUnit='';
   render();
 }
 function openRecetteFromRecap(row){
