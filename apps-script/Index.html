@@ -192,6 +192,9 @@
   .recapLine .rchev{color:#5a6b5a;font-weight:700;align-self:center;flex:none}
   .sheet .recapPickBtn{text-align:left}
   .sheet .recapPickBtn .pq{display:block;font-size:13px;font-weight:400;opacity:.85}
+  .recapQtyKv{display:flex;justify-content:space-between;gap:10px;padding:7px 2px;font-size:14px;border-bottom:1px solid #e3ece3}
+  .recapQtyState{text-align:center;margin-top:12px;min-height:24px}
+  .sheet button.recapQtyResync{width:auto;margin:0 0 0 8px;padding:4px 12px;background:#fff3e0;color:#e65100;border-radius:999px;font-size:13px;font-weight:800;vertical-align:middle}
   .ingstepper{display:flex;align-items:center;gap:14px}
   .sheet .ingstepper button{flex:none;width:52px;height:52px;margin-top:0;padding:0;border:1px solid #b9cbb9;background:#fff;color:#1c2b1c;font-size:24px;line-height:1;cursor:pointer}
   .sheet .ingstepper button:disabled{opacity:.4;cursor:default}
@@ -370,6 +373,16 @@
   <h2 id="recapPickTitle">Ingrédient</h2>
   <div id="recapPickList"></div>
   <button class="grey" onclick="closeRecapPick()">Annuler</button>
+</div></div>
+<div class="overlay" id="recapQtyOverlay" style="z-index:60" onclick="if(event.target===this)closeRecapQty()"><div class="sheet">
+  <h2 id="recapQtyTitle">Ingrédient</h2>
+  <div class="sub" id="recapQtyRecipe"></div>
+  <div class="recapQtyKv"><span>Par personne</span><b id="recapQtyBase"></b></div>
+  <div class="recapQtyKv"><span>Personnes</span><b id="recapQtyPers"></b></div>
+  <div class="ingstepper" style="justify-content:center;margin-top:16px"><button type="button" aria-label="Diminuer" onclick="recapQtyStep(-1)">−</button><span class="nb" id="recapQtyTotal">0</span><button type="button" aria-label="Augmenter" onclick="recapQtyStep(1)">＋</button></div>
+  <div class="recapQtyState"><span id="recapQtyChip"></span><button type="button" class="recapQtyResync" id="recapQtyResync" onclick="recapQtyResync()">↺ Resynchroniser</button></div>
+  <button onclick="recapQtyOpenRecette()">Ouvrir la recette ›</button>
+  <button class="grey" onclick="closeRecapQty()">Fermer</button>
 </div></div>
 
 
@@ -987,7 +1000,7 @@ function renderRecap(){
       var key=String(ing.name).trim().toLowerCase()+'|'+ing.unit;
       if(!merged[key]){merged[key]={name:ing.name,unit:ing.unit,rayon:ing.rayon,total:0,srcs:[]};order.push(key)}
       merged[key].total+=q;
-      merged[key].srcs.push({row:r.row,name:String(r.c1||''),short:short,qty:q});
+      merged[key].srcs.push({row:r.row,ingRow:ing.row,name:String(r.c1||''),short:short,qty:q});
     });
   });
   var byRayon={};
@@ -1011,7 +1024,7 @@ function renderRecap(){
     html+='<div class="recapRayon">'+esc(ray)+'</div>'+lines.map(function(m){
       var idx=_recapLines.length; _recapLines.push(m);
       var prov=m.srcs.map(function(s){return s.name}).join(' · ');
-      return '<div class="recapLine clickable" title="Voir la recette" onclick="recapIngClick('+idx+')"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(prov)+'</div></span><span class="rqty">'+fmtQty(m.total)+' '+esc(m.unit)+'</span><span class="rchev">›</span></div>';
+      return '<div class="recapLine clickable" title="Quantités" onclick="recapIngClick('+idx+')"><span class="rname">'+esc(m.name)+'<div class="rprov">'+esc(prov)+'</div></span><span class="rqty">'+fmtQty(m.total)+' '+esc(m.unit)+'</span><span class="rchev">›</span></div>';
     }).join('');
   });
   var direct=DATA.courses.filter(function(c){return Number(c.c0)>0})
@@ -1024,11 +1037,11 @@ function renderRecap(){
   box.innerHTML=html||'<div class="count">Rien à acheter</div>';
 }
 
-// ---------- Récap → recette (issue 53) ----------
+// ---------- Récap → quantités (issue 57, remplace le départ direct de l'issue 53) ----------
 var _recapPickIdx=null;
 function recapIngClick(idx){
   var m=_recapLines[idx]; if(!m||!m.srcs||!m.srcs.length)return;
-  if(m.srcs.length===1){openRecetteFromRecap(m.srcs[0].row);return}
+  if(m.srcs.length===1){openRecapQty(idx,0);return}
   _recapPickIdx=idx;
   document.getElementById('recapPickTitle').textContent=m.name;
   document.getElementById('recapPickList').innerHTML=m.srcs.map(function(s,i){
@@ -1040,9 +1053,58 @@ function closeRecapPick(){document.getElementById('recapPickOverlay').style.disp
 function recapPickChoose(i){
   var m=_recapLines[_recapPickIdx];
   if(!m||!m.srcs[i]){closeRecapPick();return}
-  var row=m.srcs[i].row;
+  var lineIdx=_recapPickIdx;
   closeRecapPick();
+  openRecapQty(lineIdx,i);
+}
+var _recapQtyIngRow=null;
+function recapQtyIng_(){
+  if(_recapQtyIngRow==null)return null;
+  return DATA.recetteIngs.filter(function(x){return x.row===_recapQtyIngRow})[0]||null;
+}
+function openRecapQty(lineIdx,srcIdx){
+  var m=_recapLines[lineIdx]; if(!m||!m.srcs[srcIdx])return;
+  var ing=DATA.recetteIngs.filter(function(x){return x.row===m.srcs[srcIdx].ingRow})[0];
+  if(!ing)return;
+  _recapQtyIngRow=ing.row;
+  renderRecapQty();
+  if(_recapQtyIngRow==null)return;
+  document.getElementById('recapQtyOverlay').style.display='flex';
+}
+function renderRecapQty(){
+  var ing=recapQtyIng_(); if(!ing){closeRecapQty();return}
+  var rec=DATA.recettes.filter(function(x){return x.row===ing.recetteRow})[0]; if(!rec){closeRecapQty();return}
+  var pers=personsOf(rec), q=ingQty(rec,ing);
+  document.getElementById('recapQtyTitle').textContent=ing.name;
+  document.getElementById('recapQtyRecipe').textContent=rec.c1;
+  document.getElementById('recapQtyBase').textContent=fmtQty(ing.base)+' '+ing.unit+' / pers.';
+  document.getElementById('recapQtyPers').textContent=pers;
+  document.getElementById('recapQtyTotal').textContent=fmtQty(q)+' '+ing.unit;
+  var chip=document.getElementById('recapQtyChip');
+  if(ing.mode==='ajusté'){chip.textContent='ajusté';chip.className='ingchip adj'}
+  else{chip.textContent='×'+pers+' · suit les personnes';chip.className='ingchip follow'}
+  document.getElementById('recapQtyResync').style.display=ing.mode==='ajusté'?'':'none';
+}
+function recapQtyStep(dir){
+  if(_recapQtyIngRow==null)return;
+  stepIng(_recapQtyIngRow,dir);
+  renderRecapQty();
+}
+function recapQtyResync(){
+  if(_recapQtyIngRow==null)return;
+  resyncIng(_recapQtyIngRow);
+  renderRecapQty();
+}
+function recapQtyOpenRecette(){
+  var ing=recapQtyIng_(); if(!ing)return;
+  var row=ing.recetteRow;
+  closeRecapQty();
   openRecetteFromRecap(row);
+}
+function closeRecapQty(){
+  document.getElementById('recapQtyOverlay').style.display='none';
+  _recapQtyIngRow=null;
+  render();
 }
 function openRecetteFromRecap(row){
   closeRecapPick();
