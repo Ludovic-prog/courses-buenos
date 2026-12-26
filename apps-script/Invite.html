@@ -81,6 +81,7 @@
   .recapbar button{flex:1;min-width:44%;width:auto;margin-top:0;padding:11px;font-size:14px;background:#dde8dd;color:#28511f}
   .recapbar button.pdf{background:#28511f;color:#fff}
   .recapday{margin:14px 2px 6px;font-weight:800;color:#28511f;font-size:16px}
+  .recapsub{font-weight:700;color:#28511f;margin:8px 0 2px}
   .recapmeal{background:#f4f7f4;border:1px solid #d7e4d7;border-radius:12px;margin:6px 0;overflow:hidden}
   .sheet .recaphead{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border:0;background:#f4f7f4;cursor:pointer;text-align:left;font-size:15px;margin-top:0;color:#1c2b1c}
   .recaphead .count{color:#5a6b5a;font-size:13px;flex:none;font-weight:400}
@@ -149,7 +150,6 @@
   </div>
   <div class="eventsummary" id="eventSummary" style="display:none"></div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
-  <div class="flabel">Ajout rapide</div>
   <div class="quick">
     <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
     <select id="qRayon"></select>
@@ -164,7 +164,8 @@
   <div id="list"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recap()">Récap/orga des repas</button>
   <button class="extractbtn" onclick="extract()">Extraire la liste par rayon</button>
-  <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas</button>
+  <button class="extractbtn" id="extractMealBtn" style="display:none;background:#dde8dd;color:#28511f" onclick="extractMealText()">Extraire le repas en texte</button>
+  <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
 </div>
 <div id="msg"></div>
 
@@ -342,6 +343,16 @@ function recapSections(){
  return sections;
 }
 function recapItemLi(it){return '<li>'+esc(it.quantite)+' × '+esc(it.name)+(it.commentaire?' <i>('+esc(it.commentaire)+')</i>':'')+(it.achete?' ✓':'')+'</li>'}
+function recapMealBodyHtml(m){
+ var groups=PARTS.map(function(p){
+  var t=mealPart(m.jour,m.repas,p);
+  return {p:p,titre:t.titre,items:m.items.filter(function(it){return (it.partie||'Plat')===p})};
+ }).filter(function(g){return g.items.length||g.titre});
+ if(!groups.length)return '<span class="sub">à prévoir</span>';
+ return groups.map(function(g){
+  return '<div class="recapsub">'+PART_ICONS[g.p]+' '+g.p+(g.titre?' — '+esc(g.titre):'')+'</div>'+(g.items.length?'<ul>'+g.items.map(recapItemLi).join('')+'</ul>':'');
+ }).join('');
+}
 function renderRecap(){
  var sections=recapSections(),html='';
  if(sections.some(function(sec){return !sec.cats}))html+='<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 vide les ingrédients du repas, avec confirmation, le titre reste.</div>';
@@ -352,7 +363,7 @@ function renderRecap(){
    html+='<div class="recapmeal"><div class="recaprow"><button class="recaphead" onclick="toggleRecap(\''+m.key+'\')"><b>'+esc(m.title)+'</b><span class="count">'+m.items.length+' article(s)</span><span class="chev">'+(isOpen?'▴':'▾')+'</span></button>'
     +(m.isMeal?'<button class="recapact" title="Échanger ce menu" onclick="openSwapMeal(\''+m.jour+'\',\''+m.repas+'\')">⇄</button><button class="recapact danger" title="Vider les ingrédients" onclick="openClearMeal(\''+m.jour+'\',\''+m.repas+'\')">🧹</button>':'')
     +'</div>';
-   if(isOpen)html+='<div class="recapbody">'+(m.items.length?'<ul>'+m.items.map(recapItemLi).join('')+'</ul>':'<span class="sub">à prévoir</span>')+'</div>';
+   if(isOpen)html+='<div class="recapbody">'+(m.isMeal?recapMealBodyHtml(m):(m.items.length?'<ul>'+m.items.map(recapItemLi).join('')+'</ul>':'<span class="sub">à prévoir</span>'))+'</div>';
    html+='</div>';
   });
  });
@@ -447,7 +458,7 @@ function fitFindOverlay_(){
 if(window.visualViewport){window.visualViewport.addEventListener('resize',fitFindOverlay_);window.visualViewport.addEventListener('scroll',fitFindOverlay_)}
 function openFindItem(){
   if(!DATA||!DATA.event)return;
-  document.getElementById('findTitle').textContent='Ajouter à : '+slotLabel(curDay,curMeal)+(!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+mealTitle(curDay,curMeal):'');
+  document.getElementById('findTitle').textContent='Ajouter à : '+slotLabel(curDay,curMeal);
   document.getElementById('findStatus').textContent='';
   var inp=document.getElementById('findQuery');inp.value='';
   document.getElementById('findClear').style.display='none';
@@ -493,11 +504,40 @@ function printRecap(full){
   html+='<div class="pday">'+esc(sec.day)+'</div>';
   sec.meals.forEach(function(m){
    html+='<div class="pmeal">'+esc(m.title)+'</div>';
-   if(full&&m.items.length)html+='<ul>'+m.items.map(recapItemLi).join('')+'</ul>';
+   if(full&&m.items.length){
+    if(m.isMeal){
+     PARTS.forEach(function(p){
+      var sub=m.items.filter(function(it){return (it.partie||'Plat')===p});
+      if(!sub.length)return;
+      var t=mealPart(m.jour,m.repas,p);
+      html+='<div class="pmeal" style="font-weight:600">'+PART_ICONS[p]+' '+p+(t.titre?' — '+esc(t.titre):'')+'</div><ul>'+sub.map(recapItemLi).join('')+'</ul>';
+     });
+    }else html+='<ul>'+m.items.map(recapItemLi).join('')+'</ul>';
+   }
   });
  });
  document.getElementById('printArea').innerHTML=html;
  setTimeout(function(){window.print()},50);
+}
+function mealTextLines(){
+ var e=DATA.event;if(!e||isCatMeal())return [];
+ var items=DATA.items.filter(function(it){return it.jour===curDay&&it.repas===curMeal});
+ var lines=[e.name+' — '+slotLabel(curDay,curMeal),''];
+ PARTS.forEach(function(p){
+  var t=mealPart(curDay,curMeal,p);
+  var sub=items.filter(function(it){return (it.partie||'Plat')===p});
+  if(!t.titre&&!sub.length&&!t.preparation)return;
+  lines.push(PART_ICONS[p]+' '+p+(t.titre?' — '+t.titre:''));
+  sub.forEach(function(it){lines.push('• '+it.quantite+' × '+it.name+(it.commentaire?' ('+it.commentaire+')':''))});
+  if(t.preparation){lines.push('Préparation :');lines.push(t.preparation)}
+  lines.push('');
+ });
+ return lines;
+}
+function extractMealText(){
+ var lines=mealTextLines();if(!lines.length)return;
+ document.getElementById('extractText').value=lines.join('\n');
+ document.getElementById('extractOverlay').style.display='flex';
 }
 function printMeal(){
  var e=DATA.event;if(!e||isCatMeal())return;
@@ -559,16 +599,17 @@ function render(){
   document.getElementById('toggleFilters').textContent=filtersOpen?'Filtres ▴':'Filtres ▾';
   var summary=document.getElementById('eventSummary');
   summary.style.display=filtersOpen?'none':'';
-  summary.textContent=DATA.event.name+' · '+slotLabel(curDay,curMeal)+(!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+mealTitle(curDay,curMeal):'');
+  summary.textContent=DATA.event.name+' · '+slotLabel(curDay,curMeal);
   document.getElementById('partRow').style.display=isCatMeal()?'none':'flex';
   document.getElementById('printMealBtn').style.display=isCatMeal()?'none':'';
+  document.getElementById('extractMealBtn').style.display=isCatMeal()?'none':'';
   document.getElementById('qName').placeholder='Ajouter dans '+slotLabel(curDay,curMeal)+'…';
   var q=(document.getElementById('evSearch').value||'').trim().toLowerCase();
   var visible=q?DATA.items.filter(function(it){return it.name.toLowerCase().indexOf(q)>-1})
     :DATA.items.filter(function(it){return it.repas===curMeal&&(isCatMeal()||it.jour===curDay)});
   var html=q?'<div class="rayonhead">🔎 '+visible.length+' résultat(s) dans l\'événement</div>'
     :'<div class="rayonhead slothead"><span>'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+
-    (!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+esc(mealTitle(curDay,curMeal)):'')+'</span><button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
+    '</span><button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
   function itemRowHtml(it){
     var nameHtml=editingNameRow===it.row
       ?'<input class="nameInput" id="nameInput" value="'+esc(it.name)+'" onblur="saveName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingNameRow=null;render()}">'
