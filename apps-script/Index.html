@@ -587,6 +587,7 @@ function load(){
 function updateSearchClear(input){var b=input.parentNode.querySelector('.searchclear');if(b)b.style.display=input.value?'flex':'none'}
 function clearSearch(id){var input=document.getElementById(id);input.value='';updateSearchClear(input);render();input.focus()}
 function render(){
+  _lastRenderAt=Date.now();
   var th=F.rayon,ac=F.acheter,pa=F.panier,fr=F.freq,se=fSearch.value.toLowerCase();
   var list=DATA.courses.filter(function(r){
     return (th==='Tous'||r.c4===th)&&(ac==='Toutes'||(ac==='Oui')===(Number(r.c0)>0))&&
@@ -735,6 +736,8 @@ function iconRecette(r){
 
 
 var editingCourse=null,editingRecette=null,deleteTarget=null;
+var _lastRenderAt=0;
+function deleteTapOk_(){return Date.now()-_lastRenderAt>400}
 function field(id,label,value,wide){
   return '<label class="'+(wide?'wide':'')+'" style="font-size:13px;color:#5a6b5a">'+label+
     '<input id="'+id+'" value="'+esc(value||'')+'" style="margin-top:4px"></label>';
@@ -802,6 +805,7 @@ function saveEdit(){
   }
 }
 function askDeleteCourse(row){
+  if(!deleteTapOk_())return;
   var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
   deleteTarget={type:'course',row:row};
   confirmTitle.textContent='Supprimer cet article ?';
@@ -809,6 +813,7 @@ function askDeleteCourse(row){
   confirmOverlay.style.display='flex';
 }
 function askDeleteRecette(row){
+  if(!deleteTapOk_())return;
   var r=DATA.recettes.filter(function(x){return x.row===row})[0]; if(!r)return;
   deleteTarget={type:'recette',row:row};
   confirmTitle.textContent='Supprimer cette recette ?';
@@ -816,6 +821,7 @@ function askDeleteRecette(row){
   confirmOverlay.style.display='flex';
 }
 function askDeleteIngredient(row){
+  if(!deleteTapOk_())return;
   var ing=DATA.recetteIngs.filter(function(x){return x.row===row})[0]; if(!ing)return;
   deleteTarget={type:'ing',row:row};
   confirmTitle.textContent='Supprimer cet ingrédient ?';
@@ -1597,6 +1603,7 @@ function doRenameEvent(){
   var ev=curEvent();var old=ev?ev.name:'';if(ev)ev.name=v;render();enqueue('renameevent-'+curEventId,function(runner){runner.renameEvent(ev?ev.id:curEventId,v)},function(){if(ev)ev.name=old},'Erreur serveur : renommage annulé.');
 }
 function askDeleteEvent(){
+  if(!deleteTapOk_())return;
   var e=curEvent();if(!e)return;
   deleteTarget={type:'event',id:e.id};
   confirmTitle.textContent='Supprimer cet événement ?';
@@ -1707,6 +1714,7 @@ function saveEditItem(){
   applyEditItem({name:v,rayon:document.getElementById('editItemRayon').value,jour:slot[0]||'',repas:slot[1]||''});
 }
 function askDeleteEventItem(row){
+  if(!deleteTapOk_())return;
   var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
   deleteTarget={type:'eventItem',row:row};
   confirmTitle.textContent='Supprimer cet article ?';

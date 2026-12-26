@@ -194,6 +194,8 @@
 
 <script>
 var DATA=null,CODE='',PRENOM='',editingRow=null,editRayon=null,editingNameRow=null,deleteRow=null;
+var _lastRenderAt=0;
+function deleteTapOk_(){return Date.now()-_lastRenderAt>400}
 function applyConfig(d){
   if(d&&d.eventCats&&d.eventCats.length)EVENT_CATS=d.eventCats.slice();
   if(typeof curMeal!=='undefined'&&EVENT_CATS.indexOf(curMeal)===-1&&MEALS.indexOf(curMeal)===-1)curMeal='À classer';
@@ -467,6 +469,7 @@ function updateSearchClear(input){var b=input.parentNode.querySelector('.searchc
 function clearSearch(id){var input=document.getElementById(id);input.value='';updateSearchClear(input);render();input.focus()}
 function render(){
   if(!DATA)return;
+  _lastRenderAt=Date.now();
   var days=eventDays();
   if(days.length&&days.indexOf(curDay)<0){curDay=defaultDay_(days);curMeal=defaultMeal_()}
   if(!days.length&&!isCatMeal())curMeal='À classer';
@@ -602,6 +605,7 @@ function saveEdit(){
   applyEdit({name:v,rayon:document.getElementById('editRayon').value,jour:slot[0]||'',repas:slot[1]||''});
 }
 function askDelete(row){
+  if(!deleteTapOk_())return;
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
   deleteRow=row;
   document.getElementById('confirmText').textContent='« '+it.name+' » sera retiré de la liste.';
