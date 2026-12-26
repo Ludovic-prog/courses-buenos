@@ -89,6 +89,8 @@
   .overlay.top{align-items:flex-start;padding:10px 8px 0}
   .overlay.top .sheet{border-radius:18px;max-height:100%}
   .rayonhead.slothead{display:flex;align-items:center;gap:8px}
+  .rayonhead.slothead>span:first-child{flex:1}
+  .partbtn.sm{width:32px;height:32px;font-size:14px;flex:none}
   .findbtn{margin-left:auto;flex:none;width:38px;height:38px;padding:0;border:1px solid #b9cbb9;border-radius:50%;background:#fff;font-size:17px;line-height:1;cursor:pointer}
   .sheet .findhead{display:flex;align-items:flex-start;gap:8px}
   .sheet .findhead h2{flex:1;margin:0}
@@ -154,12 +156,6 @@
     <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
     <select id="qRayon"></select>
     <button onclick="quickAdd()">+</button>
-  </div>
-  <div class="partrow" id="partRow">
-    <button class="partbtn" id="pbEntree" title="Entrée" onclick="setCurPart('Entrée')">🥗</button>
-    <button class="partbtn" id="pbPlat" title="Plat" onclick="setCurPart('Plat')">🍽️</button>
-    <button class="partbtn" id="pbDessert" title="Dessert" onclick="setCurPart('Dessert')">🍰</button>
-    <span class="sub" id="partLabel">Partie : Plat</span>
   </div>
   <div id="list"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recap()">Récap/orga des repas</button>
@@ -239,6 +235,13 @@
 var DATA=null,CODE='',PRENOM='',editingRow=null,editRayon=null,editingNameRow=null,deleteRow=null;
 var _lastRenderAt=0;
 function deleteTapOk_(){return Date.now()-_lastRenderAt>400}
+var _delPress=null;
+document.addEventListener('pointerdown',function(e){
+  var el=e.target;
+  while(el&&!(el.getAttribute&&el.getAttribute('data-del')))el=el.parentElement;
+  _delPress=el?{k:el.getAttribute('data-del'),t:Date.now()}:null;
+},true);
+function delPressOk_(k){return deleteTapOk_()&&!!_delPress&&_delPress.k===String(k)&&(Date.now()-_delPress.t)<800}
 function applyConfig(d){
   if(d&&d.eventCats&&d.eventCats.length)EVENT_CATS=d.eventCats.slice();
   if(typeof curMeal!=='undefined'&&EVENT_CATS.indexOf(curMeal)===-1&&MEALS.indexOf(curMeal)===-1)curMeal='À classer';
@@ -319,7 +322,7 @@ function defaultDay_(days){var t=todayIso_();if(days.indexOf(t)>-1)return t;for(
 function defaultMeal_(){return new Date().getHours()<14?'Midi':'Soir'}
 function mealTitle(day,meal){return mealPart(day,meal,'Plat').titre}
 function mealPart(day,meal,part){var t=(DATA.mealTitles||[]).filter(function(x){return x.jour===day&&x.repas===meal&&(x.partie||'Plat')===part})[0];return t?{titre:t.titre||'',preparation:t.preparation||''}:{titre:'',preparation:''}}
-function setCurPart(p){curPart=p;PARTS.forEach(function(x){var b=document.getElementById(PART_BTN_IDS[x]);if(b)b.className='partbtn'+(x===p?' on':'')});var l=document.getElementById('partLabel');if(l)l.textContent='Partie : '+p}
+function setCurPart(p){curPart=p;render()}
 function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render();checkSync()}
 function pickMeal(m){curMeal=m;render();checkSync()}
 
@@ -600,7 +603,6 @@ function render(){
   var summary=document.getElementById('eventSummary');
   summary.style.display=filtersOpen?'none':'';
   summary.textContent=DATA.event.name+' · '+slotLabel(curDay,curMeal);
-  document.getElementById('partRow').style.display=isCatMeal()?'none':'flex';
   document.getElementById('printMealBtn').style.display=isCatMeal()?'none':'';
   document.getElementById('extractMealBtn').style.display=isCatMeal()?'none':'';
   document.getElementById('qName').placeholder='Ajouter dans '+slotLabel(curDay,curMeal)+'…';
@@ -608,8 +610,9 @@ function render(){
   var visible=q?DATA.items.filter(function(it){return it.name.toLowerCase().indexOf(q)>-1})
     :DATA.items.filter(function(it){return it.repas===curMeal&&(isCatMeal()||it.jour===curDay)});
   var html=q?'<div class="rayonhead">🔎 '+visible.length+' résultat(s) dans l\'événement</div>'
-    :'<div class="rayonhead slothead"><span>'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+
-    '</span><button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
+    :'<div class="rayonhead slothead"><span>'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+'</span>'+
+    (!isCatMeal()?PARTS.map(function(p){return '<button class="partbtn sm'+(curPart===p?' on':'')+'" title="'+p+'" onclick="setCurPart(\''+p+'\')">'+PART_ICONS[p]+'</button>'}).join(''):'')+
+    '<button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
   function itemRowHtml(it){
     var nameHtml=editingNameRow===it.row
       ?'<input class="nameInput" id="nameInput" value="'+esc(it.name)+'" onblur="saveName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingNameRow=null;render()}">'
@@ -621,7 +624,7 @@ function render(){
       '<div class="grow">'+nameHtml+'</div>'+
       '<span class="hstep"><button aria-label="Diminuer" onclick="setQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
       '<button class="editbtn" title="Modifier" onclick="openEdit('+it.row+')">✎</button>'+
-      '<button class="delbtn" title="Supprimer" onclick="askDelete('+it.row+')">🗑</button></div>';
+      '<button class="delbtn" data-del="g'+it.row+'" title="Supprimer" onclick="askDelete('+it.row+')">🗑</button></div>';
   }
   if(!q&&!isCatMeal()){
     PARTS.forEach(function(p){
@@ -735,7 +738,7 @@ function saveEdit(){
   applyEdit({name:v,rayon:document.getElementById('editRayon').value,jour:slot[0]||'',repas:slot[1]||'',partie:editItemPart,commentaire:document.getElementById('editComment').value});
 }
 function askDelete(row){
-  if(!deleteTapOk_())return;
+  if(!delPressOk_('g'+row))return;
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
   deleteRow=row;
   document.getElementById('confirmText').textContent='« '+it.name+' » sera retiré de la liste.';

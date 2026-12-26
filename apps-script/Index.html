@@ -49,7 +49,7 @@
   .adminchip .essential{color:#5a6b5a;font-size:12px;padding-right:4px}
   .adminadd{display:flex;gap:6px;margin:2px 0 14px}.adminadd input{flex:1;min-width:0}.sheet .adminadd button{flex:none;width:auto;margin:0;padding:10px 14px;font-size:15px}
   .adminnote{color:#5a6b5a;font-size:13px;line-height:1.45;margin:0 0 12px}
-  .flabel{padding:10px 12px 4px;font-size:12px;font-weight:700;color:#5a6b5a;text-transform:uppercase;letter-spacing:.04em}
+  .flabel{padding:6px 12px 3px;font-size:12px;font-weight:700;color:#5a6b5a;text-transform:uppercase;letter-spacing:.04em}
   .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 4px;scrollbar-width:none}
   .trio{display:flex;gap:14px;overflow-x:auto;padding:0 12px 2px;scrollbar-width:none}.trio::-webkit-scrollbar{display:none}
   .trio .group{flex:none}.trio .flabel{padding:8px 0 4px}.trio .chips{padding:2px 0 4px;overflow:visible}
@@ -59,7 +59,7 @@
   .chip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
   .chip.auchan.on{background:#e07b1f;border-color:#e07b1f}
   .chip.leclerc.on{background:#2f6fd0;border-color:#2f6fd0}
-  .searchwrap{display:flex;gap:6px;padding:8px 12px 10px}.searchwrap input{flex:1;min-width:0}.searchwrap button{flex:none;width:52px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-size:19px;cursor:pointer}.searchwrap button.on{background:#28511f;color:#fff;border-color:#28511f}
+  .searchwrap{display:flex;gap:6px;padding:4px 12px 6px}.searchwrap input{flex:1;min-width:0}.searchwrap button{flex:none;width:52px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-size:19px;cursor:pointer}.searchwrap button.on{background:#28511f;color:#fff;border-color:#28511f}
   #filterSummary{display:none;padding:8px 12px 10px;font-size:13px;color:#28511f;font-weight:600}
   .cartbtn{flex:none;width:46px;height:46px;padding:0;border:1px solid #b9cbb9;border-radius:12px;background:#eef4ee;font-size:22px;line-height:1;cursor:pointer}
   .stepper{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:1px;background:#28511f;border-radius:12px;padding:3px;width:46px}
@@ -84,7 +84,7 @@
   .bar select{flex:1;width:auto;padding:10px}
   .bar button{padding:10px 12px;border:0;border-radius:10px;background:#2f6fd0;color:#fff;font-weight:700;cursor:pointer}
   .bar .ghost{background:#fff;color:#2f6fd0;border:1px solid #2f6fd0}
-  .quick{display:flex;gap:6px;padding:8px 12px}
+  .quick{display:flex;gap:6px;padding:5px 12px}
   .quick input{flex:1;min-width:0}
   .quick select{width:132px;flex:none;padding:10px 6px;font-size:14px}
   .quick button{flex:none;width:46px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:22px;font-weight:700;cursor:pointer}
@@ -101,16 +101,16 @@
   .chip.inbox{border-color:#e67e22;color:#b45f06}.chip.inbox.on{background:#e67e22;border-color:#e67e22;color:#fff}
   .dates{display:flex;gap:6px;padding:6px 12px 2px}.dates label{flex:1;font-size:11px;font-weight:700;color:#5a6b5a;text-transform:uppercase}
   .dates input{margin-top:4px;padding:9px}
-  .daychip{flex:1 0 auto;border:1px solid #b9cbb9;background:#fff;border-radius:12px;padding:7px 11px;cursor:pointer;text-align:center;font-size:14px}
+  .daychip{flex:1 0 auto;border:1px solid #b9cbb9;background:#fff;border-radius:12px;padding:5px 11px;cursor:pointer;text-align:center;font-size:14px}
   .daychip.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
   .daychip .daydate{display:block;white-space:nowrap}
   .daychip small{display:block;font-size:11px;opacity:.8;white-space:nowrap}
   @media(max-width:340px){.daychip .daydate,.daychip small{white-space:normal}}
   .mealtitle{margin:6px 12px 0;padding:11px 12px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;display:flex;gap:8px;align-items:center}
   .mealtitle input{flex:1;min-width:0;border:0;padding:0;font-size:16px;font-weight:700;color:#28511f;outline:none}
-  .evrow2{position:relative;display:flex;gap:8px;align-items:flex-start;padding:0 12px}
+  .evrow2{position:relative;display:flex;gap:8px;align-items:center;padding:0 12px}
   .evrow2 .chips{flex:1;padding:0}
-  .burger{flex:none;width:40px;height:38px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-size:18px;cursor:pointer;padding:0}
+  .burger{flex:none;width:40px;height:38px;box-sizing:border-box;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-size:18px;cursor:pointer;padding:0;line-height:1}
   .evdropdown{position:absolute;top:48px;left:12px;width:260px;background:#fff;border:1px solid #b9cbb9;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.25);z-index:45;overflow:hidden}
   .evdropdown .dh{padding:10px 12px;font-weight:800;border-bottom:1px solid #e2eae2;font-size:14px;color:#28511f}
   .evdropdown button{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;margin:0;border:0;border-bottom:1px solid #eef3ee;border-radius:0;background:#fff;font-size:14px;cursor:pointer;text-align:left;color:#223;font-weight:400}
@@ -151,6 +151,8 @@
   .overlay.top{align-items:flex-start;padding:10px 8px 0}
   .overlay.top .sheet{border-radius:18px;max-height:100%}
   .rayonhead.slothead{display:flex;align-items:center;gap:8px}
+  .rayonhead.slothead>span:first-child{flex:1}
+  .partbtn.sm{width:32px;height:32px;font-size:14px;flex:none}
   .findbtn{margin-left:auto;flex:none;width:38px;height:38px;padding:0;border:1px solid #b9cbb9;border-radius:50%;background:#fff;font-size:17px;line-height:1;cursor:pointer}
   .sheet .findhead{display:flex;align-items:flex-start;gap:8px}
   .sheet .findhead h2{flex:1;margin:0}
@@ -294,10 +296,10 @@
   </div>
 </div>
 <div id="viewEvents" style="display:none">
-  <div id="eventTop"><div class="flabel">Mes événements</div>
+  <div id="eventTop">
   <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="chips" id="chipsEvents"></div><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
-  <div class="flabel">Jour</div><div class="chips" id="chipsDays"></div>
-  <div class="flabel">Repas ou catégorie</div><div class="chips" id="chipsMeals"></div></div>
+  <div class="chips" id="chipsDays" style="padding-top:6px"></div>
+  <div class="chips" id="chipsMeals"></div></div>
   <div id="eventSummary" style="display:none;padding:8px 12px 10px;font-size:14px;color:#28511f;font-weight:700"></div>
 </div>
 </div>
@@ -360,12 +362,6 @@
     <input id="qEventName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAddEventItem()">
     <select id="qEventRayon"></select>
     <button onclick="quickAddEventItem()">+</button>
-  </div>
-  <div class="partrow" id="partRow">
-    <button class="partbtn" id="pbEntree" title="Entrée" onclick="setCurPart('Entrée')">🥗</button>
-    <button class="partbtn" id="pbPlat" title="Plat" onclick="setCurPart('Plat')">🍽️</button>
-    <button class="partbtn" id="pbDessert" title="Dessert" onclick="setCurPart('Dessert')">🍰</button>
-    <span class="sub" id="partLabel">Partie : Plat</span>
   </div>
   <div id="listEventItems"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap/orga des repas</button>
@@ -657,7 +653,7 @@ function render(){
     return '<div class="item'+(_newKeys['c'+r.row]?' newitem':'')+'">'+qty+
       iconHtml(r)+'<div class="grow"><div class="name">'+esc(r.c1)+'</div><div class="sub">'+esc(r.c2)+' · '+esc(r.c4)+' · '+esc(r.c5)+'</div></div>'+
       '<div class="side"><select class="'+cls+'" onchange="setPanier('+r.row+',this.value)">'+
-      [['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map(function(p){return '<option value="'+p[0]+'" '+(p[0]===r.c3?'selected':'')+'>'+p[1]+'</option>'}).join('')+'</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('+r.row+')">✎</button><button class="delbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('+r.row+')">🗑</button></div></div></div>';
+      [['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map(function(p){return '<option value="'+p[0]+'" '+(p[0]===r.c3?'selected':'')+'>'+p[1]+'</option>'}).join('')+'</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('+r.row+')">✎</button><button class="delbtn" data-del="c'+r.row+'" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('+r.row+')">🗑</button></div></div></div>';
   }).join('')||'<div class="count">Aucun article</div>';
 
   var rc=F.cat,ra=F.racherter,rs=F.statut,rse=rSearch.value.toLowerCase();
@@ -788,6 +784,13 @@ function iconRecette(r){
 var editingCourse=null,editingRecette=null,deleteTarget=null;
 var _lastRenderAt=0;
 function deleteTapOk_(){return Date.now()-_lastRenderAt>400}
+var _delPress=null;
+document.addEventListener('pointerdown',function(e){
+  var el=e.target;
+  while(el&&!(el.getAttribute&&el.getAttribute('data-del')))el=el.parentElement;
+  _delPress=el?{k:el.getAttribute('data-del'),t:Date.now()}:null;
+},true);
+function delPressOk_(k){return deleteTapOk_()&&!!_delPress&&_delPress.k===String(k)&&(Date.now()-_delPress.t)<800}
 function field(id,label,value,wide){
   return '<label class="'+(wide?'wide':'')+'" style="font-size:13px;color:#5a6b5a">'+label+
     '<input id="'+id+'" value="'+esc(value||'')+'" style="margin-top:4px"></label>';
@@ -855,7 +858,7 @@ function saveEdit(){
   }
 }
 function askDeleteCourse(row){
-  if(!deleteTapOk_())return;
+  if(!delPressOk_('c'+row))return;
   var r=DATA.courses.filter(function(x){return x.row===row})[0]; if(!r)return;
   deleteTarget={type:'course',row:row};
   confirmTitle.textContent='Supprimer cet article ?';
@@ -863,7 +866,7 @@ function askDeleteCourse(row){
   confirmOverlay.style.display='flex';
 }
 function askDeleteRecette(row){
-  if(!deleteTapOk_())return;
+  if(!delPressOk_('r'+row))return;
   var r=DATA.recettes.filter(function(x){return x.row===row})[0]; if(!r)return;
   deleteTarget={type:'recette',row:row};
   confirmTitle.textContent='Supprimer cette recette ?';
@@ -871,7 +874,7 @@ function askDeleteRecette(row){
   confirmOverlay.style.display='flex';
 }
 function askDeleteIngredient(row){
-  if(!deleteTapOk_())return;
+  if(!delPressOk_('i'+row))return;
   var ing=DATA.recetteIngs.filter(function(x){return x.row===row})[0]; if(!ing)return;
   deleteTarget={type:'ing',row:row};
   confirmTitle.textContent='Supprimer cet ingrédient ?';
@@ -984,7 +987,7 @@ function renderRecetteDetail(){
     '<span class="icon">'+iconRecette(r)+'</span><span class="vtitle">'+esc(r.c1)+'</span>'+
     '<input type="checkbox" '+(r.c0===true?'checked':'')+' title="Dans le récap" onchange="toggleRecette('+r.row+',this.checked)">'+
     '<button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('+r.row+')">✎</button>'+
-    '<button class="iconbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div>'+
+    '<button class="iconbtn" data-del="r'+r.row+'" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('+r.row+')">🗑</button></div>'+
     '<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('+r.row+','+(pers-1)+')">−</button><span>'+pers+'</span><button aria-label="Plus de personnes" onclick="setPersons('+r.row+','+(pers+1)+')">+</button></div>'+
     '<button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button></div>'+
     ings.map(function(ing){
@@ -995,7 +998,7 @@ function renderRecetteDetail(){
       return '<div class="ingline"><div class="iname clickable" title="Modifier" onclick="openIngEdit('+ing.row+')"><div>'+esc(ing.name)+'</div><div class="isub">'+fmtQty(ing.base)+' '+esc(ing.unit)+' / pers. · '+esc(ing.rayon)+'</div></div>'+
         chip+
         '<span class="istep"><button title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroIng('+ing.row+')">0</button><button aria-label="Diminuer" onclick="stepIng('+ing.row+',-1)">−</button><span class="iqty">'+fmtQty(q)+' '+esc(ing.unit)+'</span><button aria-label="Augmenter" onclick="stepIng('+ing.row+',1)">+</button></span>'+
-        '<button class="iconbtn" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('+ing.row+')">🗑</button></div>';
+        '<button class="iconbtn" data-del="i'+ing.row+'" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('+ing.row+')">🗑</button></div>';
     }).join('');
   box.style.display='';
 }
@@ -1365,7 +1368,7 @@ function defaultMeal_(){return new Date().getHours()<14?'Midi':'Soir'}
 function mealTitle(day,meal){return mealPart(day,meal,'Plat').titre}
 function mealPart(day,meal,part){var t=(DATA.mealTitles||[]).filter(function(x){return x.eventId===curEventId&&x.jour===day&&x.repas===meal&&(x.partie||'Plat')===part})[0];return t?{titre:t.titre||'',preparation:t.preparation||''}:{titre:'',preparation:''}}
 var PART_BTN_IDS={'Entrée':'pbEntree','Plat':'pbPlat','Dessert':'pbDessert'},PART_SEG_IDS={'Entrée':'sgEntree','Plat':'sgPlat','Dessert':'sgDessert'};
-function setCurPart(p){curPart=p;PARTS.forEach(function(x){var b=document.getElementById(PART_BTN_IDS[x]);if(b)b.className='partbtn'+(x===p?' on':'')});var l=document.getElementById('partLabel');if(l)l.textContent='Partie : '+p}
+function setCurPart(p){curPart=p;renderEvents()}
 function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render()}
 function pickMeal(m){curMeal=m;render()}
 function changeEventDates(debut,fin){
@@ -1643,6 +1646,7 @@ function server(fn,args,okMsg,after){
     function(res){if(okMsg)msg(okMsg);if(after)after(res);load()});
 }
 function renderEvents(){
+  _lastRenderAt=Date.now();
   var evs=DATA.events||[];
   if(!curEvent()&&evs.length)curEventId=evs[0].id;
   document.getElementById('chipsEvents').innerHTML=evs.map(function(e){
@@ -1677,7 +1681,6 @@ function renderEvents(){
     var cnt=m==='À classer'?curItems().filter(function(it){return it.repas===m}).length:0;
     return '<button class="chip'+(curMeal===m?' on':'')+(m==='À classer'?' inbox':'')+'" onclick="pickMeal(\''+m+'\')">'+MEAL_ICONS[m]+' '+m+(cnt?' ('+cnt+')':'')+'</button>';
   }).join('');
-  document.getElementById('partRow').style.display=(ev&&!isCatMeal())?'flex':'none';
   document.getElementById('printMealBtn').style.display=(ev&&!isCatMeal())?'':'none';
   document.getElementById('extractMealBtn').style.display=(ev&&!isCatMeal())?'':'none';
   document.getElementById('qEventName').placeholder='Ajouter dans '+slotLabel(curDay,curMeal)+'…';
@@ -1687,8 +1690,9 @@ function renderEvents(){
   var html='';
   if(!ev)html='<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
   else if(q)html='<div class="rayonhead">🔎 '+items.length+' résultat(s) dans l\'événement</div>';
-  else html='<div class="rayonhead slothead"><span>'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+
-    '</span><button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
+  else html='<div class="rayonhead slothead"><span>'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+'</span>'+
+    (!isCatMeal()?PARTS.map(function(p){return '<button class="partbtn sm'+(curPart===p?' on':'')+'" title="'+p+'" onclick="setCurPart(\''+p+'\')">'+PART_ICONS[p]+'</button>'}).join(''):'')+
+    '<button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
   function eventItemRowHtml(it){
     var left=selectingEvent
       ?'<span class="selcircle'+(eventSel[it.row]?' on':'')+'" onclick="toggleEventSel('+it.row+')">'+(eventSel[it.row]?'✓':'')+'</span>'
@@ -1702,7 +1706,7 @@ function renderEvents(){
     return '<div class="item'+(_newKeys['e'+it.row]?' newitem':'')+'">'+left+thumb+'<div class="grow">'+nameHtml+'</div>'+
       '<span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setEventQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
       '<button class="editbtn" title="Modifier" onclick="openEditItem('+it.row+')">✎</button>'+
-      '<button class="delbtn" title="Supprimer" onclick="askDeleteEventItem('+it.row+')">🗑</button></div>';
+      '<button class="delbtn" data-del="e'+it.row+'" title="Supprimer" onclick="askDeleteEventItem('+it.row+')">🗑</button></div>';
   }
   if(ev&&!q&&!isCatMeal()){
     PARTS.forEach(function(p){
@@ -1874,7 +1878,7 @@ function saveEditItem(){
   applyEditItem({name:v,rayon:document.getElementById('editItemRayon').value,jour:slot[0]||'',repas:slot[1]||'',partie:editItemPart,commentaire:document.getElementById('editItemComment').value});
 }
 function askDeleteEventItem(row){
-  if(!deleteTapOk_())return;
+  if(!delPressOk_('e'+row))return;
   var it=curItems().filter(function(x){return x.row===row})[0];if(!it)return;
   deleteTarget={type:'eventItem',row:row};
   confirmTitle.textContent='Supprimer cet article ?';
