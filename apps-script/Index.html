@@ -1303,6 +1303,7 @@ function fmtDay(iso){var d=new Date(iso+'T12:00:00');
 function slotLabel(day,meal){return EVENT_CATS.indexOf(meal)>-1?meal:(fmtDay(day).j+' '+fmtDay(day).s+' '+meal.toLowerCase())}
 function todayIso_(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)}
 function defaultDay_(days){var t=todayIso_();if(days.indexOf(t)>-1)return t;for(var i=0;i<days.length;i++){if(days[i]>t)return days[i]}return days[days.length-1]}
+function defaultMeal_(){return new Date().getHours()<14?'Midi':'Soir'}
 function mealTitle(day,meal){var t=(DATA.mealTitles||[]).filter(function(x){return x.eventId===curEventId&&x.jour===day&&x.repas===meal})[0];return t?t.titre:''}
 function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render()}
 function pickMeal(m){curMeal=m;render()}
@@ -1531,7 +1532,7 @@ function renderEvents(){
   var n=Object.keys(eventSel).filter(function(k){return eventSel[k]}).length;
   document.getElementById('copyEventCount').textContent=n+' article'+(n>1?'s':'');
   var ev=curEvent(),days=eventDays(ev);
-  if(days.length&&days.indexOf(curDay)<0)curDay=defaultDay_(days);
+  if(days.length&&days.indexOf(curDay)<0){curDay=defaultDay_(days);curMeal=defaultMeal_()}
   if(!days.length&&!isCatMeal())curMeal='À classer';
   document.getElementById('evStart').value=ev?ev.dateDebut||'':'';
   document.getElementById('evEnd').value=ev?ev.dateFin||'':'';

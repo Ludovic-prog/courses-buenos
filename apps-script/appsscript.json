@@ -1,15 +1,15 @@
 {
-  "timeZone": "Europe/Paris",
   "dependencies": {},
   "exceptionLogging": "STACKDRIVER",
-  "runtimeVersion": "V8",
   "oauthScopes": [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/drive"
   ],
+  "runtimeVersion": "V8",
+  "timeZone": "Europe/Paris",
   "webapp": {
-    "executeAs": "USER_ACCESSING",
-    "access": "ANYONE"
+    "access": "ANYONE",
+    "executeAs": "USER_ACCESSING"
   }
 }
