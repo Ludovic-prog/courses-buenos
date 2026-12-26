@@ -42,6 +42,21 @@
   @media(max-width:340px){.daychip .daydate,.daychip small{white-space:normal}}
   .mealtitle{margin:6px 12px 0;padding:11px 12px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;font-weight:700;color:#28511f;display:flex;gap:8px;align-items:center}
   .mealtitle input{flex:1;min-width:0;border:0;padding:0;font-size:16px;font-weight:700;color:#28511f;outline:none;background:transparent}
+  .partrow{display:none;gap:6px;align-items:center;padding:4px 12px 0}
+  .partbtn{width:40px;height:40px;border-radius:50%;border:1px solid #b9cbb9;background:#fff;font-size:17px;cursor:pointer;padding:0}
+  .partbtn.on{background:#28511f;border-color:#28511f}
+  .parthead{display:flex;align-items:baseline;gap:6px;margin:10px 12px 5px;padding:7px 10px;border-radius:10px;background:#eef3ee;border:1px dashed #b9cbb9;cursor:pointer}
+  .parthead .pn{font-weight:800;color:#28511f;font-size:14px;white-space:nowrap}
+  .parthead .pt{font-weight:700;font-size:14px;flex:1;min-width:0;color:#223}
+  .parthead .pt.empty{font-weight:400;color:#8a9a8a;font-style:italic;font-size:13px}
+  .parthead .pe{color:#8a9a8a;font-size:13px}
+  .item .cmt{font-size:10.5px;color:#5a6b5a;line-height:1.2}
+  #list .item{padding:6px 10px;margin-bottom:5px}
+  #list .hstep button{width:29px;height:29px}
+  #list .item input[type=checkbox]{width:22px;height:22px}
+  .seg{display:flex;gap:6px}
+  .seg button{flex:1;padding:9px 4px;border-radius:10px;border:1px solid #b9cbb9;background:#fff;font-size:14px;cursor:pointer;color:#223}
+  .seg button.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
   .eventsummary{padding:10px 14px 2px;font-weight:700;color:#28511f}
   .thumb{flex:none;width:46px;height:46px;border-radius:11px;object-fit:cover;background:#eef4ee}
   .searchwrap{padding:8px 12px 2px}
@@ -103,6 +118,7 @@
     #printArea .pmeal{font-weight:700;margin:10px 0 2px;page-break-after:avoid}
     #printArea ul{margin:2px 0 8px;padding-left:20px}
     #printArea li{margin:3px 0}
+    #printArea .pprep{white-space:pre-line;background:#f6f8f4;border-radius:8px;padding:8px 10px;margin:4px 0 10px}
     @page{size:A4;margin:15mm}
   }
 </style>
@@ -132,7 +148,6 @@
   <div class="flabel">Repas ou catégorie</div><div class="chipsrow" id="chipsMeals"></div>
   </div>
   <div class="eventsummary" id="eventSummary" style="display:none"></div>
-  <div class="mealtitle" id="mealTitleBox" style="display:none"><span>🍽️</span><input id="mealTitleInput" placeholder="Titre du repas, ex. Raclette" onchange="saveMealTitle(this.value)"></div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div class="flabel">Ajout rapide</div>
   <div class="quick">
@@ -140,9 +155,16 @@
     <select id="qRayon"></select>
     <button onclick="quickAdd()">+</button>
   </div>
+  <div class="partrow" id="partRow">
+    <button class="partbtn" id="pbEntree" title="Entrée" onclick="setCurPart('Entrée')">🥗</button>
+    <button class="partbtn" id="pbPlat" title="Plat" onclick="setCurPart('Plat')">🍽️</button>
+    <button class="partbtn" id="pbDessert" title="Dessert" onclick="setCurPart('Dessert')">🍰</button>
+    <span class="sub" id="partLabel">Partie : Plat</span>
+  </div>
   <div id="list"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recap()">Récap/orga des repas</button>
   <button class="extractbtn" onclick="extract()">Extraire la liste par rayon</button>
+  <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas</button>
 </div>
 <div id="msg"></div>
 
@@ -154,8 +176,28 @@
   <select id="editRayon"></select>
   <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
   <select id="editSlot"></select>
+  <div id="editPartWrap">
+    <div class="flabel" style="padding-left:0">Partie du repas</div>
+    <div class="seg">
+      <button type="button" id="sgEntree" onclick="setEditPart('Entrée')">🥗 Entrée</button>
+      <button type="button" id="sgPlat" onclick="setEditPart('Plat')">🍽️ Plat</button>
+      <button type="button" id="sgDessert" onclick="setEditPart('Dessert')">🍰 Dessert</button>
+    </div>
+  </div>
+  <div class="flabel" style="padding-left:0">Commentaire</div>
+  <input id="editComment" placeholder="Précision, quantité…">
   <button onclick="saveEdit()">Enregistrer</button>
   <button class="grey" onclick="closeEdit()">Fermer</button>
+</div></div>
+<div class="overlay" id="partOverlay" style="z-index:60" onclick="if(event.target===this)closePart()"><div class="sheet">
+  <h2 id="partTitle">🍽️ Plat</h2>
+  <div class="sub" id="partSub"></div>
+  <div class="flabel" style="padding-left:0">Nom du plat</div>
+  <input id="partNameInput" placeholder="Nom du plat…">
+  <div class="flabel" style="padding-left:0">Préparation</div>
+  <textarea id="partPrepInput" rows="6" placeholder="Les étapes de la recette, dans l'ordre…"></textarea>
+  <button onclick="savePart()">Enregistrer</button>
+  <button class="grey" onclick="closePart()">Annuler</button>
 </div></div>
 <div class="overlay" id="confirmOverlay"><div class="sheet">
   <h2>Supprimer cet article ?</h2>
@@ -260,6 +302,9 @@ function reload(){
 var MEALS=['Midi','Soir'],EVENT_CATS=['Petit déjeuner','Goûter','Dessert','Apéro','Boissons','Condiments','Hygiène','Divers','À classer'];
 var MEAL_ICONS={'Midi':'☀️','Soir':'🌙','Petit déjeuner':'🥐','Goûter':'🍪','Dessert':'🍰','Apéro':'🥨','Boissons':'🥤','Condiments':'🧂','Hygiène':'🧴','Divers':'📦','À classer':'📥'};
 var curDay='',curMeal='À classer',filtersOpen=true;
+var PARTS=['Entrée','Plat','Dessert'],PART_ICONS={'Entrée':'🥗','Plat':'🍽️','Dessert':'🍰'};
+var PART_BTN_IDS={'Entrée':'pbEntree','Plat':'pbPlat','Dessert':'pbDessert'},PART_SEG_IDS={'Entrée':'sgEntree','Plat':'sgPlat','Dessert':'sgDessert'};
+var curPart='Plat',editingPart=null,editItemPart='Plat';
 function foldFilters(){filtersOpen=!filtersOpen;render()}
 function isCatMeal(m){return EVENT_CATS.indexOf(m||curMeal)>-1}
 function eventDays(){var e=DATA&&DATA.event,out=[];if(!e||!e.dateDebut||!e.dateFin)return out;
@@ -271,7 +316,9 @@ function slotLabel(day,meal){return EVENT_CATS.indexOf(meal)>-1?meal:(fmtDay(day
 function todayIso_(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)}
 function defaultDay_(days){var t=todayIso_();if(days.indexOf(t)>-1)return t;for(var i=0;i<days.length;i++){if(days[i]>t)return days[i]}return days[days.length-1]}
 function defaultMeal_(){return new Date().getHours()<14?'Midi':'Soir'}
-function mealTitle(day,meal){var t=(DATA.mealTitles||[]).filter(function(x){return x.jour===day&&x.repas===meal})[0];return t?t.titre:''}
+function mealTitle(day,meal){return mealPart(day,meal,'Plat').titre}
+function mealPart(day,meal,part){var t=(DATA.mealTitles||[]).filter(function(x){return x.jour===day&&x.repas===meal&&(x.partie||'Plat')===part})[0];return t?{titre:t.titre||'',preparation:t.preparation||''}:{titre:'',preparation:''}}
+function setCurPart(p){curPart=p;PARTS.forEach(function(x){var b=document.getElementById(PART_BTN_IDS[x]);if(b)b.className='partbtn'+(x===p?' on':'')});var l=document.getElementById('partLabel');if(l)l.textContent='Partie : '+p}
 function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render();checkSync()}
 function pickMeal(m){curMeal=m;render();checkSync()}
 
@@ -281,8 +328,8 @@ function recapSections(){
  days.forEach(function(iso){
   var meals=MEALS.map(function(m){
    var list=items.filter(function(it){return it.jour===iso&&it.repas===m});
-   var t=mealTitle(iso,m);
-   return {key:iso+'|'+m,jour:iso,repas:m,isMeal:true,dayLabel:fmtDay(iso).j+' '+fmtDay(iso).s,title:MEAL_ICONS[m]+' '+m+(t?' — '+t:''),items:list};
+   var t=mealTitle(iso,m),te=mealPart(iso,m,'Entrée').titre,td=mealPart(iso,m,'Dessert').titre;
+   return {key:iso+'|'+m,jour:iso,repas:m,isMeal:true,dayLabel:fmtDay(iso).j+' '+fmtDay(iso).s,title:MEAL_ICONS[m]+' '+m+(te?' · 🥗 '+te:'')+(t?' — '+t:'')+(td?' · 🍰 '+td:''),items:list};
   });
   sections.push({day:fmtDay(iso).j+' '+fmtDay(iso).s,meals:meals});
  });
@@ -294,7 +341,7 @@ function recapSections(){
  if(cats.length)sections.push({day:'Catégories',meals:cats,cats:true});
  return sections;
 }
-function recapItemLi(it){return '<li>'+esc(it.quantite)+' × '+esc(it.name)+(it.achete?' ✓':'')+'</li>'}
+function recapItemLi(it){return '<li>'+esc(it.quantite)+' × '+esc(it.name)+(it.commentaire?' <i>('+esc(it.commentaire)+')</i>':'')+(it.achete?' ✓':'')+'</li>'}
 function renderRecap(){
  var sections=recapSections(),html='';
  if(sections.some(function(sec){return !sec.cats}))html+='<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 vide les ingrédients du repas, avec confirmation, le titre reste.</div>';
@@ -347,11 +394,10 @@ function doSwapMeal(jour,repas){
   if(it.jour===a.jour&&it.repas===a.repas){it.jour=b.jour;it.repas=b.repas}
   else if(it.jour===b.jour&&it.repas===b.repas){it.jour=a.jour;it.repas=a.repas}
  });
- var ta=(DATA.mealTitles||[]).filter(function(x){return x.jour===a.jour&&x.repas===a.repas})[0];
- var tb=(DATA.mealTitles||[]).filter(function(x){return x.jour===b.jour&&x.repas===b.repas})[0];
- if(ta&&tb){var tmp=ta.titre;ta.titre=tb.titre;tb.titre=tmp}
- else if(ta){ta.jour=b.jour;ta.repas=b.repas}
- else if(tb){tb.jour=a.jour;tb.repas=a.repas}
+ (DATA.mealTitles||[]).forEach(function(x){
+  if(x.jour===a.jour&&x.repas===a.repas){x.jour=b.jour;x.repas=b.repas}
+  else if(x.jour===b.jour&&x.repas===b.repas){x.jour=a.jour;x.repas=a.repas}
+ });
  render();renderRecap();
  enqueue('swapmeal-'+Date.now(),function(runner){runner.guestSwapMeals(CODE,PRENOM,a.jour,a.repas,b.jour,b.repas)},
   function(){restoreMeals(snap)},'Erreur serveur : échange annulé.',function(res){if(res&&res.items){applyConfig(res);DATA=res;}render();renderRecap()});
@@ -453,14 +499,42 @@ function printRecap(full){
  document.getElementById('printArea').innerHTML=html;
  setTimeout(function(){window.print()},50);
 }
-function saveMealTitle(v){
+function printMeal(){
+ var e=DATA.event;if(!e||isCatMeal())return;
+ var items=DATA.items.filter(function(it){return it.jour===curDay&&it.repas===curMeal});
+ var html='<h1>'+esc(e.name)+'</h1><div class="psub">'+esc(slotLabel(curDay,curMeal))+' — menu et recettes</div>';
+ PARTS.forEach(function(p){
+  var t=mealPart(curDay,curMeal,p);
+  var sub=items.filter(function(it){return (it.partie||'Plat')===p});
+  if(!t.titre&&!sub.length&&!t.preparation)return;
+  html+='<div class="pday">'+PART_ICONS[p]+' '+p+(t.titre?' — '+esc(t.titre):'')+'</div>';
+  if(sub.length)html+='<ul>'+sub.map(recapItemLi).join('')+'</ul>';
+  if(t.preparation)html+='<div class="pprep">'+esc(t.preparation)+'</div>';
+ });
+ document.getElementById('printArea').innerHTML=html;
+ setTimeout(function(){window.print()},50);
+}
+function openPart(part){
   if(isCatMeal())return;
-  v=v.trim();var day=curDay,meal=curMeal;
-  DATA.mealTitles=(DATA.mealTitles||[]).filter(function(x){return !(x.jour===day&&x.repas===meal)});
-  if(v)DATA.mealTitles.push({jour:day,repas:meal,titre:v});
+  editingPart=part;var t=mealPart(curDay,curMeal,part);
+  document.getElementById('partTitle').textContent=PART_ICONS[part]+' '+part;
+  document.getElementById('partSub').textContent=slotLabel(curDay,curMeal);
+  document.getElementById('partNameInput').value=t.titre;
+  document.getElementById('partPrepInput').value=t.preparation;
+  document.getElementById('partOverlay').style.display='flex';
+}
+function closePart(){document.getElementById('partOverlay').style.display='none';editingPart=null}
+function savePart(){
+  if(!editingPart)return;
+  var part=editingPart,day=curDay,meal=curMeal;
+  var titre=document.getElementById('partNameInput').value.trim();
+  var prep=document.getElementById('partPrepInput').value;
+  closePart();
+  DATA.mealTitles=(DATA.mealTitles||[]).filter(function(x){return !(x.jour===day&&x.repas===meal&&(x.partie||'Plat')===part)});
+  if(titre||prep)DATA.mealTitles.push({jour:day,repas:meal,titre:titre,partie:part,preparation:prep});
   render();
-  enqueue('mealtitle-'+day+'-'+meal,function(runner){runner.guestSetMealTitle(CODE,PRENOM,day,meal,v)},
-    function(){reload()},'Erreur serveur : titre annulé, liste rechargée.',
+  enqueue('mealtitle-'+day+'-'+meal+'-'+part,function(runner){runner.guestSetMealTitle(CODE,PRENOM,day,meal,titre,part,prep)},
+    function(){reload()},'Erreur serveur : modification annulée, liste rechargée.',
     function(d){if(d&&d.items){applyConfig(d);DATA=d;}render()});
 }
 function recap(){_recapOpen={};renderRecap();document.getElementById('recapOverlay').style.display='flex'}
@@ -486,10 +560,8 @@ function render(){
   var summary=document.getElementById('eventSummary');
   summary.style.display=filtersOpen?'none':'';
   summary.textContent=DATA.event.name+' · '+slotLabel(curDay,curMeal)+(!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+mealTitle(curDay,curMeal):'');
-  var tb=document.getElementById('mealTitleBox');
-  tb.style.display=isCatMeal()?'none':'flex';
-  if(!isCatMeal()&&document.activeElement!==document.getElementById('mealTitleInput'))
-    document.getElementById('mealTitleInput').value=mealTitle(curDay,curMeal);
+  document.getElementById('partRow').style.display=isCatMeal()?'none':'flex';
+  document.getElementById('printMealBtn').style.display=isCatMeal()?'none':'';
   document.getElementById('qName').placeholder='Ajouter dans '+slotLabel(curDay,curMeal)+'…';
   var q=(document.getElementById('evSearch').value||'').trim().toLowerCase();
   var visible=q?DATA.items.filter(function(it){return it.name.toLowerCase().indexOf(q)>-1})
@@ -497,22 +569,34 @@ function render(){
   var html=q?'<div class="rayonhead">🔎 '+visible.length+' résultat(s) dans l\'événement</div>'
     :'<div class="rayonhead slothead"><span>'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+
     (!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+esc(mealTitle(curDay,curMeal)):'')+'</span><button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
-  DATA.themes.forEach(function(rayon){
-    var sub=visible.filter(function(it){return it.rayon===rayon});
-    if(!sub.length)return;
-    html+='<div class="rayonhead">'+(RAYON_ICONS[rayon]||'')+' '+esc(rayon)+'</div>'+sub.map(function(it){
-      var nameHtml=editingNameRow===it.row
-        ?'<input class="nameInput" id="nameInput" value="'+esc(it.name)+'" onblur="saveName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingNameRow=null;render()}">'
-        :'<div class="name" title="Toucher pour renommer" style="'+(it.achete?'text-decoration:line-through;color:#8a9a8a':'')+'" onclick="editName('+it.row+')">'+esc(it.name)+'</div>'+
-         (q?'<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+'</div>':'');
-      return '<div class="item'+(_newKeys[it.row]?' newitem':'')+'"><input type="checkbox" '+(it.achete?'checked':'')+' onchange="toggleItem('+it.row+',this.checked)">'+
-        (it.image?'<img class="thumb" loading="lazy" src="'+esc(it.image)+'" alt="">':'')+
-        '<div class="grow">'+nameHtml+'</div>'+
-        '<span class="hstep"><button aria-label="Diminuer" onclick="setQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
-        '<button class="editbtn" title="Modifier" onclick="openEdit('+it.row+')">✎</button>'+
-        '<button class="delbtn" title="Supprimer" onclick="askDelete('+it.row+')">🗑</button></div>';
-    }).join('');
-  });
+  function itemRowHtml(it){
+    var nameHtml=editingNameRow===it.row
+      ?'<input class="nameInput" id="nameInput" value="'+esc(it.name)+'" onblur="saveName('+it.row+')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){editingNameRow=null;render()}">'
+      :'<div class="name" title="Toucher pour renommer" style="'+(it.achete?'text-decoration:line-through;color:#8a9a8a':'')+'" onclick="editName('+it.row+')">'+esc(it.name)+'</div>'+
+       (q?'<div class="sub">'+esc(slotLabel(it.jour,it.repas||'À classer'))+'</div>':'')+
+       (it.commentaire?'<div class="cmt">'+esc(it.commentaire)+'</div>':'');
+    return '<div class="item'+(_newKeys[it.row]?' newitem':'')+'"><input type="checkbox" '+(it.achete?'checked':'')+' onchange="toggleItem('+it.row+',this.checked)">'+
+      (it.image?'<img class="thumb" loading="lazy" src="'+esc(it.image)+'" alt="">':'')+
+      '<div class="grow">'+nameHtml+'</div>'+
+      '<span class="hstep"><button aria-label="Diminuer" onclick="setQty('+it.row+','+(it.quantite-1)+')">−</button><span class="n">'+it.quantite+'</span><button aria-label="Augmenter" onclick="setQty('+it.row+','+(it.quantite+1)+')">+</button></span>'+
+      '<button class="editbtn" title="Modifier" onclick="openEdit('+it.row+')">✎</button>'+
+      '<button class="delbtn" title="Supprimer" onclick="askDelete('+it.row+')">🗑</button></div>';
+  }
+  if(!q&&!isCatMeal()){
+    PARTS.forEach(function(p){
+      var t=mealPart(curDay,curMeal,p);
+      var sub=visible.filter(function(it){return (it.partie||'Plat')===p})
+        .sort(function(a,b){return String(a.rayon).localeCompare(b.rayon)||String(a.name).localeCompare(b.name)});
+      html+='<div class="parthead" onclick="openPart(\''+p+'\')"><span class="pn">'+PART_ICONS[p]+' '+p+'</span><span class="pt'+(t.titre?'':' empty')+'">'+(t.titre?esc(t.titre):'— toucher pour nommer')+'</span><span class="pe">✎</span></div>'
+        +sub.map(itemRowHtml).join('');
+    });
+  }else{
+    DATA.themes.forEach(function(rayon){
+      var sub=visible.filter(function(it){return it.rayon===rayon});
+      if(!sub.length)return;
+      html+='<div class="rayonhead">'+(RAYON_ICONS[rayon]||'')+' '+esc(rayon)+'</div>'+sub.map(itemRowHtml).join('');
+    });
+  }
   document.getElementById('list').innerHTML=html+(visible.length?'':'<div class="count">Rien ici : ajoute un article ci-dessus.</div>');
   if(editingNameRow!==null){var inp=document.getElementById('nameInput');if(inp){inp.focus();inp.select()}}
 }
@@ -525,10 +609,11 @@ function quickAdd(){
   if(!v)return;
   var rayon=document.getElementById('qRayon').value;
   inp.value='';inp.focus();
-  if(DATA.items.some(function(it){return it.name.toLowerCase()===v.toLowerCase()&&it.rayon===rayon&&it.repas===curMeal&&(isCatMeal()||it.jour===curDay)}))return;
-  var it={row:_tempRow--,name:v,rayon:rayon,quantite:1,achete:false,ajoutePar:PRENOM,jour:isCatMeal()?'':curDay,repas:curMeal,image:''};
+  var partie=isCatMeal()?'':curPart;
+  if(DATA.items.some(function(it){return it.name.toLowerCase()===v.toLowerCase()&&it.rayon===rayon&&it.repas===curMeal&&(isCatMeal()||it.jour===curDay)&&(isCatMeal()||(it.partie||'Plat')===partie)}))return;
+  var it={row:_tempRow--,name:v,rayon:rayon,quantite:1,achete:false,ajoutePar:PRENOM,jour:isCatMeal()?'':curDay,repas:curMeal,image:'',partie:partie,commentaire:''};
   DATA.items.push(it);render();document.getElementById('qName').focus();
-  enqueue('add-'+it.row,function(runner){runner.guestAdd(CODE,PRENOM,v,rayon,it.jour,it.repas)},
+  enqueue('add-'+it.row,function(runner){runner.guestAdd(CODE,PRENOM,v,rayon,it.jour,it.repas,partie)},
     function(){DATA.items=DATA.items.filter(function(x){return x!==it})},
     'Erreur serveur : « '+v+' » n’a pas pu être ajouté, il a été retiré.',
     function(d){onData(d)});
@@ -557,11 +642,15 @@ function saveName(row){
       function(){it.name=old},'Erreur serveur : renommage annulé.');
   }else render();
 }
+function setEditPart(p){editItemPart=p;PARTS.forEach(function(x){var b=document.getElementById(PART_SEG_IDS[x]);if(b)b.className=x===p?'on':''})}
 function openEdit(row){
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
   editingRow=row;editRayon=it.rayon;
   document.getElementById('editTitle').textContent="Modifier l'article"+(it.ajoutePar?' - ajouté par '+it.ajoutePar:'');
   document.getElementById('editName').value=it.name;
+  document.getElementById('editComment').value=it.commentaire||'';
+  document.getElementById('editPartWrap').style.display=MEALS.indexOf(it.repas)>-1?'':'none';
+  setEditPart(it.partie||'Plat');
   fillEditSelects(it);
   document.getElementById('editOverlay').style.display='flex';
 }
@@ -590,7 +679,7 @@ function applyEdit(fields){
   if(v)fields.name=v;
   var row=editingRow;closeEdit();
   var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
-  var old={name:it.name,rayon:it.rayon,jour:it.jour,repas:it.repas};
+  var old={name:it.name,rayon:it.rayon,jour:it.jour,repas:it.repas,partie:it.partie,commentaire:it.commentaire};
   Object.keys(fields).forEach(function(k){it[k]=fields[k]});
   render();
   enqueue('edit-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,fields)},
@@ -602,7 +691,7 @@ function saveEdit(){
   var v=document.getElementById('editName').value.trim();
   if(!v){msg('Nom de l’article manquant');return}
   var slot=(document.getElementById('editSlot').value||'').split('|');
-  applyEdit({name:v,rayon:document.getElementById('editRayon').value,jour:slot[0]||'',repas:slot[1]||''});
+  applyEdit({name:v,rayon:document.getElementById('editRayon').value,jour:slot[0]||'',repas:slot[1]||'',partie:editItemPart,commentaire:document.getElementById('editComment').value});
 }
 function askDelete(row){
   if(!deleteTapOk_())return;

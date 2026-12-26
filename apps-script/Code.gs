@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 68;
+var APP_VERSION = 69;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -571,6 +571,8 @@ function eventsSheet_() { return ss_().getSheetByName('Événements'); }
 function itemsSheet_() { return ss_().getSheetByName('Articles événements'); }
 function titlesSheet_() { return ss_().getSheetByName('Titres repas'); }
 function validSlot_(slot) { return MEALS.concat(eventCats_()).indexOf(slot) > -1 ? slot : 'À classer'; }
+var PARTS = ['Entrée', 'Plat', 'Dessert'];
+function validPart_(p) { return PARTS.indexOf(p) > -1 ? p : ''; }
 function validDay_(day) { return /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? String(day) : ''; }
 function fmtDay_(v) { return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'yyyy-MM-dd') : validDay_(v); }
 function norm_(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
@@ -609,26 +611,28 @@ function publicEvent_(e) {
 }
 function readItemsRaw_() {
   var sh = itemsSheet_();
-  var vals = sh.getRange(2, 1, sh.getMaxRows() - 1, 10).getValues();
+  var vals = sh.getRange(2, 1, sh.getMaxRows() - 1, 12).getValues();
   var out = [];
   for (var i = 0; i < vals.length; i++) {
     if (!vals[i][0] || !vals[i][1]) continue;
     out.push({ row: i + 2, eventId: String(vals[i][0]), name: vals[i][1], rayon: vals[i][2],
       quantite: Number(vals[i][3]) || 1, achete: vals[i][4] === true,
       ajoutePar: vals[i][5], modifiePar: vals[i][6], jour: fmtDay_(vals[i][7]),
-      repas: validSlot_(vals[i][8]), image: vals[i][9] || '' });
+      repas: validSlot_(vals[i][8]), image: vals[i][9] || '',
+      partie: validPart_(vals[i][10]), commentaire: vals[i][11] || '' });
   }
   return out;
 }
 function readTitlesRaw_() {
   var sh = titlesSheet_();
   if (!sh) return [];
-  var vals = sh.getRange(2, 1, sh.getMaxRows() - 1, 4).getValues();
+  var vals = sh.getRange(2, 1, sh.getMaxRows() - 1, 6).getValues();
   var out = [];
   for (var i = 0; i < vals.length; i++) {
-    if (!vals[i][0] || !vals[i][3]) continue;
+    if (!vals[i][0] || (!vals[i][3] && !vals[i][5])) continue;
     out.push({ row: i + 2, eventId: String(vals[i][0]), jour: fmtDay_(vals[i][1]),
-      repas: vals[i][2], titre: vals[i][3] });
+      repas: vals[i][2], titre: vals[i][3] || '', partie: validPart_(vals[i][4]) || 'Plat',
+      preparation: vals[i][5] || '' });
   }
   return out;
 }
@@ -650,22 +654,26 @@ function findEvent_(id) {
   for (var i = 0; i < evs.length; i++) if (evs[i].id === String(id)) return evs[i];
   throw new Error('Événement introuvable');
 }
-function appendItem_(eventId, name, rayon, quantite, achete, ajoutePar, modifiePar, jour, repas, image) {
+function appendItem_(eventId, name, rayon, quantite, achete, ajoutePar, modifiePar, jour, repas, image, partie, commentaire) {
   var sh = itemsSheet_();
+  if (sh.getRange(1, 11).getValue() === '') sh.getRange(1, 11, 1, 2).setValues([['Partie', 'Commentaire']]);
   var row = nextRow_(sh);
   repas = validSlot_(repas);
-  sh.getRange(row, 1, 1, 10).setValues([[eventId, name, validRayon_(rayon),
+  sh.getRange(row, 1, 1, 12).setValues([[eventId, name, validRayon_(rayon),
     Math.max(1, Math.round(Number(quantite) || 1)), achete === true, ajoutePar || '', modifiePar || '',
-    MEALS.indexOf(repas) > -1 ? validDay_(jour) : '', repas, image || '']]);
+    MEALS.indexOf(repas) > -1 ? validDay_(jour) : '', repas, image || '',
+    MEALS.indexOf(repas) > -1 ? (validPart_(partie) || 'Plat') : '', String(commentaire || '')]]);
   formatItemRow_(sh, row);
   return row;
 }
-function itemExists_(items, eventId, name, rayon, jour, repas) {
+function itemExists_(items, eventId, name, rayon, jour, repas, partie) {
   for (var i = 0; i < items.length; i++) {
     if (items[i].eventId === String(eventId) && norm_(items[i].name) === norm_(name) &&
         items[i].rayon === validRayon_(rayon) &&
         (repas === undefined || (items[i].repas === validSlot_(repas) &&
-          (items[i].jour || '') === (MEALS.indexOf(validSlot_(repas)) > -1 ? validDay_(jour) : '')))) return true;
+          (items[i].jour || '') === (MEALS.indexOf(validSlot_(repas)) > -1 ? validDay_(jour) : '') &&
+          (partie === undefined || MEALS.indexOf(validSlot_(repas)) < 0 ||
+            (items[i].partie || 'Plat') === (validPart_(partie) || 'Plat'))))) return true;
   }
   return false;
 }
@@ -704,13 +712,13 @@ function duplicateEvent(id) {
     var items = readItemsRaw_();
     items.forEach(function(it) {
       if (it.eventId === src.id) {
-        appendItem_(newId, it.name, it.rayon, it.quantite, false, who_(email), '', it.jour, it.repas, it.image);
+        appendItem_(newId, it.name, it.rayon, it.quantite, false, who_(email), '', it.jour, it.repas, it.image, it.partie, it.commentaire);
       }
     });
     readTitlesRaw_().forEach(function(t) {
       if (t.eventId !== src.id) return;
       var tsh = titlesSheet_(); var trow = nextRow_(tsh);
-      tsh.getRange(trow, 1, 1, 4).setValues([[newId, t.jour, t.repas, t.titre]]);
+      tsh.getRange(trow, 1, 1, 6).setValues([[newId, t.jour, t.repas, t.titre, t.partie, t.preparation]]);
     });
     return publicEvent_(findEvent_(newId));
   });
@@ -735,28 +743,30 @@ function setEventDates(id, debut, fin) {
     return publicEvent_(findEvent_(id));
   });
 }
-function setMealTitle_(e, jour, repas, titre) {
+function setMealTitle_(e, jour, repas, titre, partie, preparation) {
   jour = validDay_(jour); titre = String(titre || '').trim();
+  partie = validPart_(partie) || 'Plat'; preparation = String(preparation || '');
   if (!jour || MEALS.indexOf(repas) < 0) throw new Error('Jour ou repas invalide');
   if (!e.dateDebut || jour < e.dateDebut || jour > e.dateFin) throw new Error('Repas hors des dates de l’événement');
   return withLock_(function() {
     var tsh = titlesSheet_();
+    if (tsh.getRange(1, 5).getValue() === '') tsh.getRange(1, 5, 1, 2).setValues([['Partie', 'Préparation']]);
     var found = readTitlesRaw_().filter(function(t) {
-      return t.eventId === e.id && t.jour === jour && t.repas === repas; })[0];
-    if (!titre) { if (found) tsh.deleteRow(found.row); return true; }
-    if (found) tsh.getRange(found.row, 4).setValue(titre);
+      return t.eventId === e.id && t.jour === jour && t.repas === repas && t.partie === partie; })[0];
+    if (!titre && !preparation) { if (found) tsh.deleteRow(found.row); return true; }
+    if (found) tsh.getRange(found.row, 4, 1, 3).setValues([[titre, partie, preparation]]);
     else {
       var row = nextRow_(tsh);
-      tsh.getRange(row, 1, 1, 4).setValues([[e.id, jour, repas, titre]]);
+      tsh.getRange(row, 1, 1, 6).setValues([[e.id, jour, repas, titre, partie, preparation]]);
       tsh.getRange(row, 3).setDataValidation(list_(MEALS));
       tsh.getRange(row, 2).setNumberFormat('dd/mm/yyyy');
     }
     return true;
   });
 }
-function setMealTitle(eventId, jour, repas, titre) {
+function setMealTitle(eventId, jour, repas, titre, partie, preparation) {
   checkUser_();
-  return setMealTitle_(findEvent_(eventId), jour, repas, titre);
+  return setMealTitle_(findEvent_(eventId), jour, repas, titre, partie, preparation);
 }
 function validMealSlot_(e, jour, repas) {
   jour = validDay_(jour);
@@ -779,17 +789,11 @@ function swapMeals_(e, aJour, aRepas, bJour, bRepas, auteur) {
     formatItemRow_(ish, it.row);
   });
   var titles = readTitlesRaw_().filter(function(t) { return t.eventId === e.id; });
-  var ta = titles.filter(function(t) { return t.jour === a.jour && t.repas === a.repas; })[0];
-  var tb = titles.filter(function(t) { return t.jour === b.jour && t.repas === b.repas; })[0];
   var tsh = titlesSheet_();
-  if (ta && tb) {
-    tsh.getRange(ta.row, 4).setValue(tb.titre);
-    tsh.getRange(tb.row, 4).setValue(ta.titre);
-  } else if (ta) {
-    tsh.getRange(ta.row, 2, 1, 2).setValues([[b.jour, b.repas]]);
-  } else if (tb) {
-    tsh.getRange(tb.row, 2, 1, 2).setValues([[a.jour, a.repas]]);
-  }
+  titles.forEach(function(t) {
+    if (t.jour === a.jour && t.repas === a.repas) tsh.getRange(t.row, 2, 1, 2).setValues([[b.jour, b.repas]]);
+    else if (t.jour === b.jour && t.repas === b.repas) tsh.getRange(t.row, 2, 1, 2).setValues([[a.jour, a.repas]]);
+  });
   return true;
 }
 function clearMeal_(e, jour, repas) {
@@ -826,21 +830,21 @@ function deleteEvent(id) {
     return true;
   });
 }
-function addEventItem(eventId, name, rayon, jour, repas) {
+function addEventItem(eventId, name, rayon, jour, repas, partie) {
   var email = checkUser_();
   name = String(name || '').trim();
   if (!name) throw new Error('Nom de l’article manquant');
   return withLock_(function() {
     var e = findEvent_(eventId);
-    if (itemExists_(readItemsRaw_(), e.id, name, rayon, jour, repas)) return { added: false };
-    var row = appendItem_(e.id, name, rayon, 1, false, who_(email), '', jour, repas, '');
+    if (itemExists_(readItemsRaw_(), e.id, name, rayon, jour, repas, partie)) return { added: false };
+    var row = appendItem_(e.id, name, rayon, 1, false, who_(email), '', jour, repas, '', partie, '');
     return { added: true, row: row };
   });
 }
 function updateEventItemFields_(row, fields, auteur) {
   if (!row || row < 2) throw new Error('Ligne invalide');
   var sh = itemsSheet_();
-  var vals = sh.getRange(row, 1, 1, 10).getValues()[0];
+  var vals = sh.getRange(row, 1, 1, 12).getValues()[0];
   if (!vals[0] || !vals[1]) throw new Error('Article introuvable');
   if (fields.name !== undefined) {
     var n = String(fields.name || '').trim();
@@ -854,8 +858,10 @@ function updateEventItemFields_(row, fields, auteur) {
   if (fields.jour !== undefined) vals[7] = validDay_(fields.jour);
   if (MEALS.indexOf(vals[8]) < 0) vals[7] = '';
   if (fields.image !== undefined) vals[9] = fields.image || '';
+  if (fields.partie !== undefined) vals[10] = MEALS.indexOf(vals[8]) > -1 ? (validPart_(fields.partie) || 'Plat') : '';
+  if (fields.commentaire !== undefined) vals[11] = String(fields.commentaire || '');
   vals[6] = auteur;
-  sh.getRange(row, 1, 1, 10).setValues([vals]);
+  sh.getRange(row, 1, 1, 12).setValues([vals]);
   formatItemRow_(sh, row);
   return { row: row, eventId: String(vals[0]) };
 }
@@ -995,7 +1001,7 @@ function guestData_(e) {
 function guestGet(code) {
   return guestData_(resolveGuestEvent_(code));
 }
-function guestAdd(code, prenom, name, rayon, jour, repas) {
+function guestAdd(code, prenom, name, rayon, jour, repas, partie) {
   prenom = requirePrenom_(prenom);
   name = String(name || '').trim();
   if (!name) throw new Error('Nom de l’article manquant');
@@ -1004,8 +1010,8 @@ function guestAdd(code, prenom, name, rayon, jour, repas) {
     repas = validSlot_(repas);
     if (MEALS.indexOf(repas) > -1 &&
         (!e.dateDebut || !validDay_(jour) || jour < e.dateDebut || jour > e.dateFin)) repas = 'À classer';
-    if (!itemExists_(readItemsRaw_(), e.id, name, rayon, jour, repas)) {
-      appendItem_(e.id, name, rayon, 1, false, prenom, '', jour, repas, '');
+    if (!itemExists_(readItemsRaw_(), e.id, name, rayon, jour, repas, partie)) {
+      appendItem_(e.id, name, rayon, 1, false, prenom, '', jour, repas, '', partie, '');
     }
     return guestData_(e);
   });
@@ -1070,9 +1076,9 @@ function importImagesZip() {
   return out;
 }
 
-function guestSetMealTitle(code, prenom, jour, repas, titre) {
+function guestSetMealTitle(code, prenom, jour, repas, titre, partie, preparation) {
   requirePrenom_(prenom);
   var e = resolveGuestEvent_(code);
-  setMealTitle_(e, jour, repas, titre);
+  setMealTitle_(e, jour, repas, titre, partie, preparation);
   return guestData_(e);
 }
