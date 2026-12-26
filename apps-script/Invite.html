@@ -70,6 +70,21 @@
   .sheet .recaphead{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border:0;background:#f4f7f4;cursor:pointer;text-align:left;font-size:15px;margin-top:0;color:#1c2b1c}
   .recaphead .count{color:#5a6b5a;font-size:13px;flex:none;font-weight:400}
   .recaphead .chev{color:#28511f;font-weight:700;flex:none}
+  .overlay.top{align-items:flex-start;padding:10px 8px 0}
+  .overlay.top .sheet{border-radius:18px;max-height:100%}
+  .rayonhead.slothead{display:flex;align-items:center;gap:8px}
+  .findbtn{margin-left:auto;flex:none;width:38px;height:38px;padding:0;border:1px solid #b9cbb9;border-radius:50%;background:#fff;font-size:17px;line-height:1;cursor:pointer}
+  .sheet .findhead{display:flex;align-items:flex-start;gap:8px}
+  .sheet .findhead h2{flex:1;margin:0}
+  .sheet button.xbtn{flex:none;width:36px;height:36px;margin:0;padding:0;border-radius:50%;background:#eef4ee;color:#5a6b5a;font-size:16px}
+  .findstatus{color:#28511f;font-size:13px;font-weight:600;min-height:18px;margin:6px 0 2px}
+  .findbox{display:flex;align-items:center;gap:8px;border:1px solid #b9cbb9;border-radius:12px;padding:4px 10px;background:#fff}
+  .findbox input{flex:1;min-width:0;border:0;padding:8px 0;font-size:15px;outline:none;background:transparent}
+  .sheet button.findclear{flex:none;width:30px;height:30px;margin:0;padding:0;border-radius:50%;background:#eef4ee;color:#5a6b5a;font-size:14px;display:none}
+  .findsec{margin-top:8px;background:#f4f7f4;border:1px solid #d7e4d7;border-radius:12px;overflow:hidden}
+  .sheet button.finditem{display:flex;justify-content:space-between;align-items:baseline;gap:8px;width:100%;padding:11px 14px;border:0;border-top:1px solid #e3ece3;background:#fff;cursor:pointer;text-align:left;font-size:15px;margin-top:0;color:#1c2b1c;font-weight:400}
+  .finditem .q{color:#5a6b5a;font-size:13px;white-space:nowrap}
+  .finditem .plus{color:#28511f;font-weight:800}
   .recapbody{padding:0 14px 12px}.recapbody ul{margin:0;padding-left:18px}.recapbody li{margin:3px 0}
   .recaplegend{color:#5a6b5a;font-size:13px;line-height:1.5;margin:2px 2px 8px}
   .recaprow{display:flex;align-items:stretch}
@@ -164,6 +179,12 @@
   <button class="danger" onclick="confirmClearMeal()">Vider les ingrédients</button>
   <button class="grey" onclick="closeClearMeal()">Annuler</button>
 </div></div>
+<div class="overlay top" id="findOverlay" style="z-index:60" onclick="if(event.target===this)closeFindItem()"><div class="sheet">
+  <div class="findhead"><h2 id="findTitle">Ajouter un article</h2><button class="xbtn" title="Fermer" onclick="closeFindItem()">✕</button></div>
+  <div class="findstatus" id="findStatus"></div>
+  <div class="findbox"><span>🔍</span><input id="findQuery" placeholder="Chercher un article…" oninput="onFindQuery()" onfocus="setTimeout(fitFindOverlay_,300)"><button class="findclear" id="findClear" title="Effacer la recherche" onclick="clearFindQuery()">✕</button></div>
+  <div id="findList"></div>
+</div></div>
 <div class="overlay" id="extractOverlay"><div class="sheet">
   <h2>Liste par rayon</h2>
   <textarea id="extractText" rows="14" readonly></textarea>
@@ -245,6 +266,8 @@ function eventDays(){var e=DATA&&DATA.event,out=[];if(!e||!e.dateDebut||!e.dateF
 function fmtDay(iso){var d=new Date(iso+'T12:00:00');
  return {j:['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'][d.getDay()],s:d.getDate()+' '+['janv','févr','mars','avr','mai','juin','juil','août','sept','oct','nov','déc'][d.getMonth()]}}
 function slotLabel(day,meal){return EVENT_CATS.indexOf(meal)>-1?meal:(fmtDay(day).j+' '+fmtDay(day).s+' '+meal.toLowerCase())}
+function todayIso_(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)}
+function defaultDay_(days){var t=todayIso_();if(days.indexOf(t)>-1)return t;for(var i=0;i<days.length;i++){if(days[i]>t)return days[i]}return days[days.length-1]}
 function mealTitle(day,meal){var t=(DATA.mealTitles||[]).filter(function(x){return x.jour===day&&x.repas===meal})[0];return t?t.titre:''}
 function pickDay(iso){curDay=iso;if(isCatMeal())curMeal='Soir';render();checkSync()}
 function pickMeal(m){curMeal=m;render();checkSync()}
@@ -349,6 +372,70 @@ function confirmClearMeal(){
  enqueue('clearmeal-'+Date.now(),function(runner){runner.guestClearMeal(CODE,PRENOM,slot.jour,slot.repas)},
   function(){restoreMeals(snap)},'Erreur serveur : vidage annulé.',function(res){if(res&&res.items){applyConfig(res);DATA=res;}render();renderRecap()});
 }
+var _findOpen={};
+function findNorm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
+function findSections(){
+  var items=DATA.items,secs=[];
+  var ac=items.filter(function(it){return it.repas==='À classer'});
+  if(curMeal!=='À classer'&&ac.length)secs.push({key:'aclasse',label:'📥 À classer',items:ac});
+  eventDays().forEach(function(iso){MEALS.forEach(function(m){
+    if(iso===curDay&&m===curMeal)return;
+    var list=items.filter(function(it){return it.jour===iso&&it.repas===m});
+    if(list.length)secs.push({key:iso+'|'+m,label:fmtDay(iso).j+' '+fmtDay(iso).s+' · '+MEAL_ICONS[m]+' '+m+(mealTitle(iso,m)?' — '+mealTitle(iso,m):''),items:list});
+  })});
+  EVENT_CATS.forEach(function(c){
+    if(c==='À classer'||c===curMeal)return;
+    var list=items.filter(function(it){return it.repas===c});
+    if(list.length)secs.push({key:'cat|'+c,label:MEAL_ICONS[c]+' '+c,items:list});
+  });
+  return secs;
+}
+function fitFindOverlay_(){
+  var ov=document.getElementById('findOverlay');
+  if(!ov||ov.style.display!=='flex')return;
+  if(window.visualViewport){ov.style.height=window.visualViewport.height+'px';ov.style.top=window.visualViewport.offsetTop+'px'}
+}
+if(window.visualViewport){window.visualViewport.addEventListener('resize',fitFindOverlay_);window.visualViewport.addEventListener('scroll',fitFindOverlay_)}
+function openFindItem(){
+  if(!DATA||!DATA.event)return;
+  document.getElementById('findTitle').textContent='Ajouter à : '+slotLabel(curDay,curMeal)+(!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+mealTitle(curDay,curMeal):'');
+  document.getElementById('findStatus').textContent='';
+  var inp=document.getElementById('findQuery');inp.value='';
+  document.getElementById('findClear').style.display='none';
+  _findOpen={aclasse:true};
+  renderFindList();
+  document.getElementById('findOverlay').style.display='flex';
+  fitFindOverlay_();
+}
+function closeFindItem(){var ov=document.getElementById('findOverlay');ov.style.display='none';ov.style.height='';ov.style.top=''}
+function onFindQuery(){var v=document.getElementById('findQuery').value;document.getElementById('findClear').style.display=v?'block':'none';renderFindList()}
+function clearFindQuery(){var inp=document.getElementById('findQuery');inp.value='';document.getElementById('findClear').style.display='none';renderFindList();inp.focus()}
+function toggleFindSec(key){_findOpen[key]=!_findOpen[key];renderFindList()}
+function renderFindList(){
+  var q=findNorm((document.getElementById('findQuery').value||'').trim());
+  var html='',any=false;
+  findSections().forEach(function(sec){
+    var its=sec.items.filter(function(it){return !q||findNorm(it.name).indexOf(q)>-1});
+    if(!its.length)return;any=true;
+    var open=q?true:!!_findOpen[sec.key];
+    html+='<div class="findsec"><button class="recaphead" onclick="toggleFindSec(\''+sec.key.replace(/'/g,"\\'")+'\')"><b>'+esc(sec.label)+'</b><span class="count">'+its.length+' article(s)</span><span class="chev">'+(open?'▴':'▾')+'</span></button>';
+    if(open)html+=its.map(function(it){
+      return '<button class="finditem" onclick="moveFoundItem('+it.row+')"><span>'+esc(it.name)+'</span><span><span class="q">× '+it.quantite+'</span> <span class="plus">＋</span></span></button>';
+    }).join('');
+    html+='</div>';
+  });
+  document.getElementById('findList').innerHTML=any?html:'<div class="sub" style="margin-top:10px">Aucun article trouvé.</div>';
+}
+function moveFoundItem(row){
+  var it=DATA.items.filter(function(x){return x.row===row})[0];if(!it)return;
+  var old={jour:it.jour,repas:it.repas};
+  it.jour=isCatMeal()?'':curDay;it.repas=curMeal;
+  document.getElementById('findStatus').textContent='✓ '+it.name+' déplacé dans '+slotLabel(curDay,curMeal);
+  render();renderFindList();
+  enqueue('move-'+row,function(runner){runner.guestUpdate(CODE,PRENOM,it.row,{jour:it.jour,repas:it.repas})},
+    function(){it.jour=old.jour;it.repas=old.repas;renderFindList()},
+    'Erreur serveur : déplacement de « '+it.name+' » annulé.');
+}
 function printRecap(full){
  var e=DATA.event;if(!e)return;
  var html='<h1>'+esc(e.name)+'</h1><div class="psub">Récap des repas'+(full?' avec ingrédients':' — titres seulement')+'</div>';
@@ -380,7 +467,7 @@ function clearSearch(id){var input=document.getElementById(id);input.value='';up
 function render(){
   if(!DATA)return;
   var days=eventDays();
-  if(days.length&&days.indexOf(curDay)<0)curDay=days[0];
+  if(days.length&&days.indexOf(curDay)<0)curDay=defaultDay_(days);
   if(!days.length&&!isCatMeal())curMeal='À classer';
   document.getElementById('chipsDays').innerHTML=days.length?days.map(function(iso){
     var cnt=DATA.items.filter(function(it){return it.jour===iso&&!it.achete}).length;
@@ -404,8 +491,8 @@ function render(){
   var visible=q?DATA.items.filter(function(it){return it.name.toLowerCase().indexOf(q)>-1})
     :DATA.items.filter(function(it){return it.repas===curMeal&&(isCatMeal()||it.jour===curDay)});
   var html=q?'<div class="rayonhead">🔎 '+visible.length+' résultat(s) dans l\'événement</div>'
-    :'<div class="rayonhead">'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+
-    (!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+esc(mealTitle(curDay,curMeal)):'')+'</div>';
+    :'<div class="rayonhead slothead"><span>'+MEAL_ICONS[curMeal]+' '+esc(slotLabel(curDay,curMeal))+
+    (!isCatMeal()&&mealTitle(curDay,curMeal)?' — '+esc(mealTitle(curDay,curMeal)):'')+'</span><button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
   DATA.themes.forEach(function(rayon){
     var sub=visible.filter(function(it){return it.rayon===rayon});
     if(!sub.length)return;
