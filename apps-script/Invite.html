@@ -376,13 +376,13 @@ function recapMealBodyHtml(m){
 }
 function renderRecap(){
  var sections=recapSections(),html='';
- if(sections.some(function(sec){return !sec.cats}))html+='<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 vide les ingrédients du repas, avec confirmation, le titre reste.<br>↔️ Balayage sur un repas : déplacer ou supprimer ses ingrédients.</div>';
+ if(sections.some(function(sec){return !sec.cats}))html+='<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 ou ↔️ balayage sur un repas : déplacer ses ingrédients vers un autre repas, ou les supprimer (avec confirmation).</div>';
  sections.forEach(function(sec){
   html+='<div class="recapday">'+esc(sec.day)+'</div>';
   sec.meals.forEach(function(m){
    var isOpen=!!_recapOpen[m.key];
    html+='<div class="recapmeal"'+(m.isMeal?' ontouchstart="recapTouchStart(event)" ontouchend="recapTouchEnd(event,\''+m.jour+'\',\''+m.repas+'\')"':'')+'><div class="recaprow"><button class="recaphead" onclick="toggleRecap(\''+m.key+'\')"><b>'+esc(m.title)+'</b><span class="count">'+m.items.length+' article(s)</span><span class="chev">'+(isOpen?'▴':'▾')+'</span></button>'
-    +(m.isMeal?'<button class="recapact" title="Échanger ce menu" onclick="openSwapMeal(\''+m.jour+'\',\''+m.repas+'\')">⇄</button><button class="recapact danger" title="Vider les ingrédients" onclick="openClearMeal(\''+m.jour+'\',\''+m.repas+'\')">🧹</button>':'')
+    +(m.isMeal?'<button class="recapact" title="Échanger ce menu" onclick="openSwapMeal(\''+m.jour+'\',\''+m.repas+'\')">⇄</button><button class="recapact danger" title="Déplacer ou supprimer les ingrédients" onclick="openMealActions(\''+m.jour+'\',\''+m.repas+'\')">🧹</button>':'')
     +'</div>';
    if(isOpen)html+='<div class="recapbody">'+(m.isMeal?recapMealBodyHtml(m):(m.items.length?'<ul>'+m.items.map(recapItemLi).join('')+'</ul>':'<span class="sub">à prévoir</span>'))+'</div>';
    html+='</div>';
