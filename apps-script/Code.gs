@@ -1,6 +1,6 @@
 // IMPORTANT : incrémenter APP_VERSION à chaque déploiement. Les pages déjà ouvertes
 // comparent cette valeur au retour au premier plan et se rechargent si elle a augmenté.
-var APP_VERSION = 71;
+var APP_VERSION = 72;
 var SPREADSHEET_ID = '1Gmq2ddui_F5o7zwIbrW2FoRI8p7ypDmB7sQumcl6jfk';
 var ALLOWED = ['ludovicbueno@gmail.com', 'marjoriechapuy@gmail.com', 'bueno.milo@gmail.com', 'mathis.bueno@gmail.com'];
 var DEFAULT_THEMES = ['Fruits et légumes','Viandes et poissons','Crèmerie et œufs','Boulangerie','Épicerie salée','Épicerie sucrée','Boissons','Surgelés','Apéro','Hygiène et maison','Autre'];
@@ -815,6 +815,26 @@ function clearMeal(eventId, jour, repas) {
   checkUser_();
   return withLock_(function() { return clearMeal_(findEvent_(eventId), jour, repas); });
 }
+function moveMealItems_(e, aJour, aRepas, bJour, bRepas, auteur) {
+  var a = validMealSlot_(e, aJour, aRepas), b = validMealSlot_(e, bJour, bRepas);
+  if (a.jour === b.jour && a.repas === b.repas) throw new Error('Choisis un autre repas');
+  var ish = itemsSheet_(), n = 0;
+  readItemsRaw_().forEach(function(it) {
+    if (it.eventId !== e.id) return;
+    if (it.jour !== a.jour || it.repas !== a.repas) return;
+    ish.getRange(it.row, 8, 1, 2).setValues([[b.jour, b.repas]]);
+    ish.getRange(it.row, 7).setValue(auteur);
+    formatItemRow_(ish, it.row);
+    n++;
+  });
+  return { moved: n };
+}
+function moveMealItems(eventId, aJour, aRepas, bJour, bRepas) {
+  var email = checkUser_();
+  return withLock_(function() {
+    return moveMealItems_(findEvent_(eventId), aJour, aRepas, bJour, bRepas, who_(email));
+  });
+}
 function deleteEvent(id) {
   checkUser_();
   return withLock_(function() {
@@ -1055,6 +1075,14 @@ function guestClearMeal(code, prenom, jour, repas) {
   return withLock_(function() {
     var e = resolveGuestEvent_(code);
     clearMeal_(e, jour, repas);
+    return guestData_(e);
+  });
+}
+function guestMoveMealItems(code, prenom, aJour, aRepas, bJour, bRepas) {
+  prenom = requirePrenom_(prenom);
+  return withLock_(function() {
+    var e = resolveGuestEvent_(code);
+    moveMealItems_(e, aJour, aRepas, bJour, bRepas, prenom);
     return guestData_(e);
   });
 }
