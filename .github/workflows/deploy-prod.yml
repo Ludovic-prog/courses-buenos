@@ -1,0 +1,91 @@
+# Déploiement production de l'application Courses sur Cloud Run.
+# Réplique la méthode de deploy.sh : build local (bun), upload du source
+# avec node_modules, déploiement --no-build sur l'image nodejs22.
+# Inactif tant que les variables WIF_PROVIDER / WIF_SERVICE_ACCOUNT
+# ne sont pas définies (voir docs/ci-cloud-run.md).
+name: Déploiement production (Cloud Run)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cloud-run-production
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: reflected-processor-r3zd3
+  GCP_REGION: europe-west1
+  SERVICE_NAME: courses-buenos
+
+jobs:
+  deploy:
+    name: Build et déploiement production
+    runs-on: ubuntu-latest
+    if: vars.WIF_PROVIDER != ''
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
+
+      - name: Garde-fou seed-data.json
+        run: |
+          if [ -f seed-data.json ]; then
+            echo "seed-data.json est présent : déploiement refusé (comme deploy.sh)." >&2
+            exit 1
+          fi
+
+      - name: Installation de Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Vérification syntaxe
+        run: |
+          node --check server.js
+          node --check agent-api.js
+
+      - name: Build du frontend et packaging production
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          rm -rf node_modules
+          bun install --production --frozen-lockfile
+          test -s public/dist/app.bundle.js
+          test -d node_modules
+
+      - name: Authentification Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+
+      - name: Installation de gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Installation du composant gcloud alpha
+        run: gcloud components install alpha --quiet
+
+      - name: Déploiement Cloud Run
+        run: |
+          gcloud alpha run deploy "${SERVICE_NAME}" \
+            --project="${GCP_PROJECT_ID}" \
+            --source . \
+            --no-build \
+            --base-image=nodejs22 \
+            --run-upload \
+            --region="${GCP_REGION}" \
+            --allow-unauthenticated \
+            --max-instances=1 \
+            --no-cpu-boost \
+            --labels=managed-by=github-actions \
+            --quiet
+
+      - name: Vérification du service déployé
+        run: |
+          gcloud run services describe "${SERVICE_NAME}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format='value(status.url, status.traffic)'
