@@ -26,8 +26,9 @@
 <div id="appShell" style="display:none">
 <div class="sticky">
 <div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
-<header><span class="brand"><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="accountBtn" title="Mon compte &amp; Agents IA" aria-label="Mon compte et Agents IA" onclick="openAccount()">👤</button><button id="adminBtn" title="Administration" aria-label="Administration" onclick="openAdmin()">⚙️</button><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
+<header><div class="header-inner"><span class="brand"><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="accountBtn" title="Mon compte &amp; Agents IA" aria-label="Mon compte et Agents IA" onclick="openAccount()">👤</button><button id="adminBtn" title="Administration" aria-label="Administration" onclick="openAdmin()">⚙️</button><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></div></header>
 <div id="syncToast"></div>
+<div id="offlineBanner" class="offline-banner" role="status" aria-live="polite" style="display:none">📡 Hors-ligne — les modifications seront synchronisées au retour du réseau</div>
 <div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
 <div id="eventGuestBanner" class="guest-banner" style="display:none">Accès invité — tu vois uniquement les événements partagés avec ton compte.</div>
 <div class="tabs">
@@ -100,9 +101,18 @@
   </div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div class="quick">
-    <input id="qEventName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAddEventItem()">
-    <select id="qEventRayon"></select>
-    <button onclick="quickAddEventItem()">+</button>
+    <div class="quick-main">
+      <input id="qEventName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAddEventItem()">
+      <button onclick="quickAddEventItem()">+</button>
+    </div>
+    <div class="quick-meta">
+      <select id="qEventPart" onchange="setCurPart(this.value)" aria-label="Partie du repas">
+        <option value="Entrée">🥗 Entrée</option>
+        <option value="Plat" selected>🍽️ Plat</option>
+        <option value="Dessert">🍰 Dessert</option>
+      </select>
+      <select id="qEventRayon" aria-label="Rayon"></select>
+    </div>
   </div>
   <div id="listEventItems"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap/orga des repas</button>
@@ -114,6 +124,9 @@
   <div class="grid" id="editFields"></div>
   <button onclick="saveEdit()">Enregistrer les modifications</button>
   <button class="grey" onclick="closeEdit()">Annuler</button>
+  <div id="editDeleteWrap" class="edit-delete-wrap" style="display:none">
+    <button type="button" id="editDeleteBtn" class="danger" onclick="deleteCourseFromEdit()">🗑 Supprimer cet article</button>
+  </div>
 </div></div>
 <div class="overlay" id="confirmOverlay" style="z-index:65" onclick="if(event.target===this)closeConfirm()"><div class="sheet">
   <h2 id="confirmTitle">Supprimer ?</h2>
@@ -186,12 +199,46 @@
 <div class="overlay" id="partOverlay" style="z-index:60" onclick="if(event.target===this)closePart()"><div class="sheet">
   <h2 id="partTitle">🍽️ Plat</h2>
   <div class="sub" id="partSub"></div>
+  <button type="button" id="partImportRecetteBtn" class="part-import-btn" style="display:none" onclick="openImportRecetteFromPart()">🍳 Importer une recette…</button>
   <div class="flabel" style="padding-left:0">Nom du plat</div>
   <input id="partNameInput" placeholder="Nom du plat…">
   <div class="flabel" style="padding-left:0">Préparation</div>
   <textarea id="partPrepInput" rows="6" placeholder="Les étapes de la recette, dans l'ordre…"></textarea>
   <button onclick="savePart()">Enregistrer</button>
   <button class="grey" onclick="closePart()">Annuler</button>
+</div></div>
+<div class="overlay" id="importRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeImportRecette()"><div class="sheet">
+  <div class="findhead"><h2>🍳 Importer une recette</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closeImportRecette()">✕</button></div>
+  <div class="sub" id="importRecetteSlotSub" style="margin-bottom:8px"></div>
+  <div class="findbox"><span>🔍</span><input id="importRecetteSearch" placeholder="Chercher une recette…" oninput="renderImportRecetteModal()"><button type="button" class="findclear" id="importRecetteClear" title="Effacer la recherche" onclick="clearImportRecetteSearch()">✕</button></div>
+  <div id="importRecetteList" class="import-recette-list"></div>
+  <div id="importRecetteConfig" class="import-recette-config" style="display:none">
+    <div class="import-recette-sel" id="importRecetteSelName"></div>
+    <div class="flabel" style="padding-left:0">Partie du repas cible</div>
+    <div class="seg" id="importRecettePartSeg">
+      <button type="button" id="irPartEntree" onclick="setImportRecettePart('Entrée')">🥗 Entrée</button>
+      <button type="button" id="irPartPlat" onclick="setImportRecettePart('Plat')">🍽️ Plat</button>
+      <button type="button" id="irPartDessert" onclick="setImportRecettePart('Dessert')">🍰 Dessert</button>
+    </div>
+    <div class="import-recette-pers-row">
+      <span class="flabel" style="padding:0">Nombre de personnes</span>
+      <div class="persStepper" style="margin:0">
+        <button type="button" aria-label="Diminuer le nombre de personnes" onclick="stepImportRecettePers(-1)">−</button>
+        <span id="importRecettePers">4</span>
+        <button type="button" aria-label="Augmenter le nombre de personnes" onclick="stepImportRecettePers(1)">＋</button>
+      </div>
+    </div>
+    <div id="importRecettePreview" class="import-recette-preview"></div>
+    <div id="importRecetteConflict" class="import-recette-conflict" style="display:none">
+      <div id="importRecetteConflictText" class="import-conflict-text"></div>
+      <div class="seg">
+        <button type="button" id="irKeepTitleBtn" class="on" onclick="setImportRecetteReplace(false)">Conserver le titre existant</button>
+        <button type="button" id="irReplaceTitleBtn" onclick="setImportRecetteReplace(true)">Remplacer titre &amp; prép.</button>
+      </div>
+    </div>
+  </div>
+  <button type="button" id="importRecetteConfirmBtn" onclick="confirmImportRecette()" disabled>Importer dans le repas</button>
+  <button type="button" class="grey" onclick="closeImportRecette()">Annuler</button>
 </div></div>
 <div class="overlay" id="eventEditOverlay" style="z-index:60" onclick="if(event.target===this)closeEventEdit()"><div class="sheet">
   <h2>Modifier l'événement</h2>

@@ -91,6 +91,55 @@ let seenDocIds = { courses: new Set(), recettes: new Set(), eventItems: new Set(
 let _newKeys = {};
 let _newKeysTimer = null;
 
+const ME_CACHE_KEY = 'courses-buenos-me-cache';
+let _bootedFromCachedMe = false;
+let _networkListenersBound = false;
+let _isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+function skeletonHtml(count = 4) {
+  let out = '<div class="skeleton-list" aria-busy="true" aria-label="Chargement…">';
+  for (let i = 0; i < count; i++) {
+    out += '<div class="skeleton-card"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>';
+  }
+  return out + '</div>';
+}
+
+function updateOfflineBanner(isOffline) {
+  _isOffline = !!isOffline;
+  const el = $('offlineBanner');
+  if (el) el.style.display = _isOffline ? 'block' : 'none';
+}
+
+function saveMeCache(uid, me) {
+  if (!uid || !me || (me.role !== 'admin' && me.role !== 'family')) return;
+  try {
+    localStorage.setItem(ME_CACHE_KEY, JSON.stringify({
+      uid,
+      role: me.role,
+      displayName: me.displayName || '',
+      themes: Array.isArray(me.themes) ? me.themes : [],
+      eventCats: Array.isArray(me.eventCats) ? me.eventCats : [],
+    }));
+  } catch (_) {}
+}
+
+function loadMeCache(uid) {
+  if (!uid) return null;
+  try {
+    const raw = localStorage.getItem(ME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.uid === uid && (parsed.role === 'admin' || parsed.role === 'family')) {
+      return parsed;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function clearMeCache() {
+  try { localStorage.removeItem(ME_CACHE_KEY); } catch (_) {}
+}
+
 function $(id) { return document.getElementById(id); }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
@@ -218,6 +267,7 @@ async function handleGoogleSignIn() {
 async function signOutFamily() {
   releaseWakeLock(true);
   cleanupListeners();
+  clearMeCache();
   accountTokensCache = [];
   lastCreatedAccountBundle = null;
   const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
@@ -232,6 +282,7 @@ function cleanupListeners() {
   unsubs = [];
   if (invitedEventsPollTimer) { clearInterval(invitedEventsPollTimer); invitedEventsPollTimer = null; }
   userRole = null;
+  _bootedFromCachedMe = false;
   Object.keys(initialLoaded).forEach((k) => { initialLoaded[k] = false; });
   seenDocIds = { courses: new Set(), recettes: new Set(), eventItems: new Set() };
   _newKeys = {};
@@ -380,6 +431,9 @@ async function authFetch(url, options = {}) {
 
 function setRoleUi(role) {
   const isGuest = role === 'event_guest';
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.toggle('role-guest', isGuest);
+  }
   const tabsEl = document.querySelector('.tabs');
   if (tabsEl) tabsEl.style.display = isGuest ? 'none' : '';
   const adminBtn = $('adminBtn');
@@ -408,6 +462,9 @@ function applyInvitedEventsPayload(d) {
   DATA.courses = [];
   DATA.recettes = [];
   DATA.recetteIngs = [];
+  initialLoaded.events = true;
+  initialLoaded.eventItems = true;
+  initialLoaded.mealTitles = true;
   refreshThemeControls();
   render();
 }
@@ -432,34 +489,95 @@ async function invitedGuestAction(method, url, body) {
 
 async function pollInvitedEvents() {
   if (userRole !== 'event_guest' || invitedSyncBusy || document.visibilityState !== 'visible') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    updateOfflineBanner(true);
+    return;
+  }
   const ovs = document.querySelectorAll('.overlay');
   for (let i = 0; i < ovs.length; i++) if (ovs[i].style.display === 'flex') return;
   invitedSyncBusy = true;
   try {
     await invitedGuestAction('GET', '/api/invited-events');
   } catch (_) {
-    // silent background poll error
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      updateOfflineBanner(true);
+    }
   } finally {
     invitedSyncBusy = false;
   }
 }
 
+async function revalidateCachedSession() {
+  if (!_bootedFromCachedMe || !currentUser) return;
+  try {
+    const me = await authFetch('/api/me');
+    if (!me || me.role === 'denied') {
+      clearMeCache();
+      cleanupListeners();
+      setAuthUi('denied', `Ton accès a été révoqué (${currentUser.email || ''}).`);
+      return;
+    }
+    saveMeCache(currentUser.uid, me);
+    _bootedFromCachedMe = false;
+    userRole = me.role;
+    setRoleUi(userRole);
+  } catch (err) {
+    if (err && err.status === 403) {
+      clearMeCache();
+      cleanupListeners();
+      setAuthUi('denied', `Ton accès a été révoqué (${currentUser.email || ''}).`);
+    }
+  }
+}
+
+function bindNetworkListeners() {
+  if (_networkListenersBound) return;
+  _networkListenersBound = true;
+  updateOfflineBanner(typeof navigator !== 'undefined' && navigator.onLine === false);
+  window.addEventListener('offline', () => {
+    updateOfflineBanner(true);
+  });
+  window.addEventListener('online', () => {
+    updateOfflineBanner(false);
+    const toastEl = $('toast');
+    if (toastEl) toastEl.style.display = 'none';
+    msg('Connexion rétablie — synchronisation en cours');
+    if (_bootedFromCachedMe) revalidateCachedSession();
+    if (userRole === 'event_guest') pollInvitedEvents();
+  });
+}
+
 async function startFamilySession(user) {
   cleanupListeners();
+  bindNetworkListeners();
   currentUser = user;
   currentUserName = whoFromUser(user);
 
   let me;
   try {
     me = await authFetch('/api/me');
+    _bootedFromCachedMe = false;
   } catch (err) {
-    setAuthUi('signed-out', 'Erreur lors de la vérification du compte : ' + (err && err.message ? err.message : String(err)));
-    return;
+    const isNetErr = !(err && err.status) || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    const cached = isNetErr ? loadMeCache(user.uid) : null;
+    if (cached) {
+      me = cached;
+      _bootedFromCachedMe = true;
+      updateOfflineBanner(true);
+    } else {
+      setAuthUi('signed-out', 'Erreur lors de la vérification du compte : ' + (err && err.message ? err.message : String(err)));
+      return;
+    }
   }
 
   if (!me || me.role === 'denied') {
+    clearMeCache();
     setAuthUi('denied', `Accès réservé aux personnes autorisées (${user.email || 'compte non autorisé'}).`);
     return;
+  }
+
+  if (!_bootedFromCachedMe && (me.role === 'admin' || me.role === 'family')) {
+    saveMeCache(user.uid, me);
   }
 
   userRole = me.role;
@@ -499,8 +617,11 @@ async function startFamilySession(user) {
   const onErr = (op, path) => (err) => {
     handleFirestoreError(err, op, path);
     if (err && err.code === 'permission-denied') {
+      clearMeCache();
       cleanupListeners();
       setAuthUi('denied', `Ton accès a été révoqué (${user.email || ''}).`);
+    } else if ((typeof navigator !== 'undefined' && navigator.onLine === false) || (err && err.code === 'unavailable')) {
+      updateOfflineBanner(true);
     } else {
       errorToast('Synchronisation interrompue. Vérifie ta connexion.');
     }
@@ -846,44 +967,77 @@ function render() {
     (!se || findNorm(r.article).includes(se))
   )).sort((a, b) => a.theme.localeCompare(b.theme) || a.article.localeCompare(b.article));
 
-  $('countCourses').textContent = `${list.length} article(s)`;
-  lastCourseIds = list.map((r) => r.id);
-  const nSel = Object.keys(courseSel).filter((k) => courseSel[k]).length;
-  $('toEventCount').textContent = `${nSel} article${nSel > 1 ? 's' : ''}`;
+  if (!initialLoaded.courses) {
+    $('countCourses').textContent = 'Chargement…';
+    lastCourseIds = [];
+    $('toEventCount').textContent = '0 article';
+    $('listCourses').innerHTML = skeletonHtml(4);
+  } else {
+    $('countCourses').textContent = `${list.length} article(s)`;
+    lastCourseIds = list.map((r) => r.id);
+    const nSel = Object.keys(courseSel).filter((k) => courseSel[k]).length;
+    $('toEventCount').textContent = `${nSel} article${nSel > 1 ? 's' : ''}`;
 
-  const exactCourseExists = se ? DATA.courses.some((c) => findNorm(c.article) === se) : false;
-  const createCourseHtml = se && !exactCourseExists
-    ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddCourseFromSearch()">＋ Créer « ${esc(rawSearch)} »</button></div>`
-    : '';
-  const coursesRowsHtml = list.map((r) => {
-    const cls = r.panier === 'Panier Auchan' ? 'auchan' : r.panier === 'Panier Leclerc' ? 'leclerc' : '';
-    const nb = Number(r.nb) || 0;
-    const qty = selectingCourses
-      ? `<span class="selcircle${courseSel[r.id] ? ' on' : ''}" onclick="toggleCourseSel('${jsStr(r.id)}')">${courseSel[r.id] ? '✓' : ''}</span>`
-      : nb === 0
-        ? `<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('${jsStr(r.id)}',1)">🛒</button>`
-        : `<span class="stepper"><button aria-label="Augmenter" onclick="setNb('${jsStr(r.id)}',${nb + 1})">+</button><span class="n">${nb}</span><button aria-label="Diminuer" onclick="setNb('${jsStr(r.id)}',${nb - 1})">−</button></span>`;
-    return `<div class="item${_newKeys['c' + r.id] ? ' newitem' : ''}">${qty}${iconHtml(r)}<div class="grow"><div class="name">${esc(r.article)}</div><div class="sub">${esc(r.quantite)} · ${esc(r.theme)} · ${esc(r.frequence)}</div></div><div class="side"><select class="${cls}" onchange="setPanier('${jsStr(r.id)}',this.value)">${[['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map((p) => `<option value="${p[0]}" ${p[0] === r.panier ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('${jsStr(r.id)}')">✎</button><button class="delbtn" data-del="c${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('${jsStr(r.id)}')">🗑</button></div></div></div>`;
-  }).join('');
-  $('listCourses').innerHTML = createCourseHtml + (coursesRowsHtml || '<div class="count">Aucun article</div>');
+    const exactCourseExists = se ? DATA.courses.some((c) => findNorm(c.article) === se) : false;
+    const createCourseHtml = se && !exactCourseExists
+      ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddCourseFromSearch()">＋ Créer « ${esc(rawSearch)} »</button></div>`
+      : '';
+    const renderCourseCard = (r) => {
+      const cls = r.panier === 'Panier Auchan' ? 'auchan' : r.panier === 'Panier Leclerc' ? 'leclerc' : '';
+      const nb = Number(r.nb) || 0;
+      const qty = selectingCourses
+        ? `<span class="selcircle${courseSel[r.id] ? ' on' : ''}" onclick="toggleCourseSel('${jsStr(r.id)}')">${courseSel[r.id] ? '✓' : ''}</span>`
+        : nb === 0
+          ? `<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('${jsStr(r.id)}',1)">🛒</button>`
+          : `<span class="stepper"><button aria-label="Augmenter" onclick="setNb('${jsStr(r.id)}',${nb + 1})">+</button><span class="n">${nb}</span><button aria-label="Diminuer" onclick="setNb('${jsStr(r.id)}',${nb - 1})">−</button></span>`;
+      const subtitleParts = [r.quantite, th === 'Tous' ? '' : r.theme, r.frequence !== 'Non définie' ? r.frequence : ''].filter(Boolean);
+      if (!subtitleParts.length && r.frequence) subtitleParts.push(r.frequence);
+      const noteText = String(r.notes || '').trim();
+      const growAction = selectingCourses
+        ? `onclick="toggleCourseSel('${jsStr(r.id)}')"`
+        : `onclick="editCourse('${jsStr(r.id)}')" title="Toucher pour modifier"`;
+      return `<div class="item${_newKeys['c' + r.id] ? ' newitem' : ''}">${qty}${iconHtml(r)}<div class="grow course-tap" ${growAction}><div class="name">${esc(r.article)}</div><div class="sub">${esc(subtitleParts.join(' · '))}</div>${noteText ? `<div class="cmt course-note">${esc(noteText)}</div>` : ''}</div><div class="side side-compact"><select class="${cls}" aria-label="Panier pour ${esc(r.article)}" onclick="event.stopPropagation()" onchange="setPanier('${jsStr(r.id)}',this.value)">${[['Vide','—'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map((p) => `<option value="${p[0]}" ${p[0] === r.panier ? 'selected' : ''}>${p[1]}</option>`).join('')}</select></div></div>`;
+    };
+    let coursesRowsHtml = '';
+    if (!list.length) {
+      coursesRowsHtml = '';
+    } else if (th === 'Tous') {
+      const rayonOrder = DATA.themes.slice();
+      list.forEach((r) => { if (r.theme && !rayonOrder.includes(r.theme)) rayonOrder.push(r.theme); });
+      rayonOrder.forEach((rayon) => {
+        const sub = list.filter((r) => r.theme === rayon)
+          .sort((a, b) => a.article.localeCompare(b.article, 'fr'));
+        if (!sub.length) return;
+        coursesRowsHtml += `<div class="rayonhead">${RAYON_ICONS[rayon] ? RAYON_ICONS[rayon] + ' ' : ''}${esc(rayon)} <span class="rayon-count">(${sub.length})</span></div>` + sub.map(renderCourseCard).join('');
+      });
+    } else {
+      coursesRowsHtml = list.slice().sort((a, b) => a.article.localeCompare(b.article, 'fr')).map(renderCourseCard).join('');
+    }
+    $('listCourses').innerHTML = createCourseHtml + (coursesRowsHtml || '<div class="count">Aucun article</div>');
+  }
 
   const rc = F.cat, ra = F.racherter;
   const rawRSearch = ($('rSearch') ? $('rSearch').value : '').trim();
   const rse = findNorm(rawRSearch);
-  const rl = DATA.recettes.filter((r) => (
-    (rc === 'Toutes' || r.categorie === rc) &&
-    (ra === 'Toutes' || (ra === 'Oui') === (r.aAcheter === true)) &&
-    (!rse || findNorm(r.recette).includes(rse))
-  )).sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
-  $('countRecettes').textContent = `${rl.length} recette(s)`;
-  const exactRecetteExists = rse ? DATA.recettes.some((r) => findNorm(r.recette) === rse) : false;
-  const createRecetteHtml = rse && !exactRecetteExists
-    ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddRecetteFromSearch()">＋ Créer « ${esc(rawRSearch)} »</button></div>`
-    : '';
-  const recettesRowsHtml = rl.map((r) => (
-    `<div class="recrow"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span><button class="rarrow" title="Ingrédients" aria-label="Ingrédients" onclick="openRecette('${jsStr(r.id)}')">›</button></div>`
-  )).join('');
-  $('listRecettes').innerHTML = createRecetteHtml + (recettesRowsHtml || '<div class="count">Aucune recette</div>');
+  if (!initialLoaded.recettes) {
+    $('countRecettes').textContent = 'Chargement…';
+    $('listRecettes').innerHTML = skeletonHtml(4);
+  } else {
+    const rl = DATA.recettes.filter((r) => (
+      (rc === 'Toutes' || r.categorie === rc) &&
+      (ra === 'Toutes' || (ra === 'Oui') === (r.aAcheter === true)) &&
+      (!rse || findNorm(r.recette).includes(rse))
+    )).sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
+    $('countRecettes').textContent = `${rl.length} recette(s)`;
+    const exactRecetteExists = rse ? DATA.recettes.some((r) => findNorm(r.recette) === rse) : false;
+    const createRecetteHtml = rse && !exactRecetteExists
+      ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddRecetteFromSearch()">＋ Créer « ${esc(rawRSearch)} »</button></div>`
+      : '';
+    const recettesRowsHtml = rl.map((r) => (
+      `<div class="recrow"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span><button class="rarrow" title="Ingrédients" aria-label="Ingrédients" onclick="openRecette('${jsStr(r.id)}')">›</button></div>`
+    )).join('');
+    $('listRecettes').innerHTML = createRecetteHtml + (recettesRowsHtml || '<div class="count">Aucune recette</div>');
+  }
 
   renderRecetteDetail();
   renderRecap();
@@ -1030,11 +1184,13 @@ function editCourse(id) {
   $('editFields').innerHTML =
     field('eArticle', 'Article *', r.article, true) +
     field('eQuantite', 'Quantité', r.quantite) +
-    selectField('eTheme', 'Thème', DATA.themes, r.theme) +
+    selectField('eTheme', 'Rayon', DATA.themes, r.theme) +
     selectField('eFreq', 'Fréquence', ['Non définie', 'Récurrent', 'Rare'], r.frequence) +
     selectField('ePanier', 'Panier', ['Vide', 'Panier Auchan', 'Panier Leclerc'], r.panier) +
     `<label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="eNb" type="number" min="0" value="${Number(r.nb) || 0}" style="margin-top:4px"></label>` +
     field('eNotes', 'Notes', r.notes, true);
+  const delWrap = $('editDeleteWrap');
+  if (delWrap) delWrap.style.display = 'block';
   openEdit();
 }
 
@@ -1051,6 +1207,8 @@ function editRecette(id, focusFieldId) {
     field('eOccasion', 'Occasion', r.occasion) +
     `<label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="eEtapes" rows="6" style="margin-top:4px">${esc(r.etapes || '')}</textarea></label>` +
     checkField('eAcheter', 'À acheter', r.aAcheter === true);
+  const delWrap = $('editDeleteWrap');
+  if (delWrap) delWrap.style.display = 'none';
   openEdit();
   if (focusFieldId) {
     setTimeout(() => {
@@ -1121,8 +1279,8 @@ function openConfirm({ title, text, confirmLabel = 'Supprimer', confirmClass = '
   }
   $('confirmOverlay').style.display = 'flex';
 }
-function askDeleteCourse(id) {
-  if (!delPressOk_('c' + id)) return;
+function askDeleteCourse(id, skipPressGuard = false) {
+  if (!skipPressGuard && !delPressOk_('c' + id)) return;
   const r = DATA.courses.find((x) => x.id === id); if (!r) return;
   confirmCallback = null;
   deleteTarget = { type: 'course', id };
@@ -1130,6 +1288,10 @@ function askDeleteCourse(id) {
   $('confirmText').textContent = `« ${r.article} » sera définitivement retiré de la liste de courses.`;
   const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
+}
+function deleteCourseFromEdit() {
+  if (!editingCourseId) return;
+  askDeleteCourse(editingCourseId, true);
 }
 function askDeleteRecette(id) {
   if (!delPressOk_('r' + id)) return;
@@ -1165,6 +1327,7 @@ async function doDelete() {
   try {
     if (t.type === 'course') {
       await deleteDoc(doc(db, 'courses', t.id));
+      if (editingCourseId === t.id) closeEdit();
     } else if (t.type === 'recette') {
       const batch = writeBatch(db);
       DATA.recetteIngs.filter((i) => i.recetteId === t.id).forEach((i) => {
@@ -1679,6 +1842,13 @@ function renderRecap() {
   const toolbar = $('recapToolbar');
   const finishBar = $('recapFinishBar');
   const body = $('viewRecapBody');
+  if (!initialLoaded.courses || !initialLoaded.recettes || !initialLoaded.recetteIngs) {
+    if (toolbar) toolbar.innerHTML = '';
+    if (finishBar) { finishBar.style.display = 'none'; finishBar.innerHTML = ''; }
+    if (body) body.classList.remove('has-finish-bar');
+    box.innerHTML = skeletonHtml(4);
+    return;
+  }
   const { allLines, byRayon, rayonOrder } = buildRecapData();
 
   const visibleAll = allLines.filter((m) => recapMatchesPanier(m, recapPanier));
@@ -1955,10 +2125,24 @@ function mealPart(day, meal, part) {
 }
 function mealTitle(day, meal) { return mealPart(day, meal, 'Plat').titre; }
 function setCurPart(p) { curPart = p; renderEvents(); }
+function quickFocusPart(p) {
+  curPart = p;
+  renderEvents();
+  const inp = $('qEventName');
+  if (inp) {
+    if (typeof inp.scrollIntoView === 'function') inp.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    inp.focus();
+  }
+}
 function pickDay(iso) { curDay = iso; if (isCatMeal()) curMeal = 'Soir'; render(); }
 function pickMeal(m) { curMeal = m; render(); }
 
 function renderEvents() {
+  if (!initialLoaded.events || !initialLoaded.eventItems) {
+    $('listEventItems').innerHTML = skeletonHtml(4);
+    if ($('printMealBtn')) $('printMealBtn').style.display = 'none';
+    return;
+  }
   const evs = DATA.events;
   if (!curEvent() && evs.length) curEventId = evs[0].id;
   $('chipsEvents').innerHTML = evs.map((e) => (
@@ -1996,7 +2180,14 @@ function renderEvents() {
     return `<button class="chip${curMeal === m ? ' on' : ''}${m === 'À classer' ? ' inbox' : ''}" onclick="pickMeal('${jsStr(m)}')">${MEAL_ICONS[m] || '📦'} ${esc(m)}${cnt ? ' (' + cnt + ')' : ''}</button>`;
   }).join('');
   $('printMealBtn').style.display = (ev && !isCatMeal()) ? '' : 'none';
-  $('qEventName').placeholder = `Ajouter dans ${slotLabel(curDay, curMeal)}…`;
+  const qp = $('qEventPart');
+  if (qp) {
+    qp.style.display = isCatMeal() ? 'none' : '';
+    qp.value = curPart;
+  }
+  $('qEventName').placeholder = isCatMeal()
+    ? `Ajouter dans ${slotLabel(curDay, curMeal)}…`
+    : `Ajouter dans ${curPart} (${slotLabel(curDay, curMeal)})…`;
   const q = findNorm(($('evSearch').value || '').trim());
   const items = q
     ? curItems().filter((it) => findNorm(it.name).includes(q))
@@ -2004,7 +2195,7 @@ function renderEvents() {
   let html = '';
   if (!ev) html = '<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
   else if (q) html = `<div class="rayonhead">🔎 ${items.length} résultat(s) dans l'événement</div>`;
-  else html = `<div class="rayonhead slothead"><span>${MEAL_ICONS[curMeal] || '📦'} ${esc(slotLabel(curDay, curMeal))}</span>${!isCatMeal() ? PARTS.map((p) => `<button class="partbtn sm${curPart === p ? ' on' : ''}" title="${p}" onclick="setCurPart('${p}')">${PART_ICONS[p]}</button>`).join('') : ''}<button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>`;
+  else html = `<div class="rayonhead slothead"><span>${MEAL_ICONS[curMeal] || '📦'} ${esc(slotLabel(curDay, curMeal))}</span><button class="findbtn" title="Importer un article d'un autre repas ou d'une autre catégorie" aria-label="Importer un article d'un autre repas ou d'une autre catégorie" onclick="openFindItem()">📥</button></div>`;
 
   function eventItemRowHtml(it) {
     const left = selectingEvent
@@ -2022,7 +2213,7 @@ function renderEvents() {
       const t = mealPart(curDay, curMeal, p);
       const sub = items.filter((it) => (it.partie || 'Plat') === p)
         .sort((a, b) => a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name));
-      html += `<div class="parthead" onclick="openPart('${p}')"><span class="pn">${PART_ICONS[p]} ${p}</span><span class="pt${t.titre ? '' : ' empty'}">${t.titre ? esc(t.titre) : '— toucher pour nommer'}</span><span class="pe">✎</span></div>` + sub.map(eventItemRowHtml).join('');
+      html += `<div class="parthead${curPart === p ? ' active-part' : ''}" onclick="openPart('${p}')"><span class="pn">${PART_ICONS[p]} ${p}</span><span class="pt${t.titre ? '' : ' empty'}">${t.titre ? esc(t.titre) : '— toucher pour nommer'}</span><span class="pe">✎</span><button type="button" class="part-add-btn" title="Ajouter dans ${p}" aria-label="Ajouter dans ${p}" onclick="event.stopPropagation();quickFocusPart('${p}')">＋</button></div>` + sub.map(eventItemRowHtml).join('');
     });
   } else {
     DATA.themes.forEach((rayon) => {
@@ -2417,6 +2608,10 @@ function openPart(part) {
   $('partSub').textContent = slotLabel(curDay, curMeal);
   $('partNameInput').value = t.titre;
   $('partPrepInput').value = t.preparation;
+  const importBtn = $('partImportRecetteBtn');
+  if (importBtn) {
+    importBtn.style.display = (userRole !== 'event_guest' && !isCatMeal()) ? 'block' : 'none';
+  }
   $('partOverlay').style.display = 'flex';
 }
 function closePart() { $('partOverlay').style.display = 'none'; editingPart = null; }
@@ -2455,6 +2650,277 @@ async function savePart() {
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'mealTitles');
     errorToast('Erreur lors de l’enregistrement du plat.');
+  }
+}
+
+// ---------- Bridge Recettes -> Événements (famille / admin uniquement) ----------
+let importRecetteId = null;
+let importRecettePart = 'Plat';
+let importRecettePartTouched = false;
+let importRecettePersons = 4;
+let importRecetteReplaceTitle = false;
+
+function computeImportRecettePlan(recette, targetPart, persons) {
+  const recPersons = personsOf(recette);
+  const existingNames = new Set(
+    curItems()
+      .filter((it) => it.jour === curDay && it.repas === curMeal && (it.partie || 'Plat') === targetPart)
+      .map((it) => findNorm(it.name))
+  );
+  const batchNames = new Set();
+  const toAdd = [];
+  let skippedDupes = 0;
+  let skippedZero = 0;
+
+  ingsOf(recette.id).forEach((ing) => {
+    const rawQty = persons === recPersons
+      ? ingQty(recette, ing)
+      : (Number(ing.base) || 0) * persons;
+    if (Math.round(rawQty * 1e6) <= 0) {
+      skippedZero++;
+      return;
+    }
+    const key = findNorm(ing.name);
+    if (!key || existingNames.has(key) || batchNames.has(key)) {
+      skippedDupes++;
+      return;
+    }
+    batchNames.add(key);
+    const unitRaw = String(ing.unit || '').trim();
+    const unitLow = unitRaw.toLowerCase();
+    const isCountUnit = !unitLow || unitLow === 'pièce' || unitLow === 'piece';
+    const isWhole = Math.abs(rawQty - Math.round(rawQty)) < 1e-6 && rawQty >= 1;
+    let quantite = 1;
+    let commentaire = '';
+    if (isCountUnit && isWhole) {
+      quantite = Math.max(1, Math.min(999, Math.round(rawQty)));
+    } else {
+      quantite = 1;
+      commentaire = (unitRaw ? `${fmtQty(rawQty)} ${unitRaw}` : fmtQty(rawQty)).slice(0, 1000);
+    }
+    toAdd.push({
+      name: String(ing.name || '').trim().slice(0, 200),
+      rayon: validRayon(ing.rayon),
+      quantite,
+      commentaire,
+    });
+  });
+
+  return { toAdd, skippedDupes, skippedZero };
+}
+
+function openImportRecetteFromPart() {
+  if (userRole === 'event_guest' || !curEvent() || isCatMeal()) return;
+  const part = validPart(editingPart) || validPart(curPart) || 'Plat';
+  closePart();
+  importRecetteId = null;
+  importRecettePart = part;
+  importRecettePartTouched = false;
+  importRecettePersons = 4;
+  importRecetteReplaceTitle = false;
+  const inp = $('importRecetteSearch');
+  if (inp) inp.value = '';
+  $('importRecetteSlotSub').textContent = `${slotLabel(curDay, curMeal)} · Choisis une recette à importer`;
+  renderImportRecetteModal();
+  $('importRecetteOverlay').style.display = 'flex';
+  setTimeout(() => { if (inp) inp.focus(); }, 40);
+}
+
+function closeImportRecette() {
+  $('importRecetteOverlay').style.display = 'none';
+  importRecetteId = null;
+}
+
+function clearImportRecetteSearch() {
+  const inp = $('importRecetteSearch');
+  if (inp) {
+    inp.value = '';
+    inp.focus();
+  }
+  renderImportRecetteModal();
+}
+
+function selectImportRecette(id) {
+  const r = DATA.recettes.find((x) => x.id === id);
+  if (!r) return;
+  importRecetteId = id;
+  importRecettePersons = personsOf(r);
+  importRecetteReplaceTitle = false;
+  if (!importRecettePartTouched) {
+    importRecettePart = r.categorie === 'Entrée' ? 'Entrée' : r.categorie === 'Dessert' ? 'Dessert' : 'Plat';
+  }
+  renderImportRecetteModal();
+}
+
+function setImportRecettePart(p) {
+  if (!PARTS.includes(p)) return;
+  importRecettePart = p;
+  importRecettePartTouched = true;
+  importRecetteReplaceTitle = false;
+  renderImportRecetteModal();
+}
+
+function stepImportRecettePers(delta) {
+  importRecettePersons = Math.max(1, Math.min(99, (Number(importRecettePersons) || 4) + delta));
+  renderImportRecetteModal();
+}
+
+function setImportRecetteReplace(replace) {
+  importRecetteReplaceTitle = replace === true;
+  renderImportRecetteModal();
+}
+
+function renderImportRecetteModal() {
+  const listEl = $('importRecetteList');
+  const cfgEl = $('importRecetteConfig');
+  const confirmBtn = $('importRecetteConfirmBtn');
+  const clearBtn = $('importRecetteClear');
+  if (!listEl || !cfgEl || !confirmBtn) return;
+
+  const rawQ = ($('importRecetteSearch') ? $('importRecetteSearch').value : '').trim();
+  if (clearBtn) clearBtn.style.display = rawQ ? 'flex' : 'none';
+  const q = findNorm(rawQ);
+  const filtered = DATA.recettes
+    .filter((r) => !q || findNorm(r.recette).includes(q))
+    .sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
+
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="import-recette-empty">${q ? 'Aucune recette trouvée.' : 'Aucune recette enregistrée.'}</div>`;
+  } else {
+    listEl.innerHTML = filtered.map((r) => {
+      const nbIng = ingsOf(r.id).length;
+      return `<button type="button" class="import-recette-row${r.id === importRecetteId ? ' on' : ''}" onclick="selectImportRecette('${jsStr(r.id)}')"><span>${iconRecette(r)}</span><span class="ir-name">${esc(r.recette)}</span><span class="ir-meta">${esc(r.categorie || '')} · ${nbIng} ing.</span></button>`;
+    }).join('');
+  }
+
+  const sel = importRecetteId ? DATA.recettes.find((x) => x.id === importRecetteId) : null;
+  if (!sel) {
+    cfgEl.style.display = 'none';
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Importer dans le repas';
+    return;
+  }
+
+  cfgEl.style.display = 'block';
+  $('importRecetteSelName').textContent = `${iconRecette(sel)} ${sel.recette}`;
+  const partBtns = { 'Entrée': 'irPartEntree', 'Plat': 'irPartPlat', 'Dessert': 'irPartDessert' };
+  PARTS.forEach((p) => {
+    const b = $(partBtns[p]);
+    if (b) b.className = p === importRecettePart ? 'on' : '';
+  });
+  $('importRecettePers').textContent = String(importRecettePersons);
+
+  const plan = computeImportRecettePlan(sel, importRecettePart, importRecettePersons);
+  const partsTxt = [`<b>${plan.toAdd.length}</b> ingrédient(s) à ajouter dans <b>${PART_ICONS[importRecettePart]} ${esc(importRecettePart)}</b> pour ${importRecettePersons} pers.`];
+  if (plan.skippedDupes) partsTxt.push(`${plan.skippedDupes} doublon(s) ignoré(s).`);
+  if (plan.skippedZero) partsTxt.push(`${plan.skippedZero} ingrédient(s) à 0 ignoré(s).`);
+  $('importRecettePreview').innerHTML = partsTxt.join(' ');
+
+  const existingTitle = mealPart(curDay, curMeal, importRecettePart);
+  const hasConflict = Boolean(existingTitle.titre || existingTitle.preparation);
+  const conflictEl = $('importRecetteConflict');
+  if (hasConflict) {
+    const labelExisting = existingTitle.titre ? `« ${existingTitle.titre} »` : 'une préparation';
+    $('importRecetteConflictText').textContent = `⚠️ ${importRecettePart} contient déjà ${labelExisting}. Que veux-tu faire ?`;
+    const keepBtn = $('irKeepTitleBtn');
+    const repBtn = $('irReplaceTitleBtn');
+    if (keepBtn) keepBtn.className = !importRecetteReplaceTitle ? 'on' : '';
+    if (repBtn) repBtn.className = importRecetteReplaceTitle ? 'on' : '';
+    conflictEl.style.display = 'block';
+  } else {
+    conflictEl.style.display = 'none';
+  }
+
+  confirmBtn.disabled = false;
+  confirmBtn.textContent = plan.toAdd.length
+    ? `Importer (${plan.toAdd.length} ingrédient${plan.toAdd.length > 1 ? 's' : ''})`
+    : hasConflict && !importRecetteReplaceTitle
+      ? 'Fermer (aucun ajout)'
+      : 'Importer le titre / la prép.';
+}
+
+async function confirmImportRecette() {
+  if (userRole === 'event_guest') return;
+  const e = curEvent();
+  const sel = importRecetteId ? DATA.recettes.find((x) => x.id === importRecetteId) : null;
+  if (!e || !sel || isCatMeal()) return;
+
+  const targetPart = validPart(importRecettePart) || 'Plat';
+  const day = curDay;
+  const meal = curMeal;
+  const persons = Math.max(1, Math.min(99, Number(importRecettePersons) || personsOf(sel)));
+  const plan = computeImportRecettePlan(sel, targetPart, persons);
+  const existingDoc = DATA.mealTitles.find(
+    (x) => x.eventId === e.id && x.jour === day && x.repas === meal && (x.partie || 'Plat') === targetPart
+  );
+  const hasExisting = Boolean(existingDoc && (existingDoc.titre || existingDoc.preparation));
+  const shouldWriteTitle = !hasExisting || importRecetteReplaceTitle;
+
+  if (!shouldWriteTitle && !plan.toAdd.length) {
+    closeImportRecette();
+    msg('Aucun élément ajouté (titre conservé, ingrédients déjà présents)');
+    return;
+  }
+
+  closeImportRecette();
+  try {
+    const batch = writeBatch(db);
+    if (shouldWriteTitle) {
+      const titre = String(sel.recette || '').trim().slice(0, 200);
+      const preparation = String(sel.etapes || '').slice(0, 10000);
+      if (existingDoc) {
+        batch.update(doc(db, 'mealTitles', existingDoc.id), {
+          titre,
+          partie: targetPart,
+          preparation,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(doc(collection(db, 'mealTitles')), {
+          householdId: HOUSEHOLD_ID,
+          eventId: e.id,
+          jour: day,
+          repas: meal,
+          titre,
+          partie: targetPart,
+          preparation,
+          createdByUid: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    plan.toAdd.forEach((item) => {
+      batch.set(doc(collection(db, 'eventItems')), {
+        householdId: HOUSEHOLD_ID,
+        eventId: e.id,
+        name: item.name,
+        rayon: item.rayon,
+        quantite: item.quantite,
+        achete: false,
+        ajoutePar: currentUserName,
+        modifiePar: '',
+        jour: day,
+        repas: meal,
+        image: '',
+        partie: targetPart,
+        commentaire: item.commentaire,
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    curPart = targetPart;
+    renderEvents();
+    const msgParts = [];
+    if (shouldWriteTitle) msgParts.push(`« ${sel.recette} »`);
+    if (plan.toAdd.length) msgParts.push(`${plan.toAdd.length} ingrédient(s)`);
+    if (plan.skippedDupes) msgParts.push(`${plan.skippedDupes} doublon(s) ignoré(s)`);
+    msg(`Importé dans ${targetPart} : ${msgParts.join(' · ')}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'import-recette');
+    errorToast('Erreur lors de l’import de la recette.');
   }
 }
 
@@ -3592,6 +4058,7 @@ const OVERLAY_CLOSERS = {
   recapQtyOverlay: closeRecapQty,
   recapNbOverlay: closeRecapNb,
   partOverlay: closePart,
+  importRecetteOverlay: closeImportRecette,
   eventEditOverlay: closeEventEdit,
   swapOverlay: closeSwapMeal,
   clearMealOverlay: closeClearMeal,
@@ -3649,7 +4116,7 @@ Object.assign(window, {
   onFabAdd, openAddCourse, closeAddCourse, openAddCourseFromSearch,
   openAddRecette, closeAddRecette, openAddRecetteFromSearch,
   setNb, setPanier, addCourse, toggleRecette, addRecette,
-  editCourse, editRecette, saveEdit, closeEdit,
+  editCourse, editRecette, saveEdit, closeEdit, deleteCourseFromEdit,
   askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doDelete,
   openRecette, closeRecette, setPersons, stepIng, zeroIng, resyncIng, toggleWakeLock,
   openIngEdit, closeIngEdit, saveIngEdit,
@@ -3661,8 +4128,10 @@ Object.assign(window, {
   dupEvent, closeDupEvent, confirmDupEvent, askDeleteEvent,
   toggleSelectEvent, toggleEventSel, allEventSel, copyEventSel,
   quickAddEventItem, toggleEventItem, setEventQty, editItemName, cancelItemName, saveItemName,
-  setCurPart, setEditPart, onEditItemSlotChange, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
+  setCurPart, quickFocusPart, setEditPart, onEditItemSlotChange, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
   pickDay, pickMeal, openPart, closePart, savePart,
+  openImportRecetteFromPart, closeImportRecette, clearImportRecetteSearch, renderImportRecetteModal,
+  selectImportRecette, setImportRecettePart, stepImportRecettePers, setImportRecetteReplace, confirmImportRecette,
   recapEvent, closeRecap, toggleRecap, setRecapAll,
   openSwapMeal, closeSwapMeal, doSwapMeal,
   recapTouchStart, recapTouchEnd, openMealActions, closeMealActions, mealActionsMove, mealActionsClear,

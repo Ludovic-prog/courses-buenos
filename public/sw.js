@@ -1,6 +1,73 @@
-self.addEventListener('install', function () { self.skipWaiting(); });
-self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
+const CACHE_NAME = 'courses-buenos-shell-v1';
+const APP_SHELL = [
+  '/',
+  '/styles.css',
+  '/dist/app.bundle.js',
+  '/manifest.webmanifest',
+  '/invite',
+  '/invite.css',
+  '/invite.js',
+];
+
+self.addEventListener('install', function (e) {
+  e.waitUntil(
+    caches.open(CACHE_NAME).then(function (cache) {
+      return Promise.all(
+        APP_SHELL.map(function (url) {
+          return cache.add(url).catch(function () {});
+        })
+      );
+    }).then(function () {
+      return self.skipWaiting();
+    })
+  );
+});
+
+self.addEventListener('activate', function (e) {
+  e.waitUntil(
+    caches.keys().then(function (keys) {
+      return Promise.all(
+        keys.filter(function (k) { return k !== CACHE_NAME; }).map(function (k) {
+          return caches.delete(k);
+        })
+      );
+    }).then(function () {
+      return self.clients.claim();
+    })
+  );
+});
+
 self.addEventListener('fetch', function (e) {
-  if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
-  e.respondWith(fetch(e.request));
+  if (e.request.method !== 'GET') return;
+  let url;
+  try {
+    url = new URL(e.request.url);
+  } catch (_) {
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/mcp' || url.pathname.startsWith('/mcp/')) return;
+
+  const isNav = e.request.mode === 'navigate';
+  const shouldCache = isNav || APP_SHELL.indexOf(url.pathname) > -1;
+
+  e.respondWith(
+    fetch(e.request).then(function (res) {
+      if (shouldCache && res && res.ok && res.type === 'basic') {
+        const clone = res.clone();
+        caches.open(CACHE_NAME).then(function (cache) {
+          cache.put(e.request, clone).catch(function () {});
+        }).catch(function () {});
+      }
+      return res;
+    }).catch(function () {
+      return caches.match(e.request).then(function (cached) {
+        if (cached) return cached;
+        if (isNav) {
+          return caches.match(url.pathname === '/invite' ? '/invite' : '/');
+        }
+        return new Response('Hors-ligne', { status: 503, statusText: 'Offline' });
+      });
+    })
+  );
 });
