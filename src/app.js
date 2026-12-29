@@ -100,7 +100,36 @@ function esc(s) {
 function jsStr(s) {
   return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
-function msg(t) { const el = $('msg'); if (el) el.textContent = t || ''; }
+let _msgTimer = null;
+function hideMsg() {
+  if (_msgTimer) { clearTimeout(_msgTimer); _msgTimer = null; }
+  const el = $('msg');
+  if (el) el.classList.remove('show');
+}
+function msg(t, opts = {}) {
+  const el = $('msg');
+  if (!el) return;
+  if (_msgTimer) { clearTimeout(_msgTimer); _msgTimer = null; }
+  if (!t) {
+    el.classList.remove('show');
+    el.innerHTML = '';
+    return;
+  }
+  const hasUndo = opts && typeof opts.onUndo === 'function';
+  el.innerHTML = `<span class="msg-text">${esc(t)}</span>` + (hasUndo ? `<button type="button" class="msg-undo">${esc(opts.undoLabel || 'Annuler')}</button>` : '');
+  if (hasUndo) {
+    const btn = el.querySelector('.msg-undo');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        hideMsg();
+        opts.onUndo();
+      });
+    }
+  }
+  el.classList.add('show');
+  const duration = Number(opts && opts.duration) || (hasUndo ? 5000 : 3000);
+  _msgTimer = setTimeout(hideMsg, duration);
+}
 function errorToast(t) {
   const txt = $('toastText'); const box = $('toast');
   if (txt && box) { txt.textContent = t; box.style.display = 'block'; }
@@ -464,6 +493,7 @@ async function startFamilySession(user) {
 
   const hhRef = doc(db, 'households', HOUSEHOLD_ID);
   setAuthUi('signed-in');
+  applyFiltersUi();
 
   const onErr = (op, path) => (err) => {
     handleFirestoreError(err, op, path);
@@ -538,15 +568,25 @@ async function startFamilySession(user) {
 }
 
 // ---------- UI State & Navigation ----------
+const FILTERS_STORAGE_KEY = 'courses-buenos-filters-open';
+function loadFiltersOpen() {
+  try {
+    const saved = localStorage.getItem(FILTERS_STORAGE_KEY);
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+  } catch (_) {}
+  return typeof window !== 'undefined' && window.innerWidth >= 640;
+}
 let currentView = 'courses';
-let F = { rayon: 'Tous', acheter: 'Toutes', panier: 'Tous', freq: 'Toutes', cat: 'Toutes', racherter: 'Toutes', statut: 'Tous' };
-let filtersOpen = true;
+let F = { rayon: 'Tous', acheter: 'Toutes', panier: 'Tous', freq: 'Toutes', cat: 'Toutes', racherter: 'Toutes' };
+let filtersOpen = loadFiltersOpen();
 let openRecetteId = null;
 let recetteReturnTo = 'list';
 let _recapHistPushed = false;
 let editingCourseId = null;
 let editingRecetteId = null;
 let deleteTarget = null;
+let confirmCallback = null;
 let _lastRenderAt = 0;
 let _delPress = null;
 
@@ -571,6 +611,32 @@ function refreshThemeControls() {
   buildChips();
 }
 
+function activeFiltersFor(view) {
+  const out = [];
+  if (view === 'courses') {
+    if (F.rayon !== 'Tous') out.push(`Rayon : ${F.rayon}`);
+    if (F.acheter !== 'Toutes') out.push(`À acheter : ${F.acheter}`);
+    if (F.panier !== 'Tous') {
+      const pLabel = F.panier === 'Panier Auchan' ? 'Auchan' : F.panier === 'Panier Leclerc' ? 'Leclerc' : F.panier;
+      out.push(`Panier : ${pLabel}`);
+    }
+    if (F.freq !== 'Toutes') out.push(`Fréquence : ${F.freq}`);
+  } else if (view === 'recettes') {
+    if (F.cat !== 'Toutes') out.push(`Catégorie : ${F.cat}`);
+    if (F.racherter !== 'Toutes') out.push(`À acheter : ${F.racherter}`);
+  }
+  return out;
+}
+
+function applyFiltersUi() {
+  const fc = $('filtersCourses'); if (fc) fc.style.display = filtersOpen ? '' : 'none';
+  const fr = $('filtersRecettes'); if (fr) fr.style.display = filtersOpen ? '' : 'none';
+  const et = $('eventTop'); if (et) et.style.display = filtersOpen ? '' : 'none';
+  const ce = $('chipsEvents'); if (ce) ce.style.display = filtersOpen ? '' : 'none';
+  const es = $('eventSummary'); if (es) es.style.display = filtersOpen ? 'none' : 'block';
+  updateSummary();
+}
+
 function show(v) {
   currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
   $('viewCourses').style.display = v === 'courses' ? '' : 'none';
@@ -581,7 +647,7 @@ function show(v) {
   $('viewEventsBody').style.display = v === 'events' ? '' : 'none';
   $('viewRecetteDetail').style.display = 'none';
   $('viewRecapBody').style.display = v === 'recap' ? '' : 'none';
-  updateSummary();
+  applyFiltersUi();
   $('tabCourses').className = v === 'courses' ? 'on' : '';
   $('tabRecettes').className = v === 'recettes' ? 'on' : '';
   $('tabEvents').className = v === 'events' ? 'on' : '';
@@ -591,33 +657,49 @@ function show(v) {
 
 function foldFilters() {
   filtersOpen = !filtersOpen;
-  $('filtersCourses').style.display = filtersOpen ? '' : 'none';
-  $('filtersRecettes').style.display = filtersOpen ? '' : 'none';
-  $('eventTop').style.display = filtersOpen ? '' : 'none';
-  $('eventActions').style.display = filtersOpen ? '' : 'none';
-  $('eventSummary').style.display = filtersOpen ? 'none' : 'block';
-  $('toggleFilters').textContent = filtersOpen ? 'Filtres ▴' : 'Filtres ▾';
+  try { localStorage.setItem(FILTERS_STORAGE_KEY, filtersOpen ? '1' : '0'); } catch (_) {}
+  applyFiltersUi();
+}
+
+function resetFilters() {
+  if (currentView === 'courses') {
+    F.rayon = 'Tous'; F.acheter = 'Toutes'; F.panier = 'Tous'; F.freq = 'Toutes';
+  } else if (currentView === 'recettes') {
+    F.cat = 'Toutes'; F.racherter = 'Toutes';
+  }
+  buildChips();
+  render();
   updateSummary();
+  msg('Filtres réinitialisés');
 }
 
 function updateSummary() {
-  const el = $('filterSummary');
-  if (!el) return;
-  if (filtersOpen) { el.style.display = 'none'; return; }
-  const coursesVis = $('viewCourses').style.display !== 'none';
-  const eventsVis = $('viewEvents').style.display !== 'none';
-  if (eventsVis) {
-    el.style.display = 'none';
+  const toggleBtn = $('toggleFilters');
+  const hideToggle = currentView === 'recap' || openRecetteId !== null;
+  const active = hideToggle ? [] : activeFiltersFor(currentView);
+  if (toggleBtn) {
+    toggleBtn.style.display = hideToggle ? 'none' : '';
+    toggleBtn.textContent = `Filtres${active.length ? ` (${active.length})` : ''} ${filtersOpen ? '▴' : '▾'}`;
+    toggleBtn.classList.toggle('has-active', active.length > 0);
+  }
+
+  const evSummary = $('eventSummary');
+  if (currentView === 'events' && evSummary) {
     const ev = curEvent();
-    $('eventSummary').textContent = ev
+    evSummary.textContent = ev
       ? `${ev.name} · ${curMeal ? slotLabel(curDay, curMeal) : ''} · ${curItems().length} article(s)`
       : 'Aucun événement';
+  }
+
+  const el = $('filterSummary');
+  if (!el) return;
+  if (hideToggle || currentView === 'events' || !active.length) {
+    el.style.display = 'none';
+    el.innerHTML = '';
     return;
   }
-  el.textContent = coursesVis
-    ? `Rayon : ${F.rayon} · À acheter : ${F.acheter} · Panier : ${F.panier} · Fréquence : ${F.freq}`
-    : `Catégorie : ${F.cat} · À acheter : ${F.racherter} · Statut : ${F.statut}`;
-  el.style.display = 'block';
+  el.innerHTML = `<span class="fs-text">${esc(active.join(' · '))}</span><button type="button" class="fs-reset" onclick="resetFilters()">Réinitialiser</button>`;
+  el.style.display = 'flex';
 }
 
 function chipRow(id, key, values, labels) {
@@ -636,7 +718,6 @@ function buildChips() {
   chipRow('chipsFreq', 'freq', ['Toutes', 'Non définie', 'Récurrent', 'Rare']);
   chipRow('chipsCat', 'cat', ['Toutes', 'Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'], ['Toutes', '🥨 Apéro', '🥗 Entrée', '🍽️ Plat', '🍰 Dessert', '🥤 Boisson']);
   chipRow('chipsRAcheter', 'racherter', ['Toutes', 'Oui', 'Non']);
-  chipRow('chipsStatut', 'statut', ['Tous', 'Idée', 'Dans le panier']);
 }
 
 function updateSearchClear(input) {
@@ -696,12 +777,11 @@ function render() {
     return `<div class="item${_newKeys['c' + r.id] ? ' newitem' : ''}">${qty}${iconHtml(r)}<div class="grow"><div class="name">${esc(r.article)}</div><div class="sub">${esc(r.quantite)} · ${esc(r.theme)} · ${esc(r.frequence)}</div></div><div class="side"><select class="${cls}" onchange="setPanier('${jsStr(r.id)}',this.value)">${[['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map((p) => `<option value="${p[0]}" ${p[0] === r.panier ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('${jsStr(r.id)}')">✎</button><button class="delbtn" data-del="c${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('${jsStr(r.id)}')">🗑</button></div></div></div>`;
   }).join('') || '<div class="count">Aucun article</div>';
 
-  const rc = F.cat, ra = F.racherter, rs = F.statut;
+  const rc = F.cat, ra = F.racherter;
   const rse = findNorm($('rSearch') ? $('rSearch').value : '');
   const rl = DATA.recettes.filter((r) => (
     (rc === 'Toutes' || r.categorie === rc) &&
     (ra === 'Toutes' || (ra === 'Oui') === (r.aAcheter === true)) &&
-    (rs === 'Tous' || r.statut === rs) &&
     (!rse || findNorm(r.recette).includes(rse))
   )).sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
   $('countRecettes').textContent = `${rl.length} recette(s)`;
@@ -711,8 +791,8 @@ function render() {
 
   renderRecetteDetail();
   renderRecap();
-  updateSummary();
   renderEvents();
+  updateSummary();
 }
 
 // ---------- Courses Actions ----------
@@ -720,10 +800,31 @@ async function setNb(id, v) {
   v = Math.max(0, Math.min(999, Math.round(Number(v) || 0)));
   const r = DATA.courses.find((x) => x.id === id);
   if (!r) return;
+  const prevNb = Number(r.nb) || 0;
+  const prevPanier = r.panier || 'Vide';
+  const articleName = r.article;
   const update = { nb: v, updatedAt: serverTimestamp() };
   if (v === 0) update.panier = 'Vide';
   try {
     await updateDoc(doc(db, 'courses', id), update);
+    if (v === 0 && prevNb > 0) {
+      msg(`« ${articleName} » retiré de la liste`, {
+        undoLabel: 'Annuler',
+        onUndo: async () => {
+          try {
+            await updateDoc(doc(db, 'courses', id), {
+              nb: prevNb,
+              panier: prevPanier,
+              updatedAt: serverTimestamp(),
+            });
+            msg(`« ${articleName} » restauré`);
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, `courses/${id}`);
+            errorToast(`Erreur : impossible de restaurer « ${articleName} ».`);
+          }
+        },
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `courses/${id}`);
     errorToast(`Erreur : quantité de « ${r.article} » non enregistrée.`);
@@ -900,33 +1001,54 @@ async function saveEdit() {
   }
 }
 
+function openConfirm({ title, text, confirmLabel = 'Supprimer', onConfirm }) {
+  deleteTarget = null;
+  confirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
+  $('confirmTitle').textContent = title || 'Confirmer ?';
+  $('confirmText').textContent = text || '';
+  const btn = $('confirmActionBtn');
+  if (btn) btn.textContent = confirmLabel;
+  $('confirmOverlay').style.display = 'flex';
+}
 function askDeleteCourse(id) {
   if (!delPressOk_('c' + id)) return;
   const r = DATA.courses.find((x) => x.id === id); if (!r) return;
+  confirmCallback = null;
   deleteTarget = { type: 'course', id };
   $('confirmTitle').textContent = 'Supprimer cet article ?';
   $('confirmText').textContent = `« ${r.article} » sera définitivement retiré de la liste de courses.`;
+  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
   $('confirmOverlay').style.display = 'flex';
 }
 function askDeleteRecette(id) {
   if (!delPressOk_('r' + id)) return;
   const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
+  confirmCallback = null;
   deleteTarget = { type: 'recette', id };
   $('confirmTitle').textContent = 'Supprimer cette recette ?';
   $('confirmText').textContent = `« ${r.recette} » et ses ingrédients seront définitivement supprimés.`;
+  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
   $('confirmOverlay').style.display = 'flex';
 }
 function askDeleteIngredient(id) {
   if (!delPressOk_('i' + id)) return;
   const ing = DATA.recetteIngs.find((x) => x.id === id); if (!ing) return;
+  confirmCallback = null;
   deleteTarget = { type: 'ing', id };
   $('confirmTitle').textContent = 'Supprimer cet ingrédient ?';
   $('confirmText').textContent = `« ${ing.name} » sera retiré de la recette.`;
+  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
   $('confirmOverlay').style.display = 'flex';
 }
-function closeConfirm() { $('confirmOverlay').style.display = 'none'; deleteTarget = null; }
+function closeConfirm() { $('confirmOverlay').style.display = 'none'; deleteTarget = null; confirmCallback = null; }
 
 async function doDelete() {
+  if (typeof confirmCallback === 'function') {
+    const fn = confirmCallback;
+    closeConfirm();
+    await fn();
+    return;
+  }
   if (!deleteTarget) return;
   const t = deleteTarget; closeConfirm();
   try {
@@ -993,6 +1115,7 @@ function openRecette(id) {
   $('viewRecettes').style.display = 'none';
   $('viewRecettesBody').style.display = 'none';
   renderRecetteDetail();
+  updateSummary();
   window.scrollTo(0, 0);
 }
 function closeRecette() {
@@ -1010,6 +1133,7 @@ function closeRecette() {
     $('viewRecettes').style.display = '';
     $('viewRecettesBody').style.display = '';
   }
+  applyFiltersUi();
   render();
 }
 function renderRecetteDetail() {
@@ -1026,7 +1150,7 @@ function renderRecetteDetail() {
     ings.map((ing) => {
       const q = ingQty(r, ing);
       const chip = ing.mode === 'ajusté'
-        ? `<span class="ingchip adj">×${pers}</span><button class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('${jsStr(ing.id)}')">↺</button>`
+        ? `<span class="ingchip adj">ajusté</span><button class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('${jsStr(ing.id)}')">↺</button>`
         : `<span class="ingchip follow">×${pers}</span>`;
       return `<div class="ingline"><div class="iname clickable" title="Modifier" onclick="openIngEdit('${jsStr(ing.id)}')"><div>${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)} ${esc(ing.unit)} / pers. · ${esc(ing.rayon)}</div></div>${chip}<span class="istep"><button title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroIng('${jsStr(ing.id)}')">0</button><button aria-label="Diminuer" onclick="stepIng('${jsStr(ing.id)}',-1)">−</button><span class="iqty">${fmtQty(q)} ${esc(ing.unit)}</span><button aria-label="Augmenter" onclick="stepIng('${jsStr(ing.id)}',1)">+</button></span><button class="iconbtn" data-del="i${esc(ing.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('${jsStr(ing.id)}')">🗑</button></div>`;
     }).join('');
@@ -1583,9 +1707,11 @@ async function confirmDupEvent() {
 function askDeleteEvent() {
   if (!deleteTapOk_()) return;
   const e = curEvent(); if (!e) return;
+  confirmCallback = null;
   deleteTarget = { type: 'event', id: e.id };
   $('confirmTitle').textContent = 'Supprimer cet événement ?';
   $('confirmText').textContent = `« ${e.name} » et ses ${curItems().length} articles seront définitivement supprimés.`;
+  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
   $('confirmOverlay').style.display = 'flex';
 }
 
@@ -1731,13 +1857,18 @@ function setEditPart(p) {
   editItemPart = p;
   PARTS.forEach((x) => { const b = $(PART_SEG_IDS[x]); if (b) b.className = x === p ? 'on' : ''; });
 }
+function onEditItemSlotChange() {
+  const slot = ($('editItemSlot') && $('editItemSlot').value || '').split('|');
+  const repas = slot[1] || '';
+  const wrap = $('editItemPartWrap');
+  if (wrap) wrap.style.display = MEALS.includes(repas) ? '' : 'none';
+}
 function openEditItem(id) {
   const it = curItems().find((x) => x.id === id); if (!it) return;
   editingItemId = id;
   $('editItemTitle').textContent = "Modifier l'article" + (it.ajoutePar ? ' - ajouté par ' + it.ajoutePar : '');
   $('editItemName').value = it.name;
   $('editItemComment').value = it.commentaire || '';
-  $('editItemPartWrap').style.display = MEALS.includes(it.repas) ? '' : 'none';
   setEditPart(it.partie || 'Plat');
   const themes = DATA.themes.slice();
   if (it.rayon && !themes.includes(it.rayon)) themes.push(it.rayon);
@@ -1750,6 +1881,7 @@ function openEditItem(id) {
   const cur = `${it.jour || ''}|${it.repas || ''}`;
   if (!opts.some((o) => o.v === cur)) opts.push({ v: cur, l: `${it.repas || 'Sans catégorie'}${it.jour ? ' · ' + it.jour : ''}` });
   $('editItemSlot').innerHTML = opts.map((o) => `<option value="${esc(o.v)}"${o.v === cur ? ' selected' : ''}>${esc(o.l)}</option>`).join('');
+  onEditItemSlotChange();
   $('editItemOverlay').style.display = 'flex';
 }
 function closeEditItem() { $('editItemOverlay').style.display = 'none'; editingItemId = null; }
@@ -1789,9 +1921,11 @@ async function saveEditItem() {
 function askDeleteEventItem(id) {
   if (!delPressOk_('e' + id)) return;
   const it = curItems().find((x) => x.id === id); if (!it) return;
+  confirmCallback = null;
   deleteTarget = { type: 'eventItem', id };
   $('confirmTitle').textContent = 'Supprimer cet article ?';
   $('confirmText').textContent = `« ${it.name} » sera retiré de l’événement.`;
+  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
   $('confirmOverlay').style.display = 'flex';
 }
 
@@ -1889,6 +2023,7 @@ function renderEventRecap() {
   $('recapBody').innerHTML = html || '<div class="sub">Événement vide.</div>';
 }
 function recapEvent() { if (!curEvent()) return; _recapOpen = {}; renderEventRecap(); $('recapOverlay').style.display = 'flex'; }
+function closeRecap() { $('recapOverlay').style.display = 'none'; }
 function toggleRecap(key) { _recapOpen[key] = !_recapOpen[key]; renderEventRecap(); }
 function setRecapAll(v) { recapSections().forEach((sec) => sec.meals.forEach((m) => { _recapOpen[m.key] = v; })); renderEventRecap(); }
 function mealSlotLabel(jour, repas) {
@@ -2128,6 +2263,7 @@ function extractEvent() {
   $('extractText').value = lines.join('\n');
   $('extractOverlay').style.display = 'flex';
 }
+function closeExtract() { $('extractOverlay').style.display = 'none'; }
 function printCourses() {
   const e = curEvent(); if (!e) return;
   let html = `<h1>${esc(e.name)}</h1><div class="psub">Liste par rayon — articles restant à prendre</div>`;
@@ -2336,18 +2472,24 @@ async function addFamilyMember() {
     setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de l’ajout.', true);
   }
 }
-async function removeFamilyMember(email) {
-  if (!window.confirm(`Retirer l’accès complet pour « ${email} » ?`)) return;
-  setMemberMsg('adminMembersMsg', 'Suppression en cours…', false);
-  try {
-    const res = await authFetch(`/api/admin/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
-    DATA.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : DATA.invitedEmails;
-    DATA.memberNames = res.memberNames && typeof res.memberNames === 'object' ? res.memberNames : DATA.memberNames;
-    renderAdminMembers();
-    setMemberMsg('adminMembersMsg', `${email} retiré.`, false);
-  } catch (err) {
-    setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de la suppression.', true);
-  }
+function removeFamilyMember(email) {
+  openConfirm({
+    title: 'Retirer l’accès complet ?',
+    text: `Retirer l’accès complet pour « ${email} » ?`,
+    confirmLabel: 'Retirer',
+    onConfirm: async () => {
+      setMemberMsg('adminMembersMsg', 'Suppression en cours…', false);
+      try {
+        const res = await authFetch(`/api/admin/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
+        DATA.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : DATA.invitedEmails;
+        DATA.memberNames = res.memberNames && typeof res.memberNames === 'object' ? res.memberNames : DATA.memberNames;
+        renderAdminMembers();
+        setMemberMsg('adminMembersMsg', `${email} retiré.`, false);
+      } catch (err) {
+        setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de la suppression.', true);
+      }
+    },
+  });
 }
 
 // ---------- Per-Account AI Agent Tokens & Prompt (API REST & MCP) ----------
@@ -2481,23 +2623,29 @@ async function createAccountToken() {
   }
 }
 
-async function revokeAccountToken(id, label) {
-  if (!window.confirm(`Révoquer immédiatement le jeton de « ${label} » ?`)) return;
-  setMemberMsg('accountTokensMsg', 'Révocation…', false);
-  try {
-    await authFetch(`/api/account/agent-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    accountTokensCache = accountTokensCache.filter((t) => t.id !== id);
-    if (lastCreatedAccountBundle && lastCreatedAccountBundle.meta && lastCreatedAccountBundle.meta.id === id) {
-      lastCreatedAccountBundle = null;
-      const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
-      const val = $('accountTokenValue'); if (val) val.value = '';
-    }
-    renderAccountTokens();
-    updateAccountPrompt();
-    setMemberMsg('accountTokensMsg', `Jeton « ${label} » révoqué.`, false);
-  } catch (err) {
-    setMemberMsg('accountTokensMsg', err && err.message ? err.message : 'Erreur lors de la révocation.', true);
-  }
+function revokeAccountToken(id, label) {
+  openConfirm({
+    title: 'Révoquer ce jeton ?',
+    text: `Révoquer immédiatement le jeton de « ${label} » ?`,
+    confirmLabel: 'Révoquer',
+    onConfirm: async () => {
+      setMemberMsg('accountTokensMsg', 'Révocation…', false);
+      try {
+        await authFetch(`/api/account/agent-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        accountTokensCache = accountTokensCache.filter((t) => t.id !== id);
+        if (lastCreatedAccountBundle && lastCreatedAccountBundle.meta && lastCreatedAccountBundle.meta.id === id) {
+          lastCreatedAccountBundle = null;
+          const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
+          const val = $('accountTokenValue'); if (val) val.value = '';
+        }
+        renderAccountTokens();
+        updateAccountPrompt();
+        setMemberMsg('accountTokensMsg', `Jeton « ${label} » révoqué.`, false);
+      } catch (err) {
+        setMemberMsg('accountTokensMsg', err && err.message ? err.message : 'Erreur lors de la révocation.', true);
+      }
+    },
+  });
 }
 
 function getAccountPromptContext() {
@@ -2773,19 +2921,25 @@ async function addEventMember() {
     setMemberMsg('eventMembersMsg', err && err.message ? err.message : 'Erreur lors de l’ajout.', true);
   }
 }
-async function removeEventMember(email) {
+function removeEventMember(email) {
   const e = curEvent(); if (!e) return;
-  if (!window.confirm(`Retirer « ${email} » de l’événement « ${e.name} » ?`)) return;
-  setMemberMsg('eventMembersMsg', 'Suppression en cours…', false);
-  try {
-    const res = await authFetch(`/api/events/${encodeURIComponent(e.id)}/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
-    e.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : e.invitedEmails;
-    e.invitedNames = res.invitedNames && typeof res.invitedNames === 'object' ? res.invitedNames : e.invitedNames;
-    renderEventAccess();
-    setMemberMsg('eventMembersMsg', `${email} retiré de cet événement.`, false);
-  } catch (err) {
-    setMemberMsg('eventMembersMsg', err && err.message ? err.message : 'Erreur lors de la suppression.', true);
-  }
+  openConfirm({
+    title: 'Retirer de l’événement ?',
+    text: `Retirer « ${email} » de l’événement « ${e.name} » ?`,
+    confirmLabel: 'Retirer',
+    onConfirm: async () => {
+      setMemberMsg('eventMembersMsg', 'Suppression en cours…', false);
+      try {
+        const res = await authFetch(`/api/events/${encodeURIComponent(e.id)}/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
+        e.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : e.invitedEmails;
+        e.invitedNames = res.invitedNames && typeof res.invitedNames === 'object' ? res.invitedNames : e.invitedNames;
+        renderEventAccess();
+        setMemberMsg('eventMembersMsg', `${email} retiré de cet événement.`, false);
+      } catch (err) {
+        setMemberMsg('eventMembersMsg', err && err.message ? err.message : 'Erreur lors de la suppression.', true);
+      }
+    },
+  });
 }
 function closeAdmin() { $('adminOverlay').style.display = 'none'; }
 function cancelAdmin() { adminDraft = adminBase(); adminConfirm = false; renderAdmin(); closeAdmin(); }
@@ -2893,18 +3047,63 @@ async function confirmSaveAdmin() {
   }
 }
 
-// Placeholder functions retained for compatibility with extracted HTML buttons
-function cancelEditCourse() {}
-function cancelEditRecette() {}
 function onVersionBannerTap() { window.location.reload(); }
+
+const OVERLAY_CLOSERS = {
+  confirmOverlay: closeConfirm,
+  ingEditOverlay: closeIngEdit,
+  recapPickOverlay: closeRecapPick,
+  recapQtyOverlay: closeRecapQty,
+  recapNbOverlay: closeRecapNb,
+  partOverlay: closePart,
+  eventEditOverlay: closeEventEdit,
+  swapOverlay: closeSwapMeal,
+  clearMealOverlay: closeClearMeal,
+  mealActionsOverlay: closeMealActions,
+  moveOverlay: closeMoveMeal,
+  extractChoiceOverlay: closeExtractChoice,
+  findOverlay: closeFindItem,
+  editOverlay: closeEdit,
+  dupOverlay: closeDupEvent,
+  editItemOverlay: closeEditItem,
+  shareOverlay: closeShare,
+  recapOverlay: closeRecap,
+  adminOverlay: closeAdmin,
+  accountOverlay: closeAccount,
+  eventAccessOverlay: closeEventAccess,
+  extractOverlay: closeExtract,
+};
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const overlays = Array.from(document.querySelectorAll('.overlay')).filter((el) => el.style.display === 'flex');
+  if (overlays.length) {
+    let topEl = overlays[0];
+    let topZ = parseInt(getComputedStyle(topEl).zIndex, 10) || 0;
+    for (let i = 1; i < overlays.length; i++) {
+      const z = parseInt(getComputedStyle(overlays[i]).zIndex, 10) || 0;
+      if (z >= topZ) { topZ = z; topEl = overlays[i]; }
+    }
+    const closer = OVERLAY_CLOSERS[topEl.id];
+    if (closer) {
+      e.preventDefault();
+      closer();
+    }
+    return;
+  }
+  const dd = $('evDropdown');
+  if (dd && dd.style.display !== 'none') {
+    e.preventDefault();
+    dd.style.display = 'none';
+  }
+});
 
 // Expose handlers globally for inline onclick attributes
 Object.assign(window, {
-  handleGoogleSignIn, signOutFamily, show, foldFilters, pickChip, updateSearchClear, clearSearch, render,
+  handleGoogleSignIn, signOutFamily, show, foldFilters, resetFilters, pickChip, updateSearchClear, clearSearch, render,
   setNb, setPanier, addCourse, toggleRecette, addRecette,
   editCourse, editRecette, saveEdit, closeEdit,
   askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doDelete,
-  cancelEditCourse, cancelEditRecette,
   openRecette, closeRecette, setPersons, stepIng, zeroIng, resyncIng,
   openIngEdit, closeIngEdit, saveIngEdit,
   recapIngClick, closeRecapPick, recapPickChoose,
@@ -2914,15 +3113,15 @@ Object.assign(window, {
   dupEvent, closeDupEvent, confirmDupEvent, askDeleteEvent,
   toggleSelectEvent, toggleEventSel, allEventSel, copyEventSel,
   quickAddEventItem, toggleEventItem, setEventQty, editItemName, cancelItemName, saveItemName,
-  setCurPart, setEditPart, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
+  setCurPart, setEditPart, onEditItemSlotChange, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
   pickDay, pickMeal, openPart, closePart, savePart,
-  recapEvent, toggleRecap, setRecapAll,
+  recapEvent, closeRecap, toggleRecap, setRecapAll,
   openSwapMeal, closeSwapMeal, doSwapMeal,
   recapTouchStart, recapTouchEnd, openMealActions, closeMealActions, mealActionsMove, mealActionsClear,
   openMoveMeal, closeMoveMeal, doMoveMeal, openClearMeal, closeClearMeal, confirmClearMeal,
   openFindItem, closeFindItem, onFindQuery, clearFindQuery, toggleFindSec, moveFoundItem,
   printRecap, openExtractChoice, closeExtractChoice, extractChoiceText, extractChoicePdf,
-  extractEvent, printCourses, printMeal, copyExtract,
+  extractEvent, closeExtract, printCourses, printMeal, copyExtract,
   openShare, closeShare, doShare, copyGuestUrl, doRevokeShare,
   toggleSelectCourses, toggleCourseSel, allCoursesSel, putInEvent,
   openAdmin, closeAdmin, cancelAdmin, cancelAdminConfirm, toggleAdminItem, addAdminItem, saveAdmin, confirmSaveAdmin,
@@ -2932,6 +3131,8 @@ Object.assign(window, {
   openEventAccess, closeEventAccess, addEventMember, removeEventMember,
   onVersionBannerTap,
 });
+
+applyFiltersUi();
 
 // Bootstrap auth state listener
 if (!normalizeLocalhostForAuth()) {

@@ -1,7 +1,7 @@
 body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
   header{background:#28511f;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:8px}
-  header button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;padding:8px 14px;font-size:14px;cursor:pointer;flex:none}
-  #toggleFilters{background:#d32f2f;color:#fff;padding:9px 16px;font-size:15px;font-weight:800;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+  header button{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:7px 13px;font-size:14px;font-weight:700;cursor:pointer;flex:none}
+  #toggleFilters{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.28);padding:7px 13px;font-size:14px;font-weight:700}
   .subhead{padding:10px 12px 0;color:#5a6b5a;font-size:13px}
   select,input,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #b9cbb9;border-radius:10px;font-size:16px;background:#fff}
   .gate{margin:16px 12px;background:#fff;border-radius:12px;padding:16px}
@@ -52,13 +52,17 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
   .seg{display:flex;gap:6px}
   .seg button{flex:1;padding:9px 4px;border-radius:10px;border:1px solid #b9cbb9;background:#fff;font-size:14px;cursor:pointer;color:#223}
   .seg button.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
-  .eventsummary{padding:10px 14px 2px;font-weight:700;color:#28511f}
+  .eventsummary{padding:10px 14px 2px;font-weight:700;color:#28511f;cursor:pointer}
   .thumb{flex:none;width:46px;height:46px;border-radius:11px;object-fit:cover;background:#eef4ee}
   .searchwrap{padding:8px 12px 2px}
   .recap h3{margin:12px 0 4px;color:#28511f;font-size:15px}.recap ul{margin:2px 0 6px;padding-left:18px}
-  #msg{padding:0 12px 16px;color:#28511f;font-weight:600}
+  #msg{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translate(-50%,16px);z-index:80;max-width:min(92vw,460px);box-sizing:border-box;display:flex;align-items:center;gap:12px;background:#1c2b1c;color:#fff;padding:11px 16px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:14px;font-weight:600;line-height:1.35;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease}
+  #msg.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+  #msg .msg-text{flex:1;min-width:0}
+  #msg .msg-undo{flex:none;border:0;border-radius:9px;background:#a5d6a7;color:#142812;padding:6px 12px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap}
+  #msg .msg-undo:active{opacity:.85}
   .overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;align-items:flex-end;justify-content:center}
-  .sheet{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px;box-sizing:border-box}
+  .sheet{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-sizing:border-box}
   .sheet h2{margin:0 0 12px;font-size:18px}
   .sheet button{width:100%;margin-top:10px;padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:17px;font-weight:700;cursor:pointer}
   .sheet button.grey{background:#8a9a8a}
