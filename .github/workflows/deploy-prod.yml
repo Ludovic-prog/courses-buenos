@@ -65,6 +65,9 @@ jobs:
       - name: Installation de gcloud
         uses: google-github-actions/setup-gcloud@v2
 
+      - name: Installation du composant gcloud alpha
+        run: gcloud components install alpha --quiet
+
       - name: Déploiement Cloud Run
         run: |
           gcloud alpha run deploy "${SERVICE_NAME}" \
