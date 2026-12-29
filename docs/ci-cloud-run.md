@@ -150,9 +150,12 @@ pour que la connexion Google fonctionne sur l'aperçu. À ne faire qu'une fois.
 
 ## Annexe — Tout-en-un Cloud Shell (étapes 1 à 4 en un seul collage)
 
-Ouvrir [console.cloud.google.com](https://console.cloud.google.com), activer
-**Cloud Shell** (icône terminal en haut à droite), coller le bloc entier et
-appuyer sur Entrée. Il crée le budget d'alerte, la base de test, le compte de
+Version recommandée : le script `scripts/activation-cloud-shell.sh` du dépôt,
+idempotent et auto-vérifiant, en une seule commande dans Cloud Shell :
+`bash <(curl -sL https://raw.githubusercontent.com/Ludovic-prog/courses-buenos/ci/89-cloud-run-pipeline/scripts/activation-cloud-shell.sh)`
+(exécuté avec succès le 2026-12-29). Le bloc équivalent, à coller dans
+[console.cloud.google.com](https://console.cloud.google.com) via **Cloud Shell**
+(icône terminal en haut à droite), reste ci-dessous pour référence. Il crée le budget d'alerte, la base de test, le compte de
 service et la fédération d'identité, puis affiche les deux valeurs à reporter
 dans les variables GitHub (étape 4 de la mise en service). Si une commande
 répond « already exists », c'est sans gravité : passer à la suite.
