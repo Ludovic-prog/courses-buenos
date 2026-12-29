@@ -9,7 +9,8 @@ const RECETTE_CATS = ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'];
 const RECETTE_STATUTS = ['Idée', 'Dans le panier'];
 const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', ''];
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
-const MAX_ACTIVE_TOKENS = 30;
+const MAX_ACTIVE_TOKENS = 60;
+const MAX_TOKENS_PER_USER = 10;
 const LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
 const FAIL_WINDOW_MS = 10 * 60 * 1000;
 const MAX_IP_FAILS = 20;
@@ -126,7 +127,7 @@ function createAgentModule(deps) {
     norm,
     safeOrigin,
     handleApiError,
-    requireAdmin,
+    requireVerifiedUser,
   } = deps;
 
   // In-memory rate limiting for failed agent auth attempts and lastUsedAt write throttling
@@ -187,7 +188,6 @@ function createAgentModule(deps) {
     const digest = hashToken(rawToken);
     const snap = await db.collection('agentTokens')
       .where('tokenHash', '==', digest)
-      .where('active', '==', true)
       .limit(1)
       .get();
 
@@ -198,9 +198,9 @@ function createAgentModule(deps) {
 
     const doc = snap.docs[0];
     const data = doc.data() || {};
-    if (!timingSafeHexEqual(digest, data.tokenHash)) {
+    if (data.active !== true || !timingSafeHexEqual(digest, data.tokenHash)) {
       recordIpFailure(ip);
-      throw httpError(401, 'Jeton d’agent invalide.');
+      throw httpError(401, 'Jeton d’agent inconnu ou révoqué.');
     }
 
     const ownerEmail = String(data.ownerEmail || '').trim().toLowerCase();
@@ -1264,58 +1264,98 @@ function createAgentModule(deps) {
     },
   };
 
-  // ---------- 1. Admin Token Management Router (/api/admin/agent-tokens) ----------
-  const adminTokensRouter = express.Router();
-  adminTokensRouter.use(requireAdmin);
+  // ---------- 1. Account Token Management Router (/api/account/agent-tokens) ----------
+  const accountTokensRouter = express.Router();
+  accountTokensRouter.use(requireVerifiedUser);
 
-  adminTokensRouter.get('/', async (req, res) => {
+  async function resolveCallerAccess(req) {
+    const email = req.callerEmail;
+    const cfg = await getConfig();
+    const isFullAccess = email === ADMIN_EMAIL || cfg.invitedEmails.includes(email);
+    if (isFullAccess) {
+      return { email, isFullAccess: true, allowedEventIds: null };
+    }
+    const evSnap = await db.collection('events').where('invitedEmails', 'array-contains', email).get();
+    const allowedEventIds = new Set(evSnap.docs.map((d) => d.id));
+    if (allowedEventIds.size === 0) {
+      throw httpError(403, 'Accès non autorisé.');
+    }
+    return { email, isFullAccess: false, allowedEventIds };
+  }
+
+  accountTokensRouter.get('/', async (req, res) => {
     try {
-      const snap = await db.collection('agentTokens').where('active', '==', true).get();
-      const tokens = snap.docs.map((doc) => {
-        const d = doc.data() || {};
-        return {
-          id: doc.id,
-          label: d.label || '',
-          authorName: d.authorName || d.label || '',
-          ownerEmail: d.ownerEmail || '',
-          scope: d.scope === 'event' ? 'event' : 'full',
-          eventId: d.eventId || null,
-          tokenPrefix: d.tokenPrefix || '',
-          createdAtIso: tsToIso(d.createdAt),
-          lastUsedAtIso: tsToIso(d.lastUsedAt),
-        };
-      }).sort((a, b) => String(a.createdAtIso || '').localeCompare(String(b.createdAtIso || '')));
-      return res.json({ tokens });
+      const access = await resolveCallerAccess(req);
+      const snap = await db.collection('agentTokens').where('ownerEmail', '==', req.callerEmail).get();
+      const tokens = snap.docs
+        .filter((doc) => (doc.data() || {}).active === true)
+        .map((doc) => {
+          const d = doc.data() || {};
+          return {
+            id: doc.id,
+            label: d.label || '',
+            authorName: d.authorName || d.label || '',
+            ownerEmail: d.ownerEmail || '',
+            scope: d.scope === 'event' ? 'event' : 'full',
+            eventId: d.eventId || null,
+            tokenPrefix: d.tokenPrefix || '',
+            createdAtIso: tsToIso(d.createdAt),
+            lastUsedAtIso: tsToIso(d.lastUsedAt),
+          };
+        })
+        .sort((a, b) => String(a.createdAtIso || '').localeCompare(String(b.createdAtIso || '')));
+      const origin = safeOrigin(req);
+      return res.json({
+        tokens,
+        ownerEmail: req.callerEmail,
+        isFullAccess: access.isFullAccess,
+        mcpUrl: `${origin}/mcp`,
+        restBaseUrl: `${origin}/api/agent`,
+        openApiUrl: `${origin}/api/agent/openapi.json`,
+      });
     } catch (err) {
       return handleApiError(res, err);
     }
   });
 
-  adminTokensRouter.post('/', async (req, res) => {
+  accountTokensRouter.post('/', async (req, res) => {
     try {
+      const access = await resolveCallerAccess(req);
       const body = req.body || {};
       const label = cleanStr(body.label, 80);
       if (!label) throw httpError(400, 'Nom de l’agent manquant.');
       const authorName = cleanStr(body.authorName || label, 80);
-      const ownerEmail = normalizeEmail(body.ownerEmail);
-      const scope = body.scope === 'event' ? 'event' : 'full';
+      const ownerEmail = req.callerEmail;
+      const requestedScope = body.scope === 'event' ? 'event' : 'full';
+      let scope = requestedScope;
       let eventId = null;
 
-      if (scope === 'event') {
+      if (!access.isFullAccess) {
+        if (requestedScope === 'full') {
+          throw httpError(403, 'Ton compte est limité aux événements partagés avec toi.');
+        }
+        eventId = cleanDocId(body.eventId);
+        if (!eventId || !access.allowedEventIds.has(eventId)) {
+          throw httpError(403, 'Tu ne peux créer un jeton que pour un événement auquel tu as accès.');
+        }
+        scope = 'event';
+      } else if (scope === 'event') {
         eventId = cleanDocId(body.eventId);
         if (!eventId) throw httpError(400, 'Événement manquant pour un jeton limité.');
         const evSnap = await db.collection('events').doc(eventId).get();
         if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
-      } else {
-        const cfg = await getConfig();
-        if (ownerEmail !== ADMIN_EMAIL && !cfg.invitedEmails.includes(ownerEmail)) {
-          throw httpError(400, 'Cette personne doit d’abord être dans la liste des personnes autorisées.');
-        }
       }
 
-      const activeSnap = await db.collection('agentTokens').where('active', '==', true).get();
-      if (activeSnap.size >= MAX_ACTIVE_TOKENS) {
-        throw httpError(400, `Nombre maximum de jetons actifs atteint (${MAX_ACTIVE_TOKENS}).`);
+      const [ownSnap, allActiveSnap] = await Promise.all([
+        db.collection('agentTokens').where('ownerEmail', '==', ownerEmail).get(),
+        db.collection('agentTokens').where('active', '==', true).get(),
+      ]);
+      const ownActiveCount = ownSnap.docs.filter((doc) => (doc.data() || {}).active === true).length;
+      if (ownActiveCount >= MAX_TOKENS_PER_USER) {
+        throw httpError(400, `Nombre maximum de jetons actifs atteint pour ton compte (${MAX_TOKENS_PER_USER}).`);
+      }
+      if (allActiveSnap.size >= MAX_ACTIVE_TOKENS) {
+        throw httpError(400, `Nombre maximum global de jetons actifs atteint (${MAX_ACTIVE_TOKENS}).`);
       }
 
       const rawToken = `cb_${crypto.randomBytes(24).toString('hex')}`;
@@ -1332,7 +1372,7 @@ function createAgentModule(deps) {
         tokenHash,
         active: true,
         createdAt: now,
-        createdByEmail: req.callerEmail,
+        createdByEmail: ownerEmail,
         lastUsedAt: null,
       };
       const ref = await db.collection('agentTokens').add(docData);
@@ -1359,13 +1399,18 @@ function createAgentModule(deps) {
     }
   });
 
-  adminTokensRouter.delete('/:tokenId', async (req, res) => {
+  accountTokensRouter.delete('/:tokenId', async (req, res) => {
     try {
+      await resolveCallerAccess(req);
       const tokenId = cleanDocId(req.params.tokenId);
       if (!tokenId) throw httpError(400, 'Identifiant de jeton invalide.');
       const ref = db.collection('agentTokens').doc(tokenId);
       const snap = await ref.get();
       if (!snap.exists) throw httpError(404, 'Jeton introuvable.');
+      const owner = String((snap.data() || {}).ownerEmail || '').trim().toLowerCase();
+      if (owner !== req.callerEmail) {
+        throw httpError(403, 'Tu ne peux révoquer que tes propres jetons.');
+      }
       await ref.delete();
       lastUsedWriteAt.delete(tokenId);
       return res.json({ revoked: true, id: tokenId });
@@ -1390,7 +1435,7 @@ function createAgentModule(deps) {
           BearerAuth: {
             type: 'http',
             scheme: 'bearer',
-            description: 'Jeton personnel généré dans Administration → Agents IA (ex. cb_...).',
+            description: 'Jeton personnel généré dans Mon compte → Mes jetons Agents IA (ex. cb_...).',
           },
         },
       },
@@ -2014,7 +2059,7 @@ function createAgentModule(deps) {
     });
   });
 
-  return { adminTokensRouter, agentRestRouter, mcpRouter };
+  return { accountTokensRouter, agentRestRouter, mcpRouter };
 }
 
 module.exports = { createAgentModule };

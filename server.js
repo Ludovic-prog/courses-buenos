@@ -1430,7 +1430,7 @@ app.post('/api/guest/meals/clear', async (req, res) => {
   }
 });
 
-// ---------- AI Agent Gateway (Admin Tokens, REST API + OpenAPI, Remote MCP) ----------
+// ---------- AI Agent Gateway (Account Tokens, REST API + OpenAPI, Remote MCP) ----------
 const agentMod = createAgentModule({
   db,
   FieldValue,
@@ -1446,9 +1446,9 @@ const agentMod = createAgentModule({
   norm,
   safeOrigin,
   handleApiError,
-  requireAdmin,
+  requireVerifiedUser,
 });
-app.use('/api/admin/agent-tokens', agentMod.adminTokensRouter);
+app.use('/api/account/agent-tokens', agentMod.accountTokensRouter);
 app.use('/api/agent', agentMod.agentRestRouter);
 app.use('/mcp', agentMod.mcpRouter);
 

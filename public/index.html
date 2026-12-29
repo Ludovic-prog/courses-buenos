@@ -26,7 +26,7 @@
 <div id="appShell" style="display:none">
 <div class="sticky">
 <div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
-<header><span class="brand"><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="signOutBtn" title="Se déconnecter" aria-label="Se déconnecter" onclick="signOutFamily()">⎋</button><button id="adminBtn" title="Administration" aria-label="Administration" onclick="openAdmin()">⚙️</button><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
+<header><span class="brand"><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="accountBtn" title="Mon compte &amp; Agents IA" aria-label="Mon compte et Agents IA" onclick="openAccount()">👤</button><button id="adminBtn" title="Administration" aria-label="Administration" onclick="openAdmin()">⚙️</button><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
 <div id="syncToast"></div>
 <div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
 <div id="eventGuestBanner" class="guest-banner" style="display:none">Accès invité — tu vois uniquement les événements partagés avec ton compte.</div>
@@ -308,26 +308,54 @@
     </div>
     <div id="adminMembersMsg" class="member-msg"></div>
   </div>
-  <div id="adminAgentsSection" class="member-section" style="display:none">
-    <div class="flabel" style="padding-left:0">🤖 Agents IA (API &amp; MCP)</div>
-    <div class="adminnote" style="margin-bottom:8px">Crée un jeton personnel par agent (ex. Lia, Cyrius, Marcy, Scilly). Le jeton s’affiche une seule fois et peut être révoqué à tout moment.</div>
-    <div id="adminAgentsList" class="member-list"></div>
-    <div class="member-form">
-      <input id="agentNewLabel" placeholder="Nom de l’agent, ex. Lia, Cyrius, Marcy, Scilly" maxlength="80" onkeydown="if(event.key==='Enter')createAgentToken()">
-      <select id="agentNewOwner"></select>
-      <select id="agentNewScope"></select>
-      <button type="button" class="agent-create-btn" onclick="createAgentToken()">Créer un jeton</button>
+</div></div>
+<div class="overlay" id="accountOverlay" onclick="if(event.target===this)closeAccount()"><div class="sheet">
+  <h2>👤 Mon compte</h2>
+  <div class="account-card">
+    <div class="account-card-info">
+      <div class="account-card-name" id="accountUserName"></div>
+      <div class="account-card-email" id="accountUserEmail"></div>
     </div>
-    <div id="adminAgentsMsg" class="member-msg"></div>
-    <div id="agentTokenReveal" class="token-reveal" style="display:none">
-      <div class="token-reveal-title">Jeton créé — copie-le maintenant (affiché une seule fois)</div>
-      <input id="agentTokenValue" readonly>
+    <span class="member-badge" id="accountUserRole"></span>
+    <button type="button" class="account-signout-btn" onclick="signOutFamily()">⎋ Déconnexion</button>
+  </div>
+
+  <div class="member-section">
+    <div class="flabel" style="padding-left:0">🤖 Mes jetons Agents IA (API &amp; MCP)</div>
+    <div class="adminnote" style="margin-bottom:8px">Crée un jeton personnel pour ton agent IA (ex. Gemini, Meta Muse, Lia, Cyrius, Marcy, Scilly). Le jeton s’affiche une seule fois et tu peux le révoquer à tout moment.</div>
+    <div id="accountTokensList" class="member-list"></div>
+    <div class="member-form">
+      <input id="accountAgentLabel" placeholder="Nom de l’agent, ex. Lia, Cyrius, Gemini, Muse" maxlength="80" oninput="updateAccountPrompt()" onkeydown="if(event.key==='Enter')createAccountToken()">
+      <select id="accountAgentScope" onchange="updateAccountPrompt()"></select>
+      <button type="button" class="agent-create-btn" onclick="createAccountToken()">Générer un jeton</button>
+    </div>
+    <div id="accountTokensMsg" class="member-msg"></div>
+    <div id="accountTokenReveal" class="token-reveal" style="display:none">
+      <div class="token-reveal-title">Jeton généré — copie-le maintenant (affiché une seule fois)</div>
+      <input id="accountTokenValue" readonly>
       <div class="token-actions">
-        <button type="button" onclick="copyAgentToken()">Copier le jeton</button>
-        <button type="button" class="grey" onclick="copyAgentGuide()">Copier la config complète</button>
+        <button type="button" onclick="copyAccountToken()">Copier le jeton</button>
+        <button type="button" class="grey" onclick="copyAccountPrompt()">Copier le prompt avec ce jeton</button>
       </div>
     </div>
   </div>
+
+  <div class="member-section">
+    <div class="flabel" style="padding-left:0">✨ Prompt prêt à fournir à une IA</div>
+    <div class="adminnote" id="accountPromptHint" style="margin-bottom:8px">Choisis ton IA ci-dessous puis copie le prompt. Si tu viens de générer un jeton, il est déjà inséré automatiquement.</div>
+    <div class="seg" style="margin-bottom:8px">
+      <button type="button" id="promptTabMuse" class="on" onclick="setAccountPromptTarget('muse')">Meta Muse / API REST</button>
+      <button type="button" id="promptTabGemini" onclick="setAccountPromptTarget('gemini')">Gemini / MCP</button>
+    </div>
+    <textarea id="accountAiPrompt" class="prompt-box" rows="10" readonly></textarea>
+    <div class="token-actions">
+      <button type="button" onclick="copyAccountPrompt()">📋 Copier le prompt</button>
+      <button type="button" id="copyMcpConfigBtn" class="grey" style="display:none" onclick="copyAccountMcpConfig()">⚙️ Copier config MCP</button>
+    </div>
+    <div id="accountPromptMsg" class="member-msg"></div>
+  </div>
+
+  <button class="grey" onclick="closeAccount()">Fermer</button>
 </div></div>
 <div class="overlay" id="eventAccessOverlay" onclick="if(event.target===this)closeEventAccess()"><div class="sheet">
   <h2>👥 Personnes autorisées</h2>

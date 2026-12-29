@@ -261,7 +261,13 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .auth-gate .gbtn-sec{margin-top:10px;background:#eef4ee;color:#28511f;border:1px solid #b9cbb9}
 .auth-gate .auth-err{margin-top:14px;padding:12px;border-radius:10px;background:#fdeeee;color:#a61e1e;font-size:14px;line-height:1.45;text-align:left}
 .auth-gate .auth-link{display:inline-block;margin-top:12px;color:#28511f;font-weight:700;font-size:14px}
-#signOutBtn{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;width:38px;height:34px;padding:0;font-size:17px;line-height:1;cursor:pointer;flex:none;margin-right:8px}
+#accountBtn{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:999px;width:38px;height:34px;padding:0;font-size:18px;line-height:1;cursor:pointer;flex:none;margin-right:8px}
+.account-card{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #d5e2d5;border-radius:12px;background:#f7faf7}
+.account-card-info{flex:1;min-width:140px}
+.account-card-name{font-weight:700;font-size:15px;color:#1c2b1c}
+.account-card-email{font-size:12px;color:#5a6b5a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet .account-signout-btn{flex:none;width:auto;margin:0;padding:7px 11px;border:0;border-radius:9px;background:#fdeeee;color:#a61e1e;font-size:13px;font-weight:700;cursor:pointer}
+.prompt-box{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.45;background:#f7faf7;color:#1c2b1c;resize:vertical}
 .guest-banner{background:#eef6ee;border-bottom:1px solid #b9cbb9;color:#28511f;padding:9px 14px;font-size:13px;font-weight:600}
 .member-section{margin-top:16px;padding-top:14px;border-top:1px solid #dce6dc}
 .member-list{display:flex;flex-direction:column;gap:6px;margin:6px 0 10px}
