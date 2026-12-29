@@ -2005,7 +2005,7 @@ async function confirmClearMeal() {
 }
 
 // ---------- Find Item Overlay ----------
-function findNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe').replace(/æ/g, 'ae'); }
+function findNorm(s) { return String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe').replace(/æ/g, 'ae'); }
 function findSections() {
   const items = curItems(), secs = [];
   const ac = items.filter((it) => it.repas === 'À classer');
