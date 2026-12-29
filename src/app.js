@@ -216,6 +216,7 @@ async function handleGoogleSignIn() {
 }
 
 async function signOutFamily() {
+  releaseWakeLock(true);
   cleanupListeners();
   accountTokensCache = [];
   lastCreatedAccountBundle = null;
@@ -637,7 +638,90 @@ function applyFiltersUi() {
   updateSummary();
 }
 
+function updateFabVisibility() {
+  const fab = $('fabAdd');
+  if (!fab) return;
+  const anyOverlayOpen = Array.from(document.querySelectorAll('.overlay')).some((el) => el.style.display === 'flex');
+  const canShow = userRole !== 'event_guest' && !anyOverlayOpen && (
+    (currentView === 'courses' && !selectingCourses) ||
+    (currentView === 'recettes' && openRecetteId === null)
+  );
+  fab.style.display = canShow ? 'flex' : 'none';
+  if (canShow) {
+    const label = currentView === 'recettes' ? 'Nouvelle recette' : 'Nouvel article';
+    fab.title = label;
+    fab.setAttribute('aria-label', label);
+  }
+}
+
+function onFabAdd() {
+  if (currentView === 'recettes') openAddRecette();
+  else if (currentView === 'courses') openAddCourse();
+}
+
+function openAddCourse(prefill = {}) {
+  const themeSel = $('nTheme');
+  if (themeSel && !themeSel.options.length) {
+    themeSel.innerHTML = DATA.themes.map((t) => `<option>${esc(t)}</option>`).join('');
+  }
+  $('nArticle').value = prefill.article || '';
+  $('nQuantite').value = '';
+  $('nNotes').value = '';
+  $('nNb').value = 1;
+  const defaultTheme = (F.rayon !== 'Tous' && DATA.themes.includes(F.rayon))
+    ? F.rayon
+    : (DATA.themes.includes('Autre') ? 'Autre' : (DATA.themes[0] || 'Autre'));
+  if (themeSel) themeSel.value = defaultTheme;
+  $('nPanier').value = F.panier !== 'Tous' ? F.panier : 'Vide';
+  $('nFreq').value = F.freq !== 'Toutes' ? F.freq : 'Non définie';
+  $('addCourseOverlay').style.display = 'flex';
+  updateFabVisibility();
+  setTimeout(() => {
+    const inp = $('nArticle');
+    if (inp) {
+      inp.focus();
+      if (inp.value) inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
+  }, 40);
+}
+function closeAddCourse() {
+  $('addCourseOverlay').style.display = 'none';
+  updateFabVisibility();
+}
+function openAddCourseFromSearch() {
+  const raw = ($('fSearch') ? $('fSearch').value : '').trim();
+  openAddCourse({ article: raw });
+}
+
+function openAddRecette(prefill = {}) {
+  $('nrNom').value = prefill.recette || '';
+  $('nrPortions').value = '';
+  $('nrJour').value = '';
+  $('nrOccasion').value = '';
+  $('nrEtapes').value = '';
+  $('nrCat').value = F.cat !== 'Toutes' ? F.cat : 'Plat';
+  $('nrAcheter').checked = F.racherter === 'Oui';
+  $('addRecetteOverlay').style.display = 'flex';
+  updateFabVisibility();
+  setTimeout(() => {
+    const inp = $('nrNom');
+    if (inp) {
+      inp.focus();
+      if (inp.value) inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
+  }, 40);
+}
+function closeAddRecette() {
+  $('addRecetteOverlay').style.display = 'none';
+  updateFabVisibility();
+}
+function openAddRecetteFromSearch() {
+  const raw = ($('rSearch') ? $('rSearch').value : '').trim();
+  openAddRecette({ recette: raw });
+}
+
 function show(v) {
+  if (openRecetteId) releaseWakeLock(true);
   currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
   $('viewCourses').style.display = v === 'courses' ? '' : 'none';
   $('viewRecettes').style.display = v === 'recettes' ? '' : 'none';
@@ -752,7 +836,8 @@ function render() {
   if (!$('listCourses')) return;
   _lastRenderAt = Date.now();
   const th = F.rayon, ac = F.acheter, pa = F.panier, fr = F.freq;
-  const se = findNorm($('fSearch') ? $('fSearch').value : '');
+  const rawSearch = ($('fSearch') ? $('fSearch').value : '').trim();
+  const se = findNorm(rawSearch);
   const list = DATA.courses.filter((r) => (
     (th === 'Tous' || r.theme === th) &&
     (ac === 'Toutes' || (ac === 'Oui') === (r.nb > 0)) &&
@@ -766,7 +851,11 @@ function render() {
   const nSel = Object.keys(courseSel).filter((k) => courseSel[k]).length;
   $('toEventCount').textContent = `${nSel} article${nSel > 1 ? 's' : ''}`;
 
-  $('listCourses').innerHTML = list.map((r) => {
+  const exactCourseExists = se ? DATA.courses.some((c) => findNorm(c.article) === se) : false;
+  const createCourseHtml = se && !exactCourseExists
+    ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddCourseFromSearch()">＋ Créer « ${esc(rawSearch)} »</button></div>`
+    : '';
+  const coursesRowsHtml = list.map((r) => {
     const cls = r.panier === 'Panier Auchan' ? 'auchan' : r.panier === 'Panier Leclerc' ? 'leclerc' : '';
     const nb = Number(r.nb) || 0;
     const qty = selectingCourses
@@ -775,24 +864,32 @@ function render() {
         ? `<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('${jsStr(r.id)}',1)">🛒</button>`
         : `<span class="stepper"><button aria-label="Augmenter" onclick="setNb('${jsStr(r.id)}',${nb + 1})">+</button><span class="n">${nb}</span><button aria-label="Diminuer" onclick="setNb('${jsStr(r.id)}',${nb - 1})">−</button></span>`;
     return `<div class="item${_newKeys['c' + r.id] ? ' newitem' : ''}">${qty}${iconHtml(r)}<div class="grow"><div class="name">${esc(r.article)}</div><div class="sub">${esc(r.quantite)} · ${esc(r.theme)} · ${esc(r.frequence)}</div></div><div class="side"><select class="${cls}" onchange="setPanier('${jsStr(r.id)}',this.value)">${[['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map((p) => `<option value="${p[0]}" ${p[0] === r.panier ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('${jsStr(r.id)}')">✎</button><button class="delbtn" data-del="c${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('${jsStr(r.id)}')">🗑</button></div></div></div>`;
-  }).join('') || '<div class="count">Aucun article</div>';
+  }).join('');
+  $('listCourses').innerHTML = createCourseHtml + (coursesRowsHtml || '<div class="count">Aucun article</div>');
 
   const rc = F.cat, ra = F.racherter;
-  const rse = findNorm($('rSearch') ? $('rSearch').value : '');
+  const rawRSearch = ($('rSearch') ? $('rSearch').value : '').trim();
+  const rse = findNorm(rawRSearch);
   const rl = DATA.recettes.filter((r) => (
     (rc === 'Toutes' || r.categorie === rc) &&
     (ra === 'Toutes' || (ra === 'Oui') === (r.aAcheter === true)) &&
     (!rse || findNorm(r.recette).includes(rse))
   )).sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
   $('countRecettes').textContent = `${rl.length} recette(s)`;
-  $('listRecettes').innerHTML = rl.map((r) => (
+  const exactRecetteExists = rse ? DATA.recettes.some((r) => findNorm(r.recette) === rse) : false;
+  const createRecetteHtml = rse && !exactRecetteExists
+    ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddRecetteFromSearch()">＋ Créer « ${esc(rawRSearch)} »</button></div>`
+    : '';
+  const recettesRowsHtml = rl.map((r) => (
     `<div class="recrow"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span><button class="rarrow" title="Ingrédients" aria-label="Ingrédients" onclick="openRecette('${jsStr(r.id)}')">›</button></div>`
-  )).join('') || '<div class="count">Aucune recette</div>';
+  )).join('');
+  $('listRecettes').innerHTML = createRecetteHtml + (recettesRowsHtml || '<div class="count">Aucune recette</div>');
 
   renderRecetteDetail();
   renderRecap();
   renderEvents();
   updateSummary();
+  updateFabVisibility();
 }
 
 // ---------- Courses Actions ----------
@@ -844,7 +941,7 @@ async function setPanier(id, v) {
 
 async function addCourse() {
   const article = $('nArticle').value.trim();
-  if (!article) { msg('Nom de l’article manquant'); return; }
+  if (!article) { msg('Nom de l’article manquant'); $('nArticle').focus(); return; }
   const payload = {
     householdId: HOUSEHOLD_ID,
     nb: Math.max(0, Math.min(999, Math.round(Number($('nNb').value) || 0))),
@@ -861,6 +958,7 @@ async function addCourse() {
     updatedAt: serverTimestamp(),
   };
   $('nArticle').value = ''; $('nQuantite').value = ''; $('nNotes').value = ''; $('nNb').value = 1;
+  closeAddCourse();
   try {
     await addDoc(collection(db, 'courses'), payload);
     msg('Article ajouté');
@@ -883,7 +981,7 @@ async function toggleRecette(id, v) {
 
 async function addRecette() {
   const name = $('nrNom').value.trim();
-  if (!name) { msg('Nom de la recette manquant'); return; }
+  if (!name) { msg('Nom de la recette manquant'); $('nrNom').focus(); return; }
   const payload = {
     householdId: HOUSEHOLD_ID,
     aAcheter: $('nrAcheter').checked === true,
@@ -901,6 +999,7 @@ async function addRecette() {
     updatedAt: serverTimestamp(),
   };
   $('nrNom').value = ''; $('nrPortions').value = ''; $('nrJour').value = ''; $('nrOccasion').value = ''; $('nrEtapes').value = ''; $('nrAcheter').checked = false;
+  closeAddRecette();
   try {
     await addDoc(collection(db, 'recettes'), payload);
     msg('Recette ajoutée');
@@ -939,7 +1038,7 @@ function editCourse(id) {
   openEdit();
 }
 
-function editRecette(id) {
+function editRecette(id, focusFieldId) {
   const r = DATA.recettes.find((x) => x.id === id);
   if (!r) return;
   editingRecetteId = id; editingCourseId = null;
@@ -950,9 +1049,18 @@ function editRecette(id) {
     `<label style="font-size:13px;color:#5a6b5a">Personnes<input id="ePortions" type="number" min="1" value="${personsOf(r)}" style="margin-top:4px"></label>` +
     `<label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="eJour" type="date" value="${esc(r.jour || '')}" style="margin-top:4px"></label>` +
     field('eOccasion', 'Occasion', r.occasion) +
-    `<label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="eEtapes" rows="3" style="margin-top:4px">${esc(r.etapes || '')}</textarea></label>` +
+    `<label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="eEtapes" rows="6" style="margin-top:4px">${esc(r.etapes || '')}</textarea></label>` +
     checkField('eAcheter', 'À acheter', r.aAcheter === true);
   openEdit();
+  if (focusFieldId) {
+    setTimeout(() => {
+      const target = $(focusFieldId);
+      if (target) {
+        target.focus();
+        if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }, 50);
+  }
 }
 
 async function saveEdit() {
@@ -1001,13 +1109,16 @@ async function saveEdit() {
   }
 }
 
-function openConfirm({ title, text, confirmLabel = 'Supprimer', onConfirm }) {
+function openConfirm({ title, text, confirmLabel = 'Supprimer', confirmClass = 'danger', onConfirm }) {
   deleteTarget = null;
   confirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
   $('confirmTitle').textContent = title || 'Confirmer ?';
   $('confirmText').textContent = text || '';
   const btn = $('confirmActionBtn');
-  if (btn) btn.textContent = confirmLabel;
+  if (btn) {
+    btn.textContent = confirmLabel;
+    btn.className = confirmClass;
+  }
   $('confirmOverlay').style.display = 'flex';
 }
 function askDeleteCourse(id) {
@@ -1017,7 +1128,7 @@ function askDeleteCourse(id) {
   deleteTarget = { type: 'course', id };
   $('confirmTitle').textContent = 'Supprimer cet article ?';
   $('confirmText').textContent = `« ${r.article} » sera définitivement retiré de la liste de courses.`;
-  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
+  const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
 }
 function askDeleteRecette(id) {
@@ -1027,7 +1138,7 @@ function askDeleteRecette(id) {
   deleteTarget = { type: 'recette', id };
   $('confirmTitle').textContent = 'Supprimer cette recette ?';
   $('confirmText').textContent = `« ${r.recette} » et ses ingrédients seront définitivement supprimés.`;
-  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
+  const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
 }
 function askDeleteIngredient(id) {
@@ -1037,7 +1148,7 @@ function askDeleteIngredient(id) {
   deleteTarget = { type: 'ing', id };
   $('confirmTitle').textContent = 'Supprimer cet ingrédient ?';
   $('confirmText').textContent = `« ${ing.name} » sera retiré de la recette.`;
-  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
+  const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
 }
 function closeConfirm() { $('confirmOverlay').style.display = 'none'; deleteTarget = null; confirmCallback = null; }
@@ -1062,6 +1173,7 @@ async function doDelete() {
       batch.delete(doc(db, 'recettes', t.id));
       await batch.commit();
       if (openRecetteId === t.id) {
+        releaseWakeLock(true);
         const fromRecap = recetteReturnTo === 'recap';
         openRecetteId = null;
         if (fromRecap) closeRecette();
@@ -1094,6 +1206,73 @@ async function doDelete() {
   }
 }
 
+// ---------- Wake Lock (mode cuisine) ----------
+let wakeLockDesired = false;
+let wakeLockSentinel = null;
+
+function isWakeLockSupported() {
+  return typeof navigator !== 'undefined' && !!navigator.wakeLock && typeof navigator.wakeLock.request === 'function';
+}
+async function acquireWakeLock(silent = false) {
+  if (!isWakeLockSupported() || !openRecetteId) return false;
+  try {
+    if (wakeLockSentinel) return true;
+    const sentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel = sentinel;
+    sentinel.addEventListener('release', () => {
+      if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      if (document.visibilityState === 'visible' && !wakeLockDesired) {
+        renderRecetteDetail();
+      }
+    });
+    if (!silent) msg('☀️ Écran maintenu allumé');
+    renderRecetteDetail();
+    return true;
+  } catch (_) {
+    wakeLockSentinel = null;
+    if (!silent) {
+      wakeLockDesired = false;
+      msg('Impossible de maintenir l’écran allumé');
+      renderRecetteDetail();
+    }
+    return false;
+  }
+}
+function releaseWakeLock(silent = false) {
+  const wasDesired = wakeLockDesired;
+  wakeLockDesired = false;
+  const sentinel = wakeLockSentinel;
+  wakeLockSentinel = null;
+  if (sentinel) {
+    sentinel.release().catch(() => {});
+  }
+  if (!silent && wasDesired) {
+    msg('Veille normale rétablie');
+    renderRecetteDetail();
+  }
+}
+async function toggleWakeLock() {
+  if (!isWakeLockSupported()) return;
+  if (wakeLockDesired) {
+    releaseWakeLock(false);
+  } else {
+    wakeLockDesired = true;
+    renderRecetteDetail();
+    await acquireWakeLock(false);
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (wakeLockDesired && openRecetteId && !wakeLockSentinel) {
+      acquireWakeLock(true);
+    }
+  } else if (wakeLockSentinel) {
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    sentinel.release().catch(() => {});
+  }
+});
+
 // ---------- Recettes Detail & Ingredients ----------
 function personsOf(r) {
   const m = String(r && r.portions != null ? r.portions : '').match(/\d+/);
@@ -1101,6 +1280,18 @@ function personsOf(r) {
 }
 function fmtQty(n) {
   return String(Math.round((Number(n) || 0) * 100) / 100).replace('.', ',');
+}
+function fmtRecetteDate(iso) {
+  const s = String(iso || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const d = new Date(s + 'T12:00:00');
+    if (!Number.isNaN(d.getTime())) {
+      const f = fmtDay(s);
+      return `${f.j} ${f.s}`;
+    }
+  }
+  return s;
 }
 function ingQty(recette, ing) {
   return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * personsOf(recette);
@@ -1116,9 +1307,11 @@ function openRecette(id) {
   $('viewRecettesBody').style.display = 'none';
   renderRecetteDetail();
   updateSummary();
+  updateFabVisibility();
   window.scrollTo(0, 0);
 }
 function closeRecette() {
+  releaseWakeLock(true);
   if (recetteReturnTo === 'recap') {
     if (_recapHistPushed) {
       _recapHistPushed = false;
@@ -1141,19 +1334,58 @@ function renderRecetteDetail() {
   if (!box) return;
   if (!openRecetteId) { box.style.display = 'none'; box.innerHTML = ''; return; }
   const r = DATA.recettes.find((x) => x.id === openRecetteId);
-  if (!r) { openRecetteId = null; box.style.display = 'none'; box.innerHTML = ''; return; }
+  if (!r) { releaseWakeLock(true); openRecetteId = null; box.style.display = 'none'; box.innerHTML = ''; return; }
   const pers = personsOf(r);
   const ings = ingsOf(r.id);
-  box.innerHTML =
-    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><span class="icon">${iconRecette(r)}</span><span class="vtitle">${esc(r.recette)}</span><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('${jsStr(r.id)}')">✎</button><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
-    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button></div>` +
-    ings.map((ing) => {
+
+  const metaBadges = [];
+  if (r.categorie) metaBadges.push(`<span class="rmeta-badge">${iconRecette(r)} ${esc(r.categorie)}</span>`);
+  const dayLabel = fmtRecetteDate(r.jour);
+  if (dayLabel) metaBadges.push(`<span class="rmeta-badge">📅 ${esc(dayLabel)}</span>`);
+  if (r.occasion && r.occasion.trim()) metaBadges.push(`<span class="rmeta-badge">✨ ${esc(r.occasion.trim())}</span>`);
+
+  const wakeBtnHtml = isWakeLockSupported()
+    ? `<button type="button" class="wakelock-btn${wakeLockDesired ? ' on' : ''}" aria-pressed="${wakeLockDesired ? 'true' : 'false'}" onclick="toggleWakeLock()">☀️ Écran allumé</button>`
+    : '';
+  const subbarHtml = (metaBadges.length || wakeBtnHtml)
+    ? `<div class="recette-subbar"><div class="rmeta-list">${metaBadges.join('')}</div>${wakeBtnHtml}</div>`
+    : '';
+
+  const ingsHtml = ings.length
+    ? ings.map((ing) => {
       const q = ingQty(r, ing);
       const chip = ing.mode === 'ajusté'
-        ? `<span class="ingchip adj">ajusté</span><button class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('${jsStr(ing.id)}')">↺</button>`
+        ? `<span class="ingchip adj">ajusté</span><button type="button" class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('${jsStr(ing.id)}')">↺</button>`
         : `<span class="ingchip follow">×${pers}</span>`;
-      return `<div class="ingline"><div class="iname clickable" title="Modifier" onclick="openIngEdit('${jsStr(ing.id)}')"><div>${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)} ${esc(ing.unit)} / pers. · ${esc(ing.rayon)}</div></div>${chip}<span class="istep"><button title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroIng('${jsStr(ing.id)}')">0</button><button aria-label="Diminuer" onclick="stepIng('${jsStr(ing.id)}',-1)">−</button><span class="iqty">${fmtQty(q)} ${esc(ing.unit)}</span><button aria-label="Augmenter" onclick="stepIng('${jsStr(ing.id)}',1)">+</button></span><button class="iconbtn" data-del="i${esc(ing.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('${jsStr(ing.id)}')">🗑</button></div>`;
-    }).join('');
+      const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
+      return `<div class="ingline">` +
+        `<div class="ing-row-top">` +
+          `<div class="iname clickable" title="Modifier" onclick="openIngEdit('${jsStr(ing.id)}')"><div class="inametxt">${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
+          `<div class="ing-row-badges">${chip}</div>` +
+        `</div>` +
+        `<div class="ing-row-bottom">` +
+          `<span class="istep"><button type="button" class="zero" title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroIng('${jsStr(ing.id)}')">0</button><button type="button" aria-label="Diminuer" onclick="stepIng('${jsStr(ing.id)}',-1)">−</button><span class="iqty">${fmtQty(q)}${unitStr}</span><button type="button" aria-label="Augmenter" onclick="stepIng('${jsStr(ing.id)}',1)">+</button></span>` +
+          `<button type="button" class="ing-delbtn" data-del="i${esc(ing.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('${jsStr(ing.id)}')">🗑</button>` +
+        `</div>` +
+      `</div>`;
+    }).join('')
+    : '<div class="count" style="padding:6px 2px">Aucun ingrédient pour le moment.</div>';
+
+  const etapesText = (r.etapes || '').trim();
+  const prepHtml =
+    `<div class="recette-prep-card">` +
+      `<div class="recette-prep-head"><h3>📝 Préparation</h3>${etapesText ? `<button type="button" class="recette-prep-edit" onclick="editRecette('${jsStr(r.id)}','eEtapes')">✎ Modifier</button>` : ''}</div>` +
+      (etapesText
+        ? `<div class="recette-prep-body">${esc(etapesText)}</div>`
+        : `<button type="button" class="prep-add-btn" onclick="editRecette('${jsStr(r.id)}','eEtapes')">＋ Ajouter les étapes</button>`) +
+    `</div>`;
+
+  box.innerHTML =
+    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><span class="icon">${iconRecette(r)}</span><span class="vtitle">${esc(r.recette)}</span><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('${jsStr(r.id)}')">✎</button><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
+    subbarHtml +
+    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button></div>` +
+    ingsHtml +
+    prepHtml;
   box.style.display = '';
 }
 async function setPersons(id, n) {
@@ -1241,8 +1473,87 @@ async function saveIngEdit() {
   }
 }
 
-// ---------- Récap (unit conversion fusion) ----------
+// ---------- Récap (unit conversion fusion + mode En magasin) ----------
+const RECAP_TAKEN_STORAGE_KEY = 'courses-buenos-recap-taken';
+const RECAP_PANIER_OPTIONS = [
+  { value: 'Tous', label: 'Tous', cls: '' },
+  { value: 'Panier Auchan', label: 'Auchan', cls: 'auchan' },
+  { value: 'Panier Leclerc', label: 'Leclerc', cls: 'leclerc' },
+  { value: 'Vide', label: 'À répartir', cls: '' },
+];
 let _recapLines = [];
+let recapPanier = 'Tous';
+let recapHideTaken = false;
+let recapTaken = loadRecapTaken();
+
+function loadRecapTaken() {
+  try {
+    const raw = localStorage.getItem(RECAP_TAKEN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+function saveRecapTaken() {
+  try {
+    localStorage.setItem(RECAP_TAKEN_STORAGE_KEY, JSON.stringify(recapTaken));
+  } catch (_) {}
+}
+function recapLineKey(m) {
+  const unitKey = m.raw
+    ? 'raw:' + findNorm((m.srcs[0] && m.srcs[0].rawQty) || '')
+    : findNorm(m.unit || '');
+  return `${findNorm(m.rayon)}|${findNorm(m.name)}|${unitKey}`;
+}
+function recapLineQtyText(m) {
+  return m.raw
+    ? `${m.srcs[0].rawQty || ''}${m.srcs[0].rawQty ? ' · ' : ''}×${m.srcs[0].nb}`
+    : `${fmtQty(m.total)}${m.unit ? ' ' + m.unit : ''}`;
+}
+function recapPanierLabel(val) {
+  const opt = RECAP_PANIER_OPTIONS.find((o) => o.value === val);
+  return opt ? opt.label : val;
+}
+function recapMatchesPanier(m, panierFilter) {
+  if (panierFilter === 'Tous') return true;
+  if (panierFilter === 'Panier Auchan') return m.hasAuchan;
+  if (panierFilter === 'Panier Leclerc') return m.hasLeclerc;
+  if (panierFilter === 'Vide') return m.isToAssign;
+  return true;
+}
+function setRecapPanier(v) {
+  recapPanier = v;
+  renderRecap();
+}
+function toggleRecapHideTaken() {
+  recapHideTaken = !recapHideTaken;
+  renderRecap();
+}
+function toggleRecapTaken(key, checked) {
+  if (checked) recapTaken[key] = true;
+  else delete recapTaken[key];
+  saveRecapTaken();
+  renderRecap();
+}
+function clearRecapTaken() {
+  const { allLines } = buildRecapData();
+  const visible = allLines.filter((m) => recapMatchesPanier(m, recapPanier));
+  let cleared = 0;
+  visible.forEach((m) => {
+    if (recapTaken[m.key]) {
+      delete recapTaken[m.key];
+      cleared++;
+    }
+  });
+  if (cleared) {
+    saveRecapTaken();
+    renderRecap();
+    msg(`${cleared} article(s) décoché(s)`);
+  }
+}
+
 function unitFam_(u) {
   u = String(u == null ? '' : u).trim().toLowerCase(); if (!u) u = 'pièce';
   if (u === 'g' || u === 'kg' || u === 'mg') return { fam: 'masse', f: u === 'kg' ? 1000 : (u === 'mg' ? 0.001 : 1) };
@@ -1280,12 +1591,12 @@ function parseCourseQty_(txt) {
   if (typeof c === 'string') return { qty, unit: c };
   return { qty: qty * c[1], unit: c[0] };
 }
-function renderRecap() {
-  const box = $('listRecap'); if (!box) return;
+function buildRecapData() {
   const merged = {}, order = [], byName = {};
   DATA.recettes.filter((r) => r.aAcheter === true).forEach((r) => {
     ingsOf(r.id).forEach((ing) => {
       const q = ingQty(r, ing);
+      if (Math.round(q * 1e6) <= 0) return;
       const key = `${ing.name.trim().toLowerCase()}|${ing.unit}`;
       if (!merged[key]) {
         merged[key] = { name: ing.name, unit: ing.unit, rayon: ing.rayon, total: 0, srcs: [] };
@@ -1301,6 +1612,7 @@ function renderRecap() {
     const nb = c.nb;
     const name = c.article.trim();
     const nk = name.toLowerCase();
+    const panier = c.panier || 'Vide';
     const p = parseCourseQty_(c.quantite);
     let done = false;
     if (p) {
@@ -1309,7 +1621,7 @@ function renderRecap() {
         const conv = convertUnit_(p.qty, p.unit, cand.unit);
         if (conv != null) {
           cand.total += conv * nb;
-          cand.srcs.push({ type: 'courses', courseId: c.id, name: 'Courses', qty: conv * nb, unitQty: conv, rawQty: c.quantite, nb });
+          cand.srcs.push({ type: 'courses', courseId: c.id, name: 'Courses', panier, qty: conv * nb, unitQty: conv, rawQty: c.quantite, nb });
           done = true; break;
         }
       }
@@ -1321,45 +1633,213 @@ function renderRecap() {
           (byName[nk] = byName[nk] || []).push(merged[key]);
         }
         merged[key].total += p.qty * nb;
-        merged[key].srcs.push({ type: 'courses', courseId: c.id, name: 'Courses', qty: p.qty * nb, unitQty: p.qty, rawQty: c.quantite, nb });
+        merged[key].srcs.push({ type: 'courses', courseId: c.id, name: 'Courses', panier, qty: p.qty * nb, unitQty: p.qty, rawQty: c.quantite, nb });
         done = true;
       }
     }
     if (!done) {
       merged['raw|' + c.id] = {
         name, unit: '', rayon: c.theme, total: 0, raw: true,
-        srcs: [{ type: 'courses', courseId: c.id, name: 'Courses', qty: null, unitQty: null, rawQty: c.quantite, nb }],
+        srcs: [{ type: 'courses', courseId: c.id, name: 'Courses', panier, qty: null, unitQty: null, rawQty: c.quantite, nb }],
       };
       order.push('raw|' + c.id);
     }
   });
+
   const byRayon = {};
+  const allLines = [];
   order.forEach((k) => {
     const m = merged[k];
     if (!m.raw && Math.round(m.total * 1e6) === 0) return;
+    m.hasAuchan = m.srcs.some((s) => s.type === 'courses' && s.panier === 'Panier Auchan');
+    m.hasLeclerc = m.srcs.some((s) => s.type === 'courses' && s.panier === 'Panier Leclerc');
+    m.isToAssign = !m.hasAuchan && !m.hasLeclerc;
+    m.key = recapLineKey(m);
+    allLines.push(m);
     (byRayon[m.rayon] = byRayon[m.rayon] || []).push(m);
   });
-  let html = ''; _recapLines = [];
+
   const rayonOrder = DATA.themes.slice();
   Object.keys(byRayon).forEach((ray) => { if (!rayonOrder.includes(ray)) rayonOrder.push(ray); });
   rayonOrder.forEach((ray) => {
-    const lines = byRayon[ray]; if (!lines || !lines.length) return;
-    lines.sort((a, b) => (
-      a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }) ||
-      a.unit.localeCompare(b.unit, 'fr', { sensitivity: 'base' }) ||
-      ((a.total || 0) - (b.total || 0))
-    ));
-    html += `<div class="recapRayon">${esc(ray)}</div>` + lines.map((m) => {
+    const lines = byRayon[ray];
+    if (lines && lines.length) {
+      lines.sort((a, b) => (
+        a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }) ||
+        a.unit.localeCompare(b.unit, 'fr', { sensitivity: 'base' }) ||
+        ((a.total || 0) - (b.total || 0))
+      ));
+    }
+  });
+  return { allLines, byRayon, rayonOrder };
+}
+
+function renderRecap() {
+  const box = $('listRecap'); if (!box) return;
+  const toolbar = $('recapToolbar');
+  const finishBar = $('recapFinishBar');
+  const body = $('viewRecapBody');
+  const { allLines, byRayon, rayonOrder } = buildRecapData();
+
+  const visibleAll = allLines.filter((m) => recapMatchesPanier(m, recapPanier));
+  const totalCount = visibleAll.length;
+  const takenLines = visibleAll.filter((m) => !!recapTaken[m.key]);
+  const takenCount = takenLines.length;
+  const pct = totalCount ? Math.round((takenCount / totalCount) * 100) : 0;
+
+  if (toolbar) {
+    const chipsHtml = RECAP_PANIER_OPTIONS.map((opt) => {
+      const cnt = allLines.filter((m) => recapMatchesPanier(m, opt.value)).length;
+      const cls = `chip${recapPanier === opt.value ? ' on' : ''}${opt.cls ? ' ' + opt.cls : ''}`;
+      return `<button type="button" class="${cls}" onclick="setRecapPanier('${jsStr(opt.value)}')">${esc(opt.label)}${cnt ? ` (${cnt})` : ''}</button>`;
+    }).join('');
+    toolbar.innerHTML =
+      `<div class="chips">${chipsHtml}</div>` +
+      (allLines.length
+        ? `<div class="recap-meta-row">` +
+            `<div class="recap-progress-wrap">` +
+              `<div class="recap-progress-label">${takenCount} / ${totalCount} pris</div>` +
+              `<div class="recetteprogress"><div class="bar" style="width:${pct}%"></div></div>` +
+            `</div>` +
+            `<div class="recap-tool-actions">` +
+              `<button type="button" class="recap-tool-btn${recapHideTaken ? ' on' : ''}" onclick="toggleRecapHideTaken()">${recapHideTaken ? 'Afficher pris' : 'Masquer pris'}</button>` +
+              `<button type="button" class="recap-tool-btn" onclick="openExtractChoice('recap')">📄 Exporter</button>` +
+            `</div>` +
+          `</div>`
+        : '');
+  }
+
+  let html = ''; _recapLines = [];
+  rayonOrder.forEach((ray) => {
+    const lines = (byRayon[ray] || []).filter((m) => {
+      if (!recapMatchesPanier(m, recapPanier)) return false;
+      if (recapHideTaken && recapTaken[m.key]) return false;
+      return true;
+    });
+    if (!lines.length) return;
+    html += `<div class="recapRayon">${RAYON_ICONS[ray] ? RAYON_ICONS[ray] + ' ' : ''}${esc(ray)}</div>` + lines.map((m) => {
       const idx = _recapLines.length; _recapLines.push(m);
+      const isTaken = !!recapTaken[m.key];
       const seen = {}, provParts = [];
-      m.srcs.forEach((s) => { if (!seen[s.name]) { seen[s.name] = 1; provParts.push(s.name); } });
-      const qtyHtml = m.raw
-        ? `${esc(m.srcs[0].rawQty)}${m.srcs[0].rawQty ? ' · ' : ''}×${m.srcs[0].nb}`
-        : `${fmtQty(m.total)} ${esc(m.unit)}`;
-      return `<div class="recapLine clickable" title="Quantités" onclick="recapIngClick(${idx})"><span class="rname">${esc(m.name)}<div class="rprov">${esc(provParts.join(' · '))}</div></span><span class="rqty">${qtyHtml}</span><span class="rchev">›</span></div>`;
+      m.srcs.forEach((s) => {
+        const label = s.type === 'courses'
+          ? (s.panier === 'Panier Auchan' ? 'Courses (Auchan)' : s.panier === 'Panier Leclerc' ? 'Courses (Leclerc)' : 'Courses')
+          : s.name;
+        if (!seen[label]) { seen[label] = 1; provParts.push(label); }
+      });
+      const qtyHtml = esc(recapLineQtyText(m));
+      return `<div class="recapLine clickable${isTaken ? ' taken' : ''}" title="Quantités" onclick="recapIngClick(${idx})"><label class="recap-check" onclick="event.stopPropagation()"><input type="checkbox" ${isTaken ? 'checked' : ''} aria-label="Marquer ${esc(m.name)} comme pris" onchange="toggleRecapTaken('${jsStr(m.key)}',this.checked)"></label><span class="rname"><div class="rname-text">${esc(m.name)}</div><div class="rprov">${esc(provParts.join(' · '))}</div></span><span class="rqty">${qtyHtml}</span><span class="rchev">›</span></div>`;
     }).join('');
   });
-  box.innerHTML = html || '<div class="count">Rien à acheter</div>';
+
+  if (!html) {
+    if (!allLines.length) {
+      html = '<div class="count">Rien à acheter</div>';
+    } else if (!totalCount) {
+      html = `<div class="count">Aucun article dans « ${esc(recapPanierLabel(recapPanier))} »</div>`;
+    } else if (recapHideTaken && takenCount === totalCount) {
+      html = '<div class="count">Tous les articles affichés sont pris 🎉 Valide tes courses ci-dessous ou affiche les pris.</div>';
+    } else {
+      html = '<div class="count">Rien à afficher</div>';
+    }
+  }
+  box.innerHTML = html;
+
+  const showFinish = takenCount > 0;
+  if (finishBar) {
+    if (showFinish) {
+      const scopeSuffix = recapPanier !== 'Tous' ? ` (${recapPanierLabel(recapPanier)})` : '';
+      finishBar.innerHTML =
+        `<div class="recap-finish-inner">` +
+          `<button type="button" class="recap-finish-btn" onclick="confirmFinishRecap()">✓ Terminer les courses${esc(scopeSuffix)} (${takenCount} pris)</button>` +
+          `<button type="button" class="recap-finish-clear" title="Tout décocher" aria-label="Tout décocher" onclick="clearRecapTaken()">↺</button>` +
+        `</div>`;
+      finishBar.style.display = 'block';
+    } else {
+      finishBar.style.display = 'none';
+      finishBar.innerHTML = '';
+    }
+  }
+  if (body) body.classList.toggle('has-finish-bar', showFinish);
+}
+
+function confirmFinishRecap() {
+  const { allLines } = buildRecapData();
+  const takenLines = allLines.filter((m) => recapMatchesPanier(m, recapPanier) && !!recapTaken[m.key]);
+  if (!takenLines.length) return;
+
+  const courseIds = new Set();
+  const takenIngIds = new Set();
+  const affectedRecetteIds = new Set();
+  takenLines.forEach((m) => {
+    m.srcs.forEach((s) => {
+      if (s.type === 'courses' && s.courseId) courseIds.add(s.courseId);
+      else if (s.type === 'recette' && s.ingId) {
+        takenIngIds.add(s.ingId);
+        if (s.recetteId) affectedRecetteIds.add(s.recetteId);
+      }
+    });
+  });
+
+  const completedRecettes = [];
+  affectedRecetteIds.forEach((rid) => {
+    const rec = DATA.recettes.find((r) => r.id === rid && r.aAcheter === true);
+    if (!rec) return;
+    const allIngs = ingsOf(rid);
+    if (!allIngs.length) return;
+    const allDone = allIngs.every((ing) => (
+      takenIngIds.has(ing.id) || Math.round(ingQty(rec, ing) * 1e6) <= 0
+    ));
+    if (allDone) completedRecettes.push(rec);
+  });
+
+  const lines = [`${takenLines.length} article(s) pris seront validés :`];
+  if (courseIds.size) lines.push(`• ${courseIds.size} article(s) de courses remis à 0 (panier vidé).`);
+  if (takenIngIds.size) lines.push(`• ${takenIngIds.size} ingrédient(s) de recette marqués comme achetés.`);
+  if (completedRecettes.length) {
+    const names = completedRecettes.map((r) => `« ${r.recette} »`).join(', ');
+    lines.push(`• Recette(s) entièrement prise(s) : ${names} — décochée(s) (« À acheter ») et ingrédients réinitialisés pour la prochaine fois.`);
+  }
+
+  openConfirm({
+    title: 'Terminer les courses ?',
+    text: lines.join('\n'),
+    confirmLabel: `Valider (${takenLines.length} pris)`,
+    confirmClass: '',
+    onConfirm: async () => {
+      const completedRecetteIds = new Set(completedRecettes.map((r) => r.id));
+      const ops = [];
+      courseIds.forEach((cid) => {
+        ops.push({ ref: doc(db, 'courses', cid), data: { nb: 0, panier: 'Vide', updatedAt: serverTimestamp() } });
+      });
+      completedRecettes.forEach((rec) => {
+        ops.push({ ref: doc(db, 'recettes', rec.id), data: { aAcheter: false, updatedAt: serverTimestamp() } });
+        ingsOf(rec.id).forEach((ing) => {
+          ops.push({ ref: doc(db, 'recetteIngredients', ing.id), data: { mode: 'suivi', adj: 0, updatedAt: serverTimestamp() } });
+        });
+      });
+      takenIngIds.forEach((ingId) => {
+        const ing = DATA.recetteIngs.find((x) => x.id === ingId);
+        if (!ing || completedRecetteIds.has(ing.recetteId)) return;
+        ops.push({ ref: doc(db, 'recetteIngredients', ingId), data: { mode: 'ajusté', adj: 0, updatedAt: serverTimestamp() } });
+      });
+
+      try {
+        for (let i = 0; i < ops.length; i += 450) {
+          const batch = writeBatch(db);
+          ops.slice(i, i + 450).forEach((op) => batch.update(op.ref, op.data));
+          await batch.commit();
+        }
+        takenLines.forEach((m) => { delete recapTaken[m.key]; });
+        saveRecapTaken();
+        renderRecap();
+        msg(`Courses terminées (${takenLines.length} article(s) validé(s))`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'recap-finish');
+        errorToast('Erreur lors de la validation des courses.');
+      }
+    },
+  });
 }
 
 let _recapPickIdx = null, _recapQtyIngId = null, _recapNbId = null, _recapNbUnitQty = null, _recapNbLineUnit = '';
@@ -1711,7 +2191,7 @@ function askDeleteEvent() {
   deleteTarget = { type: 'event', id: e.id };
   $('confirmTitle').textContent = 'Supprimer cet événement ?';
   $('confirmText').textContent = `« ${e.name} » et ses ${curItems().length} articles seront définitivement supprimés.`;
-  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
+  const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
 }
 
@@ -1925,7 +2405,7 @@ function askDeleteEventItem(id) {
   deleteTarget = { type: 'eventItem', id };
   $('confirmTitle').textContent = 'Supprimer cet article ?';
   $('confirmText').textContent = `« ${it.name} » sera retiré de l’événement.`;
-  const btn = $('confirmActionBtn'); if (btn) btn.textContent = 'Supprimer';
+  const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
 }
 
@@ -2244,10 +2724,64 @@ function printRecap(full) {
   $('printArea').innerHTML = html;
   setTimeout(() => window.print(), 50);
 }
-function openExtractChoice() { $('extractChoiceOverlay').style.display = 'flex'; }
+let _extractSource = 'event';
+function openExtractChoice(source) {
+  _extractSource = source === 'recap' ? 'recap' : 'event';
+  $('extractChoiceOverlay').style.display = 'flex';
+}
 function closeExtractChoice() { $('extractChoiceOverlay').style.display = 'none'; }
-function extractChoiceText() { closeExtractChoice(); extractEvent(); }
-function extractChoicePdf() { closeExtractChoice(); printCourses(); }
+function extractChoiceText() {
+  closeExtractChoice();
+  if (_extractSource === 'recap') extractRecapText();
+  else extractEvent();
+}
+function extractChoicePdf() {
+  closeExtractChoice();
+  if (_extractSource === 'recap') printRecapList();
+  else printCourses();
+}
+function extractRecapText() {
+  const { byRayon, rayonOrder } = buildRecapData();
+  const scopeLabel = recapPanier === 'Tous' ? 'Tous les paniers' : recapPanierLabel(recapPanier);
+  const lines = [`Courses Bueno — Récap (${scopeLabel})`, ''];
+  let count = 0;
+  rayonOrder.forEach((rayon) => {
+    const sub = (byRayon[rayon] || []).filter((m) => recapMatchesPanier(m, recapPanier) && !recapTaken[m.key]);
+    if (!sub.length) return;
+    lines.push(`${RAYON_ICONS[rayon] ? RAYON_ICONS[rayon] + ' ' : ''}${rayon}`);
+    sub.forEach((m) => {
+      lines.push(`  • ${m.name} — ${recapLineQtyText(m)}`);
+      count++;
+    });
+    lines.push('');
+  });
+  if (!count) {
+    msg('Aucun article restant à exporter');
+    return;
+  }
+  const titleEl = $('extractTitle');
+  if (titleEl) titleEl.textContent = `Liste par rayon (${scopeLabel})`;
+  $('extractText').value = lines.join('\n').trimEnd();
+  $('extractOverlay').style.display = 'flex';
+}
+function printRecapList() {
+  const { byRayon, rayonOrder } = buildRecapData();
+  const scopeLabel = recapPanier === 'Tous' ? 'Tous les paniers' : recapPanierLabel(recapPanier);
+  let html = `<h1>Courses Bueno — Récap</h1><div class="psub">${esc(scopeLabel)} — articles restant à prendre</div>`;
+  let count = 0;
+  rayonOrder.forEach((rayon) => {
+    const sub = (byRayon[rayon] || []).filter((m) => recapMatchesPanier(m, recapPanier) && !recapTaken[m.key]);
+    if (!sub.length) return;
+    count += sub.length;
+    html += `<div class="pday">${RAYON_ICONS[rayon] ? RAYON_ICONS[rayon] + ' ' : ''}${esc(rayon)}</div><ul>${sub.map((m) => `<li><b>${esc(m.name)}</b> — ${esc(recapLineQtyText(m))}</li>`).join('')}</ul>`;
+  });
+  if (!count) {
+    msg('Aucun article restant à imprimer');
+    return;
+  }
+  $('printArea').innerHTML = html;
+  setTimeout(() => window.print(), 50);
+}
 function extractEvent() {
   const e = curEvent(); if (!e) return;
   const lines = [`${e.name} — liste par rayon`, ''];
@@ -2260,6 +2794,8 @@ function extractEvent() {
     order.forEach((k) => lines.push(`  • ${agg[k].qty} × ${agg[k].name}`));
     lines.push('');
   });
+  const titleEl = $('extractTitle');
+  if (titleEl) titleEl.textContent = 'Liste par rayon';
   $('extractText').value = lines.join('\n');
   $('extractOverlay').style.display = 'flex';
 }
@@ -3072,7 +3608,16 @@ const OVERLAY_CLOSERS = {
   accountOverlay: closeAccount,
   eventAccessOverlay: closeEventAccess,
   extractOverlay: closeExtract,
+  addCourseOverlay: closeAddCourse,
+  addRecetteOverlay: closeAddRecette,
 };
+
+if (typeof MutationObserver !== 'undefined') {
+  const overlayObserver = new MutationObserver(() => { updateFabVisibility(); });
+  document.querySelectorAll('.overlay').forEach((el) => {
+    overlayObserver.observe(el, { attributes: true, attributeFilter: ['style'] });
+  });
+}
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -3101,11 +3646,14 @@ document.addEventListener('keydown', (e) => {
 // Expose handlers globally for inline onclick attributes
 Object.assign(window, {
   handleGoogleSignIn, signOutFamily, show, foldFilters, resetFilters, pickChip, updateSearchClear, clearSearch, render,
+  onFabAdd, openAddCourse, closeAddCourse, openAddCourseFromSearch,
+  openAddRecette, closeAddRecette, openAddRecetteFromSearch,
   setNb, setPanier, addCourse, toggleRecette, addRecette,
   editCourse, editRecette, saveEdit, closeEdit,
   askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doDelete,
-  openRecette, closeRecette, setPersons, stepIng, zeroIng, resyncIng,
+  openRecette, closeRecette, setPersons, stepIng, zeroIng, resyncIng, toggleWakeLock,
   openIngEdit, closeIngEdit, saveIngEdit,
+  setRecapPanier, toggleRecapHideTaken, toggleRecapTaken, clearRecapTaken, confirmFinishRecap,
   recapIngClick, closeRecapPick, recapPickChoose,
   recapQtyStep, recapQtyResync, recapQtyOpenRecette, closeRecapQty,
   recapNbStep, closeRecapNb,
@@ -3121,7 +3669,7 @@ Object.assign(window, {
   openMoveMeal, closeMoveMeal, doMoveMeal, openClearMeal, closeClearMeal, confirmClearMeal,
   openFindItem, closeFindItem, onFindQuery, clearFindQuery, toggleFindSec, moveFoundItem,
   printRecap, openExtractChoice, closeExtractChoice, extractChoiceText, extractChoicePdf,
-  extractEvent, closeExtract, printCourses, printMeal, copyExtract,
+  extractRecapText, printRecapList, extractEvent, closeExtract, printCourses, printMeal, copyExtract,
   openShare, closeShare, doShare, copyGuestUrl, doRevokeShare,
   toggleSelectCourses, toggleCourseSel, allCoursesSel, putInEvent,
   openAdmin, closeAdmin, cancelAdmin, cancelAdminConfirm, toggleAdminItem, addAdminItem, saveAdmin, confirmSaveAdmin,
@@ -3133,6 +3681,7 @@ Object.assign(window, {
 });
 
 applyFiltersUi();
+updateFabVisibility();
 
 // Bootstrap auth state listener
 if (!normalizeLocalhostForAuth()) {
