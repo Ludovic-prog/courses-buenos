@@ -99,9 +99,25 @@
     try { return new URLSearchParams(window.location.search).get('code') || ''; } catch (e) { return ''; }
   }
 
+  function updateOfflineBanner(isOffline) {
+    var el = $('offlineBanner');
+    if (el) el.style.display = isOffline ? 'block' : 'none';
+  }
+
   function init() {
     var tb = $('toggleFilters');
     if (tb) tb.style.display = 'none';
+    updateOfflineBanner(typeof navigator !== 'undefined' && navigator.onLine === false);
+    window.addEventListener('offline', function () {
+      updateOfflineBanner(true);
+    });
+    window.addEventListener('online', function () {
+      updateOfflineBanner(false);
+      var toastEl = $('toast');
+      if (toastEl) toastEl.style.display = 'none';
+      msg('Connexion rétablie — synchronisation en cours');
+      if (CODE) checkSync();
+    });
     $('prenom').value = localStorage.getItem('courses-buenos-prenom') || '';
     $('code').value = urlCode() || localStorage.getItem('courses-buenos-code') || '';
     if ($('prenom').value && $('code').value) enter();
@@ -169,16 +185,23 @@
 
   async function checkSync() {
     if (_syncBusy || !CODE || document.visibilityState !== 'visible') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      updateOfflineBanner(true);
+      return;
+    }
     var ovs = document.querySelectorAll('.overlay');
     for (var i = 0; i < ovs.length; i++) if (ovs[i].style.display === 'flex') return;
     _syncBusy = true;
     try {
       var d = await api('POST', '/api/guest/event', { code: CODE });
+      updateOfflineBanner(false);
       var y = window.scrollY;
       onData(d, true);
       window.scrollTo(0, y);
     } catch (_) {
-      // silent background sync error
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateOfflineBanner(true);
+      }
     } finally {
       _syncBusy = false;
     }
@@ -216,6 +239,15 @@
   }
   function mealTitle(day, meal) { return mealPart(day, meal, 'Plat').titre; }
   function setCurPart(p) { curPart = p; render(); }
+  function quickFocusPart(p) {
+    curPart = p;
+    render();
+    var inp = $('qName');
+    if (inp) {
+      if (typeof inp.scrollIntoView === 'function') inp.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      inp.focus();
+    }
+  }
   function pickDay(iso) { curDay = iso; if (isCatMeal()) curMeal = 'Soir'; render(); }
   function pickMeal(m) { curMeal = m; render(); }
   function updateSearchClear(input) { var b = input.parentNode.querySelector('.searchclear'); if (b) b.style.display = input.value ? 'flex' : 'none'; }
@@ -241,15 +273,21 @@
     summary.style.display = filtersOpen ? 'none' : '';
     summary.textContent = DATA.event.name + ' · ' + slotLabel(curDay, curMeal);
     $('printMealBtn').style.display = isCatMeal() ? 'none' : '';
-    $('qName').placeholder = 'Ajouter dans ' + slotLabel(curDay, curMeal) + '…';
+    var qp = $('qPart');
+    if (qp) {
+      qp.style.display = isCatMeal() ? 'none' : '';
+      qp.value = curPart;
+    }
+    $('qName').placeholder = isCatMeal()
+      ? 'Ajouter dans ' + slotLabel(curDay, curMeal) + '…'
+      : 'Ajouter dans ' + curPart + ' (' + slotLabel(curDay, curMeal) + ')…';
 
     var q = findNorm($('evSearch').value);
     var visible = q ? DATA.items.filter(function (it) { return findNorm(it.name).indexOf(q) > -1; })
       : DATA.items.filter(function (it) { return it.repas === curMeal && (isCatMeal() || it.jour === curDay); });
     var html = q ? '<div class="rayonhead">🔎 ' + visible.length + ' résultat(s) dans l\'événement</div>'
       : '<div class="rayonhead slothead"><span>' + (MEAL_ICONS[curMeal] || '📦') + ' ' + esc(slotLabel(curDay, curMeal)) + '</span>' +
-        (!isCatMeal() ? PARTS.map(function (p) { return '<button class="partbtn sm' + (curPart === p ? ' on' : '') + '" title="' + p + '" onclick="setCurPart(\'' + p + '\')">' + PART_ICONS[p] + '</button>'; }).join('') : '') +
-        '<button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>';
+        '<button class="findbtn" title="Importer un article d\'un autre repas ou d\'une autre catégorie" aria-label="Importer un article d\'un autre repas ou d\'une autre catégorie" onclick="openFindItem()">📥</button></div>';
 
     function itemRowHtml(it) {
       var nameHtml = editingNameId === it.id
@@ -270,7 +308,7 @@
         var t = mealPart(curDay, curMeal, p);
         var sub = visible.filter(function (it) { return (it.partie || 'Plat') === p; })
           .sort(function (a, b) { return String(a.rayon).localeCompare(b.rayon) || String(a.name).localeCompare(b.name); });
-        html += '<div class="parthead" onclick="openPart(\'' + p + '\')"><span class="pn">' + PART_ICONS[p] + ' ' + p + '</span><span class="pt' + (t.titre ? '' : ' empty') + '">' + (t.titre ? esc(t.titre) : '— toucher pour nommer') + '</span><span class="pe">✎</span></div>' + sub.map(itemRowHtml).join('');
+        html += '<div class="parthead' + (curPart === p ? ' active-part' : '') + '" onclick="openPart(\'' + p + '\')"><span class="pn">' + PART_ICONS[p] + ' ' + p + '</span><span class="pt' + (t.titre ? '' : ' empty') + '">' + (t.titre ? esc(t.titre) : '— toucher pour nommer') + '</span><span class="pe">✎</span><button type="button" class="part-add-btn" title="Ajouter dans ' + p + '" aria-label="Ajouter dans ' + p + '" onclick="event.stopPropagation();quickFocusPart(\'' + p + '\')">＋</button></div>' + sub.map(itemRowHtml).join('');
       });
     } else {
       DATA.themes.forEach(function (rayon) {
@@ -678,7 +716,7 @@
   });
 
   Object.assign(window, {
-    enter: enter, foldFilters: foldFilters, pickDay: pickDay, pickMeal: pickMeal, setCurPart: setCurPart,
+    enter: enter, foldFilters: foldFilters, pickDay: pickDay, pickMeal: pickMeal, setCurPart: setCurPart, quickFocusPart: quickFocusPart,
     updateSearchClear: updateSearchClear, clearSearch: clearSearch, render: render,
     quickAdd: quickAdd, toggleItem: toggleItem, setQty: setQty,
     editName: editName, cancelName: cancelName, saveName: saveName,

@@ -9,8 +9,9 @@
 <link rel="stylesheet" href="/invite.css">
 </head>
 <body>
-<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
+<header><div class="header-inner"><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></div></header>
 <div id="syncToast"></div>
+<div id="offlineBanner" class="offline-banner" role="status" aria-live="polite" style="display:none">📡 Hors-ligne — reconnexion automatique au retour du réseau</div>
 <div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
 <div id="toast" style="display:none;position:sticky;top:72px;z-index:19;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
 
@@ -35,9 +36,18 @@
   <div class="eventsummary" id="eventSummary" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div class="quick">
-    <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
-    <select id="qRayon"></select>
-    <button onclick="quickAdd()">+</button>
+    <div class="quick-main">
+      <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
+      <button onclick="quickAdd()">+</button>
+    </div>
+    <div class="quick-meta">
+      <select id="qPart" onchange="setCurPart(this.value)" aria-label="Partie du repas">
+        <option value="Entrée">🥗 Entrée</option>
+        <option value="Plat" selected>🍽️ Plat</option>
+        <option value="Dessert">🍰 Dessert</option>
+      </select>
+      <select id="qRayon" aria-label="Rayon"></select>
+    </div>
   </div>
   <div id="list"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recap()">Récap/orga des repas</button>
@@ -132,5 +142,10 @@
 </div></div>
 <div id="printArea"></div>
 <script src="/invite.js"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(function () {});
+}
+</script>
 </body>
 </html>
