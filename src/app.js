@@ -671,13 +671,13 @@ function render() {
   if (!$('listCourses')) return;
   _lastRenderAt = Date.now();
   const th = F.rayon, ac = F.acheter, pa = F.panier, fr = F.freq;
-  const se = ($('fSearch') ? $('fSearch').value : '').toLowerCase();
+  const se = findNorm($('fSearch') ? $('fSearch').value : '');
   const list = DATA.courses.filter((r) => (
     (th === 'Tous' || r.theme === th) &&
     (ac === 'Toutes' || (ac === 'Oui') === (r.nb > 0)) &&
     (pa === 'Tous' || r.panier === pa) &&
     (fr === 'Toutes' || r.frequence === fr) &&
-    (!se || r.article.toLowerCase().includes(se))
+    (!se || findNorm(r.article).includes(se))
   )).sort((a, b) => a.theme.localeCompare(b.theme) || a.article.localeCompare(b.article));
 
   $('countCourses').textContent = `${list.length} article(s)`;
@@ -697,12 +697,12 @@ function render() {
   }).join('') || '<div class="count">Aucun article</div>';
 
   const rc = F.cat, ra = F.racherter, rs = F.statut;
-  const rse = ($('rSearch') ? $('rSearch').value : '').toLowerCase();
+  const rse = findNorm($('rSearch') ? $('rSearch').value : '');
   const rl = DATA.recettes.filter((r) => (
     (rc === 'Toutes' || r.categorie === rc) &&
     (ra === 'Toutes' || (ra === 'Oui') === (r.aAcheter === true)) &&
     (rs === 'Tous' || r.statut === rs) &&
-    (!rse || r.recette.toLowerCase().includes(rse))
+    (!rse || findNorm(r.recette).includes(rse))
   )).sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
   $('countRecettes').textContent = `${rl.length} recette(s)`;
   $('listRecettes').innerHTML = rl.map((r) => (
@@ -1393,9 +1393,9 @@ function renderEvents() {
   }).join('');
   $('printMealBtn').style.display = (ev && !isCatMeal()) ? '' : 'none';
   $('qEventName').placeholder = `Ajouter dans ${slotLabel(curDay, curMeal)}…`;
-  const q = ($('evSearch').value || '').trim().toLowerCase();
+  const q = findNorm(($('evSearch').value || '').trim());
   const items = q
-    ? curItems().filter((it) => it.name.toLowerCase().includes(q))
+    ? curItems().filter((it) => findNorm(it.name).includes(q))
     : curItems().filter((it) => it.repas === curMeal && (isCatMeal() || it.jour === curDay));
   let html = '';
   if (!ev) html = '<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
@@ -2005,7 +2005,7 @@ async function confirmClearMeal() {
 }
 
 // ---------- Find Item Overlay ----------
-function findNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function findNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe').replace(/æ/g, 'ae'); }
 function findSections() {
   const items = curItems(), secs = [];
   const ac = items.filter((it) => it.repas === 'À classer');
