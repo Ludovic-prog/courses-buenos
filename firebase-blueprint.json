@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "Household": {
+      "title": "Household",
+      "description": "Configuration partagée de la famille Bueno (rayons, catégories événements, membres autorisés).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "memberIds": { "type": "array", "items": { "type": "string", "maxLength": 128 }, "maxItems": 20 },
+        "invitedEmails": { "type": "array", "items": { "type": "string", "maxLength": 320 }, "maxItems": 20 },
+        "memberNames": {
+          "type": "object",
+          "description": "Correspondance email en minuscules -> prénom affiché (max 20 entrées, valeurs <= 80 caractères).",
+          "maxProperties": 20,
+          "additionalProperties": { "type": "string", "maxLength": 80 }
+        },
+        "themes": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 60 },
+        "eventCats": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 60 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["name", "ownerId", "memberIds", "invitedEmails", "memberNames", "themes", "eventCats", "createdAt", "updatedAt"]
+    },
+    "CourseItem": {
+      "title": "CourseItem",
+      "description": "Article de la liste de courses familiale.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 64 },
+        "nb": { "type": "integer", "minimum": 0, "maximum": 999 },
+        "article": { "type": "string", "maxLength": 200 },
+        "quantite": { "type": "string", "maxLength": 100 },
+        "panier": { "type": "string", "enum": ["Vide", "Panier Auchan", "Panier Leclerc"] },
+        "theme": { "type": "string", "maxLength": 40 },
+        "frequence": { "type": "string", "enum": ["Non définie", "Récurrent", "Rare"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "ajoutePar": { "type": "string", "maxLength": 80 },
+        "image": { "type": "string", "maxLength": 2048 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "nb", "article", "quantite", "panier", "theme", "frequence", "notes", "ajoutePar", "image", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Recette": {
+      "title": "Recette",
+      "description": "Recette familiale.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 64 },
+        "aAcheter": { "type": "boolean" },
+        "recette": { "type": "string", "maxLength": 200 },
+        "categorie": { "type": "string", "enum": ["Apéro", "Entrée", "Plat", "Dessert", "Boisson"] },
+        "statut": { "type": "string", "enum": ["Idée", "Dans le panier"] },
+        "jour": { "type": "string", "maxLength": 10 },
+        "occasion": { "type": "string", "maxLength": 200 },
+        "portions": { "type": "string", "maxLength": 40 },
+        "ingredients": { "type": "string", "maxLength": 5000 },
+        "etapes": { "type": "string", "maxLength": 10000 },
+        "ajoutePar": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "aAcheter", "recette", "categorie", "statut", "jour", "occasion", "portions", "ingredients", "etapes", "ajoutePar", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "RecetteIngredient": {
+      "title": "RecetteIngredient",
+      "description": "Ingrédient structuré d'une recette.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 64 },
+        "recetteId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "base": { "type": "number", "minimum": 0.0001, "maximum": 100000 },
+        "unit": { "type": "string", "maxLength": 20 },
+        "rayon": { "type": "string", "maxLength": 40 },
+        "mode": { "type": "string", "enum": ["suivi", "ajusté"] },
+        "adj": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "recetteId", "name", "base", "unit", "rayon", "mode", "adj", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Événement familial ou partagé (sans hash de code).",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "created": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 80 },
+        "partageActif": { "type": "boolean" },
+        "expiration": { "type": "string", "maxLength": 32 },
+        "dateDebut": { "type": "string", "maxLength": 10 },
+        "dateFin": { "type": "string", "maxLength": 10 },
+        "invitedEmails": { "type": "array", "items": { "type": "string", "maxLength": 320 }, "maxItems": 30 },
+        "invitedNames": {
+          "type": "object",
+          "description": "Correspondance email en minuscules -> prénom affiché (max 30 entrées, valeurs <= 80 caractères).",
+          "maxProperties": 30,
+          "additionalProperties": { "type": "string", "maxLength": 80 }
+        },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "name", "created", "createdBy", "partageActif", "expiration", "dateDebut", "dateFin", "invitedEmails", "invitedNames", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "EventItem": {
+      "title": "EventItem",
+      "description": "Article rattaché à un événement.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 64 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "rayon": { "type": "string", "maxLength": 40 },
+        "quantite": { "type": "integer", "minimum": 1, "maximum": 999 },
+        "achete": { "type": "boolean" },
+        "ajoutePar": { "type": "string", "maxLength": 80 },
+        "modifiePar": { "type": "string", "maxLength": 80 },
+        "jour": { "type": "string", "maxLength": 10 },
+        "repas": { "type": "string", "maxLength": 40 },
+        "image": { "type": "string", "maxLength": 2048 },
+        "partie": { "type": "string", "enum": ["", "Entrée", "Plat", "Dessert"] },
+        "commentaire": { "type": "string", "maxLength": 1000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "eventId", "name", "rayon", "quantite", "achete", "ajoutePar", "modifiePar", "jour", "repas", "image", "partie", "commentaire", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "MealTitle": {
+      "title": "MealTitle",
+      "description": "Titre et préparation d'une partie de repas d'événement.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 64 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "jour": { "type": "string", "maxLength": 10 },
+        "repas": { "type": "string", "enum": ["Midi", "Soir"] },
+        "titre": { "type": "string", "maxLength": 200 },
+        "partie": { "type": "string", "enum": ["Entrée", "Plat", "Dessert"] },
+        "preparation": { "type": "string", "maxLength": 10000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "eventId", "jour", "repas", "titre", "partie", "preparation", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "EventShare": {
+      "title": "EventShare",
+      "description": "Hash SHA-256 du code invité d'un événement (serveur uniquement).",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128 },
+        "codeHash": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "expirationIso": { "type": "string", "maxLength": 40 },
+        "expirationDisplay": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["eventId", "codeHash", "active", "expirationIso", "expirationDisplay"]
+    },
+    "GuestRateLimit": {
+      "title": "GuestRateLimit",
+      "description": "Compteur anti-bruteforce des codes invités (serveur uniquement).",
+      "type": "object",
+      "properties": {
+        "n": { "type": "integer", "minimum": 0 },
+        "until": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["n", "until"]
+    },
+    "AgentToken": {
+      "title": "AgentToken",
+      "description": "Jeton personnel révocable pour agent IA (seul le hash SHA-256 est stocké, serveur uniquement).",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "maxLength": 80 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "ownerEmail": { "type": "string", "maxLength": 320 },
+        "scope": { "type": "string", "enum": ["full", "event"] },
+        "eventId": { "type": ["string", "null"], "maxLength": 128 },
+        "tokenPrefix": { "type": "string", "maxLength": 20 },
+        "tokenHash": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdByEmail": { "type": "string", "maxLength": 320 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "lastUsedAt": { "type": ["string", "null"], "description": "Firestore timestamp or null" }
+      },
+      "required": ["label", "authorName", "ownerEmail", "scope", "tokenPrefix", "tokenHash", "active", "createdByEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/households/{householdId}": { "schema": "Household", "description": "Configuration partagée et liste des membres autorisés." },
+    "/courses/{courseId}": { "schema": "CourseItem", "description": "Articles de courses." },
+    "/recettes/{recetteId}": { "schema": "Recette", "description": "Recettes familiales." },
+    "/recetteIngredients/{ingId}": { "schema": "RecetteIngredient", "description": "Ingrédients structurés des recettes." },
+    "/events/{eventId}": { "schema": "Event", "description": "Événements et invités par email Google." },
+    "/eventItems/{itemId}": { "schema": "EventItem", "description": "Articles des événements." },
+    "/mealTitles/{titleId}": { "schema": "MealTitle", "description": "Titres et préparations des repas d'événements." },
+    "/eventShares/{eventId}": { "schema": "EventShare", "description": "Codes partagés hachés (serveur uniquement)." },
+    "/guestRateLimits/{codeKey}": { "schema": "GuestRateLimit", "description": "Protection anti-bruteforce invité (serveur uniquement)." },
+    "/agentTokens/{tokenId}": { "schema": "AgentToken", "description": "Jetons personnels hachés pour agents IA (serveur uniquement)." }
+  }
+}
