@@ -5,10 +5,17 @@
 # Nécessaire car les règles sont propres à chaque base : la base de test
 # créée vide refuse les lectures du navigateur (permission-denied),
 # ce que l'application affiche comme « accès révoqué ».
+#
+# Forme des appels vérifiée dans le document de découverte officiel de
+# l'API Firebase Rules (firebaserules.googleapis.com/$discovery/rest) :
+# - création de release : POST projects/{p}/releases, corps = Release nu ;
+# - mise à jour : PATCH avec un corps UpdateReleaseRequest
+#   { "release": {...}, "updateMask": "rulesetName" }.
 
 PROJECT=reflected-processor-r3zd3
 DB=courses-buenos-test
 API=https://firebaserules.googleapis.com/v1/projects/$PROJECT
+RELEASE="projects/$PROJECT/releases/cloud.firestore/$DB"
 
 gcloud services enable firebaserules.googleapis.com --project="$PROJECT"
 TOKEN=$(gcloud auth print-access-token)
@@ -17,15 +24,19 @@ echo "== Téléchargement des règles (branche main du dépôt) =="
 curl -sL -o /tmp/firestore.rules https://raw.githubusercontent.com/Ludovic-prog/courses-buenos/main/firestore.rules
 wc -l /tmp/firestore.rules
 
-echo "== Création du ruleset =="
-python3 - << 'PYEOF' > /tmp/ruleset.json
-import json
+echo "== Création du ruleset (avec attachmentPoint sur la base de test) =="
+python3 - "$PROJECT" "$DB" << 'PYEOF' > /tmp/ruleset.json
+import json, sys
+project, db = sys.argv[1], sys.argv[2]
 content = open('/tmp/firestore.rules', encoding='utf-8').read()
-print(json.dumps({"source": {"files": [{"name": "firestore.rules", "content": content}]}}))
+print(json.dumps({
+    "source": {"files": [{"name": "firestore.rules", "content": content}]},
+    "attachmentPoint": f"firestore.googleapis.com/projects/{project}/databases/{db}",
+}))
 PYEOF
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d @/tmp/ruleset.json "$API/rulesets" > /tmp/ruleset-resp.json
-RULESET=$(python3 -c "import json; print(json.load(open('/tmp/ruleset-resp.json')).get('name', ''))")
+RULESET=$(python3 -c "import json; print(json.load(open('/tmp/ruleset-resp.json')).get('name', ''))" 2>/dev/null)
 echo "Ruleset : $RULESET"
 if [ -z "$RULESET" ]; then
   echo "ÉCHEC de création du ruleset, réponse de l'API :"
@@ -33,25 +44,41 @@ if [ -z "$RULESET" ]; then
   exit 1
 fi
 
-RELEASE="projects/$PROJECT/releases/cloud.firestore/$DB"
+echo "== Création de la release cloud.firestore/$DB =="
 python3 - "$RULESET" "$RELEASE" << 'PYEOF' > /tmp/release.json
 import json, sys
 print(json.dumps({"name": sys.argv[2], "rulesetName": sys.argv[1]}))
 PYEOF
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d @/tmp/release.json "$API/releases" > /tmp/release-resp.json
+head -c 400 /tmp/release-resp.json; echo
 
-echo "== Attachement du ruleset à la base $DB =="
-curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d @/tmp/release.json "$API/releases/cloud.firestore/$DB?updateMask=rulesetName" > /tmp/release-resp.json
-head -c 500 /tmp/release-resp.json; echo
-if grep -q "rulesetName" /tmp/release-resp.json; then
-  echo "Release mise à jour."
-else
-  echo "PATCH sans effet — tentative de création de la release :"
-  curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-    -d @/tmp/release.json "$API/releases" | head -c 500; echo
+if grep -q "ALREADY_EXISTS" /tmp/release-resp.json; then
+  echo "== La release existe déjà : mise à jour (UpdateReleaseRequest) =="
+  python3 - "$RULESET" "$RELEASE" << 'PYEOF' > /tmp/update.json
+import json, sys
+print(json.dumps({
+    "release": {"name": sys.argv[2], "rulesetName": sys.argv[1]},
+    "updateMask": "rulesetName",
+}))
+PYEOF
+  curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d @/tmp/update.json "$API/releases/cloud.firestore/$DB" > /tmp/release-resp.json
+  head -c 400 /tmp/release-resp.json; echo
 fi
 
-echo "== Vérification (la release doit pointer sur le ruleset ci-dessus) =="
-curl -s -H "Authorization: Bearer $TOKEN" "$API/releases/cloud.firestore/$DB" | head -c 600
-echo ""
-echo "Attendu : rulesetName = $RULESET"
+echo "== Vérification =="
+curl -s -H "Authorization: Bearer $TOKEN" "$API/releases/cloud.firestore/$DB" > /tmp/get-resp.json
+python3 - "$RULESET" << 'PYEOF'
+import json, sys
+attendu = sys.argv[1]
+try:
+    d = json.load(open('/tmp/get-resp.json'))
+except Exception:
+    d = {}
+print(json.dumps(d, indent=2)[:600])
+if d.get('rulesetName') == attendu:
+    print("SUCCÈS : la base de test applique bien les règles du dépôt.")
+else:
+    print("ÉCHEC : la release ne pointe pas sur le ruleset créé — envoie une capture de cette sortie à Lia.")
+PYEOF
