@@ -11,6 +11,24 @@ restent inactifs tant que l'étape « Mise en service » ci-dessous n'a pas ét�
 > pas terminée, les workflows restent inactifs et le déploiement reste manuel
 > via `./deploy.sh` après chaque merge, comme le prévoit `AGENTS.md`.
 
+## État d'activation (2026-12-29)
+
+- [x] Facturation activée (Blaze) par Ludovic.
+- [x] Budget d'alerte 5 € créé (en double exemplaire identique — le script
+  n'est pas idempotent sur ce point, sans conséquence ; un exemplaire peut
+  être supprimé dans la console Facturation).
+- [x] Base Firestore `courses-buenos-test` créée (europe-west1).
+- [x] Compte de service `github-deployer` + rôles, pool WIF `github` et
+  provider `github-actions` créés et vérifiés (récapitulatif Cloud Shell).
+- [x] APIs `iamcredentials`, `sts`, `cloudresourcemanager` activées
+  (étape 0 du script — sans `iamcredentials`, le déploiement CI échouait
+  au rafraîchissement des jetons).
+- [x] Variables GitHub `WIF_PROVIDER` et `WIF_SERVICE_ACCOUNT` créées.
+- [ ] Test d'aperçu concluant sur une PR (déploiement de
+  `courses-buenos-preview` + URL en commentaire).
+- [ ] Domaine de l'aperçu ajouté aux domaines autorisés Firebase Auth.
+- [ ] Premier déploiement production automatique (au merge de la PR #92).
+
 ## Ce qui est en place
 
 | Fichier | Rôle |
