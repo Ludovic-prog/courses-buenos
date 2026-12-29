@@ -2900,7 +2900,7 @@ function onVersionBannerTap() { window.location.reload(); }
 
 // Expose handlers globally for inline onclick attributes
 Object.assign(window, {
-  handleGoogleSignIn, signOutFamily, show, foldFilters, pickChip, updateSearchClear, clearSearch,
+  handleGoogleSignIn, signOutFamily, show, foldFilters, pickChip, updateSearchClear, clearSearch, render,
   setNb, setPanier, addCourse, toggleRecette, addRecette,
   editCourse, editRecette, saveEdit, closeEdit,
   askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doDelete,
