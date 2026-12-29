@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courses — Famille Bueno</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512">
+<meta name="theme-color" content="#28511f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Courses Bueno">
+<link rel="apple-touch-icon" href="https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="authGate" class="auth-gate">
+  <img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="Courses Bueno">
+  <h1>Courses — Famille Bueno</h1>
+  <p id="authSubtitle">Connecte-toi avec ton compte Google familial pour accéder à la liste partagée, aux recettes et aux événements.</p>
+  <button id="googleSignInBtn" class="gbtn" type="button" onclick="handleGoogleSignIn()">Se connecter avec Google</button>
+  <button id="authSwitchBtn" class="gbtn gbtn-sec" type="button" style="display:none" onclick="signOutFamily()">Changer de compte</button>
+  <div id="authError" class="auth-err" style="display:none" role="alert"></div>
+  <a id="authOpenLink" class="auth-link" style="display:none" href="/" target="_blank" rel="noopener noreferrer">Ouvrir dans le navigateur pour se connecter</a>
+</div>
+<div id="appShell" style="display:none">
+<div class="sticky">
+<div id="toast" style="display:none;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
+<header><span class="brand"><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px">Courses Bueno</span><button id="signOutBtn" title="Se déconnecter" aria-label="Se déconnecter" onclick="signOutFamily()">⎋</button><button id="adminBtn" title="Administration" aria-label="Administration" onclick="openAdmin()">⚙️</button><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
+<div id="syncToast"></div>
+<div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
+<div id="eventGuestBanner" class="guest-banner" style="display:none">Accès invité — tu vois uniquement les événements partagés avec ton compte.</div>
+<div class="tabs">
+  <button id="tabCourses" class="on" onclick="show('courses')"><span class="ic">🛒</span>Courses</button>
+  <button id="tabRecettes" onclick="show('recettes')"><span class="ic">🍳</span>Recettes</button>
+  <button id="tabRecap" onclick="show('recap')"><span class="ic">📋</span>Récap</button>
+  <button id="tabEvents" onclick="show('events')"><span class="ic">📅</span>Événements</button>
+</div>
+
+<div id="viewCourses">
+  <div class="filterzone" id="filtersCourses">
+    <div class="flabel">Rayon</div><div class="chips" id="chipsRayon"></div>
+    <div class="trio">
+      <div class="group"><div class="flabel">À acheter</div><div class="chips" id="chipsAcheter"></div></div>
+      <div class="group"><div class="flabel">Panier</div><div class="chips" id="chipsPanier"></div></div>
+      <div class="group"><div class="flabel">Fréquence</div><div class="chips" id="chipsFreq"></div></div>
+    </div>
+    <div class="searchwrap"><span class="searchfield"><input id="fSearch" placeholder="Rechercher un article…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('fSearch')">✕</button></span><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button></div>
+  </div>
+  <div id="filterSummary"></div>
+</div>
+
+<div id="viewRecettes" style="display:none">
+  <div class="filterzone" id="filtersRecettes">
+    <div class="flabel">Catégorie</div><div class="chips" id="chipsCat"></div>
+    <div class="trio">
+      <div class="group"><div class="flabel">À acheter</div><div class="chips" id="chipsRAcheter"></div></div>
+      <div class="group"><div class="flabel">Statut</div><div class="chips" id="chipsStatut"></div></div>
+    </div>
+    <div class="searchwrap"><span class="searchfield"><input id="rSearch" placeholder="Rechercher une recette…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('rSearch')">✕</button></span></div>
+  </div>
+</div>
+<div id="viewEvents" style="display:none">
+  <div id="eventTop">
+  <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="chips" id="chipsEvents"></div><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
+  <div class="chips" id="chipsDays" style="padding-top:6px"></div>
+  <div class="chips" id="chipsMeals"></div></div>
+  <div id="eventSummary" style="display:none;padding:8px 12px 10px;font-size:14px;color:#28511f;font-weight:700"></div>
+</div>
+</div>
+
+<div id="viewCoursesBody">
+  <div class="bar" id="toEventBar">
+    <button class="ghost" onclick="allCoursesSel(true)">Tout</button>
+    <button class="ghost" onclick="allCoursesSel(false)">Rien</button>
+    <span id="toEventCount"></span>
+    <select id="toEventDest"></select>
+    <button onclick="putInEvent()">Mettre dans l'événement</button>
+  </div>
+  <div class="count" id="countCourses"></div>
+  <div id="listCourses"></div>
+  <div class="add">
+    <h2 id="courseFormTitle">Nouvel article</h2>
+    <div class="grid">
+      <input id="nArticle" class="wide" placeholder="Article *">
+      <input id="nQuantite" placeholder="Quantité">
+      <select id="nTheme"></select>
+      <select id="nFreq"><option>Non définie</option><option>Récurrent</option><option>Rare</option></select>
+      <select id="nPanier"><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select>
+      <label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="nNb" type="number" min="0" value="1" style="margin-top:4px"></label>
+      <input id="nNotes" class="wide" placeholder="Notes">
+    </div>
+    <button id="courseSubmit" onclick="addCourse()">Ajouter l’article</button><button id="courseCancel" style="display:none;background:#8a9a8a" onclick="cancelEditCourse()">Annuler la modification</button>
+  </div>
+</div>
+
+<div id="viewRecettesBody" style="display:none"><div class="count" id="countRecettes"></div>
+  <div id="listRecettes"></div>
+  <div class="add" id="recetteAddForm">
+    <h2 id="recetteFormTitle">Nouvelle recette</h2>
+    <div class="grid">
+      <input id="nrNom" class="wide" placeholder="Recette *">
+      <select id="nrCat"><option>Apéro</option><option>Entrée</option><option selected>Plat</option><option>Dessert</option><option>Boisson</option></select>
+      <input id="nrPortions" type="number" min="1" placeholder="Personnes">
+      <input id="nrJour" type="date">
+      <input id="nrOccasion" placeholder="Occasion">
+      <textarea id="nrEtapes" class="wide" rows="3" placeholder="Étapes"></textarea>
+      <label><input type="checkbox" id="nrAcheter" style="width:auto"> À acheter</label>
+    </div>
+    <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button><button id="recetteCancel" style="display:none;background:#8a9a8a" onclick="cancelEditRecette()">Annuler la modification</button>
+  </div>
+</div>
+<div id="viewRecetteDetail" style="display:none"></div>
+<div id="viewRecapBody" style="display:none"><div id="listRecap"></div></div>
+<div id="viewEventsBody" style="display:none">
+  <div id="eventActions">
+  <div class="bar" id="copyEventBar">
+    <button class="ghost" onclick="allEventSel(true)">Tout</button>
+    <button class="ghost" onclick="allEventSel(false)">Rien</button>
+    <span id="copyEventCount"></span>
+    <select id="copyEventDest"></select>
+    <button onclick="copyEventSel()">Copier</button>
+  </div>
+  <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
+  </div>
+  <div class="quick">
+    <input id="qEventName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAddEventItem()">
+    <select id="qEventRayon"></select>
+    <button onclick="quickAddEventItem()">+</button>
+  </div>
+  <div id="listEventItems"></div>
+  <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap/orga des repas</button>
+  <button class="extractbtn" onclick="openExtractChoice()">Extraire les courses</button>
+  <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
+</div>
+<div id="msg"></div>
+<div class="overlay" id="editOverlay"><div class="sheet">
+  <h2 id="editTitle">Modifier</h2>
+  <div class="grid" id="editFields"></div>
+  <button onclick="saveEdit()">Enregistrer les modifications</button>
+  <button class="grey" onclick="closeEdit()">Annuler</button>
+</div></div>
+<div class="overlay" id="confirmOverlay"><div class="sheet">
+  <h2 id="confirmTitle">Supprimer ?</h2>
+  <div id="confirmText"></div>
+  <button class="danger" onclick="doDelete()">Supprimer</button>
+  <button class="grey" onclick="closeConfirm()">Annuler</button>
+</div></div>
+<div class="overlay" id="ingredientNbOverlay" style="z-index:60" onclick="if(event.target===this)closeIngredientNb()"><div class="sheet">
+  <h2 id="ingredientNbTitle">Ingrédient</h2>
+  <div class="sub" id="ingredientNbSub"></div>
+  <div class="flabel" style="padding-left:0">Quantité à acheter, Nb</div>
+  <div class="ingstepper"><button type="button" id="ingredientNbMinus" aria-label="Diminuer" onclick="changeIngredientNb(-1)">−</button><span class="nb" id="ingredientNbValue">0</span><button type="button" id="ingredientNbPlus" aria-label="Augmenter" onclick="changeIngredientNb(1)">＋</button><span class="hint" id="ingredientNbHint"></span></div>
+  <div class="ingactions"><button type="button" class="grey" onclick="closeIngredientNb()">Annuler</button><button type="button" onclick="saveIngredientNb()">Enregistrer</button></div>
+</div></div>
+<div class="overlay" id="ingEditOverlay" style="z-index:60" onclick="if(event.target===this)closeIngEdit()"><div class="sheet">
+  <h2 id="ingEditTitle">Nouvel ingrédient</h2>
+  <div class="grid">
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Ingrédient *<input id="giNom" style="margin-top:4px"></label>
+    <label style="font-size:13px;color:#5a6b5a">Quantité / personne<input id="giBase" type="number" min="0" step="any" style="margin-top:4px"></label>
+    <label style="font-size:13px;color:#5a6b5a">Unité<select id="giUnit" style="margin-top:4px"></select></label>
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Rayon<select id="giRayon" style="margin-top:4px"></select></label>
+  </div>
+  <div class="ingactions"><button type="button" class="grey" onclick="closeIngEdit()">Annuler</button><button type="button" onclick="saveIngEdit()">Enregistrer</button></div>
+</div></div>
+<div class="overlay" id="recapPickOverlay" style="z-index:60" onclick="if(event.target===this)closeRecapPick()"><div class="sheet">
+  <h2 id="recapPickTitle">Ingrédient</h2>
+  <div id="recapPickList"></div>
+  <button class="grey" onclick="closeRecapPick()">Annuler</button>
+</div></div>
+<div class="overlay" id="recapQtyOverlay" style="z-index:60" onclick="if(event.target===this)closeRecapQty()"><div class="sheet">
+  <h2 id="recapQtyTitle">Ingrédient</h2>
+  <div class="sub" id="recapQtyRecipe"></div>
+  <div class="recapQtyKv"><span>Par personne</span><b id="recapQtyBase"></b></div>
+  <div class="recapQtyKv"><span>Personnes</span><b id="recapQtyPers"></b></div>
+  <div class="ingstepper" style="justify-content:center;margin-top:16px"><button type="button" aria-label="Diminuer" onclick="recapQtyStep(-1)">−</button><span class="nb" id="recapQtyTotal">0</span><button type="button" aria-label="Augmenter" onclick="recapQtyStep(1)">＋</button></div>
+  <div class="recapQtyState"><span id="recapQtyChip"></span><button type="button" class="recapQtyResync" id="recapQtyResync" onclick="recapQtyResync()">↺ Resynchroniser</button></div>
+  <button onclick="recapQtyOpenRecette()">Ouvrir la recette ›</button>
+  <button class="grey" onclick="closeRecapQty()">Fermer</button>
+</div></div>
+<div class="overlay" id="recapNbOverlay" style="z-index:60" onclick="if(event.target===this)closeRecapNb()"><div class="sheet">
+  <h2 id="recapNbTitle">Article</h2>
+  <div class="sub">Courses</div>
+  <div class="recapQtyKv"><span>Quantité unitaire</span><b id="recapNbUnit"></b></div>
+  <div class="ingstepper" style="justify-content:center;margin-top:16px"><button type="button" aria-label="Diminuer" onclick="recapNbStep(-1)">−</button><span class="nb" id="recapNbVal">0</span><button type="button" aria-label="Augmenter" onclick="recapNbStep(1)">＋</button></div>
+  <div class="recapQtyState"><span id="recapNbTotal"></span></div>
+  <button class="grey" onclick="closeRecapNb()">Fermer</button>
+</div></div>
+
+
+<div class="overlay" id="dupOverlay" onclick="if(event.target===this)closeDupEvent()"><div class="sheet">
+  <h2>Dupliquer cet événement ?</h2>
+  <div id="dupText"></div>
+  <button onclick="confirmDupEvent()">Dupliquer</button>
+  <button class="grey" onclick="closeDupEvent()">Annuler</button>
+</div></div>
+<div class="overlay" id="editItemOverlay"><div class="sheet">
+  <h2 id="editItemTitle">Modifier l'article</h2>
+  <div class="flabel" style="padding-left:0">Nom</div>
+  <input id="editItemName">
+  <div class="flabel" style="padding-left:0">Rayon</div>
+  <select id="editItemRayon"></select>
+  <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
+  <select id="editItemSlot"></select>
+  <div id="editItemPartWrap">
+    <div class="flabel" style="padding-left:0">Partie du repas</div>
+    <div class="seg">
+      <button type="button" id="sgEntree" onclick="setEditPart('Entrée')">🥗 Entrée</button>
+      <button type="button" id="sgPlat" onclick="setEditPart('Plat')">🍽️ Plat</button>
+      <button type="button" id="sgDessert" onclick="setEditPart('Dessert')">🍰 Dessert</button>
+    </div>
+  </div>
+  <div class="flabel" style="padding-left:0">Commentaire</div>
+  <input id="editItemComment" placeholder="Précision, quantité…">
+  <button onclick="saveEditItem()">Enregistrer</button>
+  <button class="grey" onclick="closeEditItem()">Fermer</button>
+</div></div>
+<div class="overlay" id="partOverlay" style="z-index:60" onclick="if(event.target===this)closePart()"><div class="sheet">
+  <h2 id="partTitle">🍽️ Plat</h2>
+  <div class="sub" id="partSub"></div>
+  <div class="flabel" style="padding-left:0">Nom du plat</div>
+  <input id="partNameInput" placeholder="Nom du plat…">
+  <div class="flabel" style="padding-left:0">Préparation</div>
+  <textarea id="partPrepInput" rows="6" placeholder="Les étapes de la recette, dans l'ordre…"></textarea>
+  <button onclick="savePart()">Enregistrer</button>
+  <button class="grey" onclick="closePart()">Annuler</button>
+</div></div>
+<div class="overlay" id="eventEditOverlay" style="z-index:60" onclick="if(event.target===this)closeEventEdit()"><div class="sheet">
+  <h2>Modifier l'événement</h2>
+  <div class="flabel" style="padding-left:0">Nom</div>
+  <input id="evEditName">
+  <div class="flabel" style="padding-left:0">Début</div>
+  <input type="date" id="evEditStart">
+  <div class="flabel" style="padding-left:0">Fin</div>
+  <input type="date" id="evEditEnd">
+  <button onclick="saveEventEdit()">Enregistrer</button>
+  <button class="grey" onclick="closeEventEdit()">Annuler</button>
+</div></div>
+<div class="overlay" id="shareOverlay"><div class="sheet">
+  <h2>Partager l'événement</h2>
+  <div id="shareInfo"></div>
+  <div id="shareResult"></div>
+  <button onclick="doShare()">Générer / régénérer le code</button>
+  <button class="danger" id="revokeShareBtn" onclick="doRevokeShare()">Révoquer le partage</button>
+  <button class="grey" onclick="closeShare()">Fermer</button>
+</div></div>
+<div class="overlay" id="recapOverlay"><div class="sheet">
+  <h2>Récap/orga des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
+  <button class="grey" onclick="document.getElementById('recapOverlay').style.display='none'">Fermer</button>
+</div></div>
+<div class="overlay" id="swapOverlay" style="z-index:60" onclick="if(event.target===this)closeSwapMeal()"><div class="sheet">
+  <h2 id="swapTitle">Échanger ce menu</h2>
+  <div class="sub" style="margin-bottom:10px">Choisis le repas avec lequel échanger titre et ingrédients.</div>
+  <div class="swapdest" id="swapDests"></div>
+  <button class="grey" onclick="closeSwapMeal()">Annuler</button>
+</div></div>
+<div class="overlay" id="clearMealOverlay" style="z-index:60" onclick="if(event.target===this)closeClearMeal()"><div class="sheet">
+  <h2 id="clearMealTitle">Vider ce repas ?</h2>
+  <div id="clearMealText"></div>
+  <button class="danger" onclick="confirmClearMeal()">Vider les ingrédients</button>
+  <button class="grey" onclick="closeClearMeal()">Annuler</button>
+</div></div>
+<div class="overlay" id="mealActionsOverlay" style="z-index:60" onclick="if(event.target===this)closeMealActions()"><div class="sheet">
+  <h2 id="mealActionsTitle">Repas</h2>
+  <button onclick="mealActionsMove()">↪️ Déplacer les ingrédients…</button>
+  <button class="danger" onclick="mealActionsClear()">🗑 Supprimer les ingrédients</button>
+  <button class="grey" onclick="closeMealActions()">Annuler</button>
+</div></div>
+<div class="overlay" id="moveOverlay" style="z-index:60" onclick="if(event.target===this)closeMoveMeal()"><div class="sheet">
+  <h2 id="moveTitle">Déplacer les ingrédients</h2>
+  <div class="sub" style="margin-bottom:10px">Choisis le repas de destination. Le repas d'origine sera vidé, ses titres restent.</div>
+  <div class="swapdest" id="moveDests"></div>
+  <button class="grey" onclick="closeMoveMeal()">Annuler</button>
+</div></div>
+<div class="overlay" id="extractChoiceOverlay" style="z-index:60" onclick="if(event.target===this)closeExtractChoice()"><div class="sheet">
+  <h2>Extraire les courses</h2>
+  <div class="sub" style="margin-bottom:10px">La liste par rayon des articles restant à prendre, en texte copiable ou en PDF.</div>
+  <button onclick="extractChoiceText()">📄 Texte</button>
+  <button onclick="extractChoicePdf()">🖨️ PDF</button>
+  <button class="grey" onclick="closeExtractChoice()">Annuler</button>
+</div></div>
+<div class="overlay top" id="findOverlay" style="z-index:60" onclick="if(event.target===this)closeFindItem()"><div class="sheet">
+  <div class="findhead"><h2 id="findTitle">Ajouter un article</h2><button class="xbtn" title="Fermer" onclick="closeFindItem()">✕</button></div>
+  <div class="findstatus" id="findStatus"></div>
+  <div class="findbox"><span>🔍</span><input id="findQuery" placeholder="Chercher un article…" oninput="onFindQuery()" onfocus="setTimeout(fitFindOverlay_,300)"><button class="findclear" id="findClear" title="Effacer la recherche" onclick="clearFindQuery()">✕</button></div>
+  <div id="findList"></div>
+</div></div>
+<div class="overlay" id="adminOverlay" onclick="if(event.target===this)closeAdmin()"><div class="sheet">
+  <h2>⚙️ Administration</h2>
+  <div class="adminnote">Les rayons et catégories sont partagés par toute la famille. Modifications locales : rien n’est appliqué avant Enregistrer.</div>
+  <div class="flabel" style="padding-left:0">Rayons des courses</div>
+  <div class="adminchips" id="adminThemes"></div>
+  <div class="adminadd"><input id="adminNewTheme" placeholder="Nouveau rayon, ex. Surgelés" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('theme')"><button onclick="addAdminItem('theme')">Ajouter</button></div>
+  <div class="flabel" style="padding-left:0">Catégories des événements</div>
+  <div class="adminchips" id="adminEventCats"></div>
+  <div class="adminadd"><input id="adminNewEventCat" placeholder="Nouvelle catégorie, ex. Apéro" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('eventCat')"><button onclick="addAdminItem('eventCat')">Ajouter</button></div>
+  <div class="admindirty" id="adminDirty"></div><div class="adminwarn" id="adminWarn"></div><div class="adminfoot"><button class="grey" onclick="cancelAdmin()">Annuler</button><button id="adminSave" onclick="saveAdmin()" disabled>Enregistrer</button></div>
+  <div id="adminMembersSection" class="member-section" style="display:none">
+    <div class="flabel" style="padding-left:0">Personnes autorisées (accès complet)</div>
+    <div class="adminnote" style="margin-bottom:8px">Seules ces adresses Google peuvent voir et modifier l’ensemble des courses, recettes et événements.</div>
+    <div id="adminMembersList" class="member-list"></div>
+    <div class="member-form">
+      <input id="adminNewMemberEmail" type="email" placeholder="Email Google, ex. prenom@gmail.com" maxlength="320" onkeydown="if(event.key==='Enter')addFamilyMember()">
+      <div class="member-form-row">
+        <input id="adminNewMemberName" placeholder="Prénom (optionnel)" maxlength="80" onkeydown="if(event.key==='Enter')addFamilyMember()">
+        <button type="button" onclick="addFamilyMember()">Ajouter</button>
+      </div>
+    </div>
+    <div id="adminMembersMsg" class="member-msg"></div>
+  </div>
+  <div id="adminAgentsSection" class="member-section" style="display:none">
+    <div class="flabel" style="padding-left:0">🤖 Agents IA (API &amp; MCP)</div>
+    <div class="adminnote" style="margin-bottom:8px">Crée un jeton personnel par agent (ex. Lia, Cyrius, Marcy, Scilly). Le jeton s’affiche une seule fois et peut être révoqué à tout moment.</div>
+    <div id="adminAgentsList" class="member-list"></div>
+    <div class="member-form">
+      <input id="agentNewLabel" placeholder="Nom de l’agent, ex. Lia, Cyrius, Marcy, Scilly" maxlength="80" onkeydown="if(event.key==='Enter')createAgentToken()">
+      <select id="agentNewOwner"></select>
+      <select id="agentNewScope"></select>
+      <button type="button" class="agent-create-btn" onclick="createAgentToken()">Créer un jeton</button>
+    </div>
+    <div id="adminAgentsMsg" class="member-msg"></div>
+    <div id="agentTokenReveal" class="token-reveal" style="display:none">
+      <div class="token-reveal-title">Jeton créé — copie-le maintenant (affiché une seule fois)</div>
+      <input id="agentTokenValue" readonly>
+      <div class="token-actions">
+        <button type="button" onclick="copyAgentToken()">Copier le jeton</button>
+        <button type="button" class="grey" onclick="copyAgentGuide()">Copier la config complète</button>
+      </div>
+    </div>
+  </div>
+</div></div>
+<div class="overlay" id="eventAccessOverlay" onclick="if(event.target===this)closeEventAccess()"><div class="sheet">
+  <h2>👥 Personnes autorisées</h2>
+  <div class="adminnote" id="eventAccessSub">Ces personnes peuvent se connecter avec Google pour voir et modifier uniquement cet événement.</div>
+  <div id="eventMembersList" class="member-list"></div>
+  <div class="member-form">
+    <input id="eventNewMemberEmail" type="email" placeholder="Email Google, ex. ami@gmail.com" maxlength="320" onkeydown="if(event.key==='Enter')addEventMember()">
+    <div class="member-form-row">
+      <input id="eventNewMemberName" placeholder="Prénom (optionnel)" maxlength="80" onkeydown="if(event.key==='Enter')addEventMember()">
+      <button type="button" onclick="addEventMember()">Ajouter</button>
+    </div>
+  </div>
+  <div id="eventMembersMsg" class="member-msg"></div>
+  <button class="grey" onclick="closeEventAccess()">Fermer</button>
+</div></div>
+<div class="overlay" id="extractOverlay"><div class="sheet">
+  <h2>Liste par rayon</h2>
+  <textarea id="extractText" rows="14" readonly></textarea>
+  <button onclick="copyExtract()">Copier la liste</button>
+  <button class="grey" onclick="document.getElementById('extractOverlay').style.display='none'">Fermer</button>
+</div></div>
+</div>
+<div id="printArea"></div>
+<script type="module" src="/dist/app.bundle.js"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(function () {});
+}
+</script>
+</body>
+</html>

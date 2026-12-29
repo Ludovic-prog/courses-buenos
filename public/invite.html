@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liste partagée — Courses Bueno</title>
+<link rel="icon" href="https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512">
+<meta name="theme-color" content="#28511f">
+<link rel="stylesheet" href="/invite.css">
+</head>
+<body>
+<header><span><img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="" style="width:44px;height:44px;border-radius:10px;vertical-align:-12px;margin-right:8px"><span id="title">Liste partagée</span></span><button id="toggleFilters" onclick="foldFilters()">Filtres ▴</button></header>
+<div id="syncToast"></div>
+<div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
+<div id="toast" style="display:none;position:sticky;top:72px;z-index:19;background:#c62828;color:#fff;padding:12px 14px;font-size:15px;font-weight:600"><button onclick="document.getElementById('toast').style.display='none'" style="float:right;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer">OK</button><span id="toastText"></span></div>
+
+<div class="gate" id="gate">
+  <h2>Bienvenue !</h2>
+  <div>Donne ton prénom et le code reçu pour accéder à la liste partagée.</div>
+  <label>Ton prénom *
+    <input id="prenom" placeholder="Prénom" autocomplete="given-name">
+  </label>
+  <label>Code d'accès *
+    <input id="code" placeholder="Code" autocapitalize="characters">
+  </label>
+  <button onclick="enter()">Voir la liste</button>
+</div>
+
+<div id="main" style="display:none">
+  <div class="subhead" id="hello"></div>
+  <div id="eventTop">
+  <div class="flabel">Jour</div><div class="chipsrow" id="chipsDays"></div>
+  <div class="flabel">Repas ou catégorie</div><div class="chipsrow" id="chipsMeals"></div>
+  </div>
+  <div class="eventsummary" id="eventSummary" style="display:none"></div>
+  <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
+  <div class="quick">
+    <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
+    <select id="qRayon"></select>
+    <button onclick="quickAdd()">+</button>
+  </div>
+  <div id="list"></div>
+  <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recap()">Récap/orga des repas</button>
+  <button class="extractbtn" onclick="openExtractChoice()">Extraire les courses</button>
+  <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
+</div>
+<div id="msg"></div>
+
+<div class="overlay" id="editOverlay"><div class="sheet">
+  <h2 id="editTitle">Modifier l'article</h2>
+  <div class="flabel" style="padding-left:0">Nom</div>
+  <input id="editName">
+  <div class="flabel" style="padding-left:0">Rayon</div>
+  <select id="editRayon"></select>
+  <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
+  <select id="editSlot"></select>
+  <div id="editPartWrap">
+    <div class="flabel" style="padding-left:0">Partie du repas</div>
+    <div class="seg">
+      <button type="button" id="sgEntree" onclick="setEditPart('Entrée')">🥗 Entrée</button>
+      <button type="button" id="sgPlat" onclick="setEditPart('Plat')">🍽️ Plat</button>
+      <button type="button" id="sgDessert" onclick="setEditPart('Dessert')">🍰 Dessert</button>
+    </div>
+  </div>
+  <div class="flabel" style="padding-left:0">Commentaire</div>
+  <input id="editComment" placeholder="Précision, quantité…">
+  <button onclick="saveEdit()">Enregistrer</button>
+  <button class="grey" onclick="closeEdit()">Fermer</button>
+</div></div>
+<div class="overlay" id="partOverlay" style="z-index:60" onclick="if(event.target===this)closePart()"><div class="sheet">
+  <h2 id="partTitle">🍽️ Plat</h2>
+  <div class="sub" id="partSub"></div>
+  <div class="flabel" style="padding-left:0">Nom du plat</div>
+  <input id="partNameInput" placeholder="Nom du plat…">
+  <div class="flabel" style="padding-left:0">Préparation</div>
+  <textarea id="partPrepInput" rows="6" placeholder="Les étapes de la recette, dans l'ordre…"></textarea>
+  <button onclick="savePart()">Enregistrer</button>
+  <button class="grey" onclick="closePart()">Annuler</button>
+</div></div>
+<div class="overlay" id="confirmOverlay"><div class="sheet">
+  <h2>Supprimer cet article ?</h2>
+  <div id="confirmText"></div>
+  <button class="danger" onclick="doDelete()">Supprimer</button>
+  <button class="grey" onclick="closeConfirm()">Annuler</button>
+</div></div>
+<div class="overlay" id="recapOverlay"><div class="sheet">
+  <h2>Récap/orga des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
+  <button class="grey" onclick="document.getElementById('recapOverlay').style.display='none'">Fermer</button>
+</div></div>
+<div class="overlay" id="swapOverlay" style="z-index:60" onclick="if(event.target===this)closeSwapMeal()"><div class="sheet">
+  <h2 id="swapTitle">Échanger ce menu</h2>
+  <div class="sub" style="margin-bottom:10px">Choisis le repas avec lequel échanger titre et ingrédients.</div>
+  <div class="swapdest" id="swapDests"></div>
+  <button class="grey" onclick="closeSwapMeal()">Annuler</button>
+</div></div>
+<div class="overlay" id="clearMealOverlay" style="z-index:60" onclick="if(event.target===this)closeClearMeal()"><div class="sheet">
+  <h2 id="clearMealTitle">Vider ce repas ?</h2>
+  <div id="clearMealText"></div>
+  <button class="danger" onclick="confirmClearMeal()">Vider les ingrédients</button>
+  <button class="grey" onclick="closeClearMeal()">Annuler</button>
+</div></div>
+<div class="overlay" id="mealActionsOverlay" style="z-index:60" onclick="if(event.target===this)closeMealActions()"><div class="sheet">
+  <h2 id="mealActionsTitle">Repas</h2>
+  <button onclick="mealActionsMove()">↪️ Déplacer les ingrédients…</button>
+  <button class="danger" onclick="mealActionsClear()">🗑 Supprimer les ingrédients</button>
+  <button class="grey" onclick="closeMealActions()">Annuler</button>
+</div></div>
+<div class="overlay" id="moveOverlay" style="z-index:60" onclick="if(event.target===this)closeMoveMeal()"><div class="sheet">
+  <h2 id="moveTitle">Déplacer les ingrédients</h2>
+  <div class="sub" style="margin-bottom:10px">Choisis le repas de destination. Le repas d'origine sera vidé, ses titres restent.</div>
+  <div class="swapdest" id="moveDests"></div>
+  <button class="grey" onclick="closeMoveMeal()">Annuler</button>
+</div></div>
+<div class="overlay" id="extractChoiceOverlay" style="z-index:60" onclick="if(event.target===this)closeExtractChoice()"><div class="sheet">
+  <h2>Extraire les courses</h2>
+  <div class="sub" style="margin-bottom:10px">La liste par rayon des articles restant à prendre, en texte copiable ou en PDF.</div>
+  <button onclick="extractChoiceText()">📄 Texte</button>
+  <button onclick="extractChoicePdf()">🖨️ PDF</button>
+  <button class="grey" onclick="closeExtractChoice()">Annuler</button>
+</div></div>
+<div class="overlay top" id="findOverlay" style="z-index:60" onclick="if(event.target===this)closeFindItem()"><div class="sheet">
+  <div class="findhead"><h2 id="findTitle">Ajouter un article</h2><button class="xbtn" title="Fermer" onclick="closeFindItem()">✕</button></div>
+  <div class="findstatus" id="findStatus"></div>
+  <div class="findbox"><span>🔍</span><input id="findQuery" placeholder="Chercher un article…" oninput="onFindQuery()" onfocus="setTimeout(fitFindOverlay_,300)"><button class="findclear" id="findClear" title="Effacer la recherche" onclick="clearFindQuery()">✕</button></div>
+  <div id="findList"></div>
+</div></div>
+<div class="overlay" id="extractOverlay"><div class="sheet">
+  <h2>Liste par rayon</h2>
+  <textarea id="extractText" rows="14" readonly></textarea>
+  <button onclick="copyExtract()">Copier la liste</button>
+  <button class="grey" onclick="document.getElementById('extractOverlay').style.display='none'">Fermer</button>
+</div></div>
+<div id="printArea"></div>
+<script src="/invite.js"></script>
+</body>
+</html>

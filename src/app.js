@@ -1,0 +1,2749 @@
+import {
+  collection,
+  doc,
+  addDoc,
+  getDoc,
+  updateDoc,
+  deleteDoc,
+  onSnapshot,
+  query,
+  where,
+  writeBatch,
+  serverTimestamp,
+  arrayUnion,
+} from 'firebase/firestore';
+import {
+  db,
+  auth,
+  onAuthStateChanged,
+  signInWithGoogle,
+  signOutUser,
+  normalizeLocalhostForAuth,
+  getStandaloneUrl,
+  handleFirestoreError,
+  OperationType,
+} from './firebase-client.js';
+
+const HOUSEHOLD_ID = 'famille-bueno';
+const DEFAULT_THEMES = [
+  'Fruits et légumes', 'Viandes et poissons', 'Crèmerie et œufs', 'Boulangerie',
+  'Épicerie salée', 'Épicerie sucrée', 'Boissons', 'Surgelés', 'Apéro',
+  'Hygiène et maison', 'Autre'
+];
+const DEFAULT_EVENT_CATS = [
+  'Petit déjeuner', 'Goûter', 'Dessert', 'Apéro', 'Boissons',
+  'Condiments', 'Hygiène', 'Divers', 'À classer'
+];
+const MEALS = ['Midi', 'Soir'];
+const PARTS = ['Entrée', 'Plat', 'Dessert'];
+const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', ''];
+const RAYON_ICONS = {
+  'Fruits et légumes': '🥦', 'Viandes et poissons': '🍖', 'Crèmerie et œufs': '🧀',
+  'Boulangerie': '🥖', 'Épicerie salée': '🥫', 'Épicerie sucrée': '🍪',
+  'Boissons': '🥤', 'Surgelés': '🧊', 'Apéro': '🥨', 'Hygiène et maison': '🧴', 'Autre': '🛒'
+};
+const MEAL_ICONS = {
+  'Midi': '☀️', 'Soir': '🌙', 'Petit déjeuner': '🥐', 'Goûter': '🍪', 'Dessert': '🍰',
+  'Apéro': '🥨', 'Boissons': '🥤', 'Condiments': '🧂', 'Hygiène': '🧴', 'Divers': '📦', 'À classer': '📥'
+};
+const PART_ICONS = { 'Entrée': '🥗', 'Plat': '🍽️', 'Dessert': '🍰' };
+const PART_SEG_IDS = { 'Entrée': 'sgEntree', 'Plat': 'sgPlat', 'Dessert': 'sgDessert' };
+
+const NAME_MAP = {
+  'ludovicbueno@gmail.com': 'Ludovic',
+  'marjoriechapuy@gmail.com': 'Marjorie',
+  'bueno.milo@gmail.com': 'Milo',
+  'mathis.bueno@gmail.com': 'Mathis',
+};
+
+const ADMIN_EMAIL = 'ludovicbueno@gmail.com';
+let EVENT_CATS = DEFAULT_EVENT_CATS.slice();
+let DATA = {
+  courses: [],
+  recettes: [],
+  recetteIngs: [],
+  themes: DEFAULT_THEMES.slice(),
+  eventCats: DEFAULT_EVENT_CATS.slice(),
+  events: [],
+  eventItems: [],
+  mealTitles: [],
+  invitedEmails: [],
+  memberNames: {},
+};
+
+let currentUser = null;
+let currentUserName = '';
+let userRole = null;
+let invitedEventsPollTimer = null;
+let invitedSyncBound = false;
+let invitedSyncBusy = false;
+let unsubs = [];
+let initialLoaded = {
+  household: false,
+  courses: false,
+  recettes: false,
+  recetteIngs: false,
+  events: false,
+  eventItems: false,
+  mealTitles: false,
+};
+let seenDocIds = { courses: new Set(), recettes: new Set(), eventItems: new Set() };
+let _newKeys = {};
+let _newKeysTimer = null;
+
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+function jsStr(s) {
+  return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+function msg(t) { const el = $('msg'); if (el) el.textContent = t || ''; }
+function errorToast(t) {
+  const txt = $('toastText'); const box = $('toast');
+  if (txt && box) { txt.textContent = t; box.style.display = 'block'; }
+}
+function syncToast(t) {
+  const el = $('syncToast');
+  if (!el) return;
+  el.textContent = t;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 5000);
+}
+function whoFromUser(u) {
+  const em = String(u && u.email || '').toLowerCase();
+  return NAME_MAP[em] || (u && u.displayName ? String(u.displayName).split(/\s+/)[0] : 'Famille');
+}
+function validRayon(r) {
+  const s = String(r || '').trim();
+  return DATA.themes.includes(s) ? s : 'Autre';
+}
+function validSlot(s) {
+  const str = String(s || '').trim();
+  return MEALS.concat(EVENT_CATS).includes(str) ? str : 'À classer';
+}
+function validPart(p) {
+  return PARTS.includes(p) ? p : '';
+}
+function norm(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
+function showAuthError(text, showOpenLink = false, showSwitch = false) {
+  const err = $('authError');
+  if (err) { err.textContent = text; err.style.display = text ? 'block' : 'none'; }
+  const openLink = $('authOpenLink');
+  if (openLink) {
+    openLink.href = getStandaloneUrl().toString();
+    openLink.style.display = showOpenLink ? 'inline-block' : 'none';
+  }
+  const sw = $('authSwitchBtn');
+  if (sw) sw.style.display = showSwitch ? 'inline-flex' : 'none';
+}
+
+function setAuthUi(state, message = '') {
+  const gate = $('authGate');
+  const shell = $('appShell');
+  const btn = $('googleSignInBtn');
+  if (state === 'signed-in') {
+    if (gate) gate.style.display = 'none';
+    if (shell) shell.style.display = '';
+    showAuthError('', false, false);
+    return;
+  }
+  if (gate) gate.style.display = 'block';
+  if (shell) shell.style.display = 'none';
+  if (btn) {
+    btn.disabled = state === 'loading';
+    btn.style.display = state === 'denied' ? 'none' : 'inline-flex';
+    btn.textContent = state === 'loading' ? 'Connexion en cours…' : 'Se connecter avec Google';
+  }
+  const isEmbedded = window.self !== window.top;
+  if (state === 'denied') {
+    showAuthError(message || 'Accès réservé à la famille Bueno.', false, true);
+  } else if (message) {
+    showAuthError(message, isEmbedded || state === 'popup-error', false);
+  } else {
+    showAuthError('', isEmbedded, false);
+  }
+}
+
+async function handleGoogleSignIn() {
+  setAuthUi('loading');
+  try {
+    await signInWithGoogle();
+  } catch (err) {
+    const code = err && err.code ? err.code : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
+      code === 'auth/unauthorized-domain'
+    ) {
+      setAuthUi('popup-error', 'La fenêtre de connexion Google a été bloquée ou fermée. Utilise le lien ci-dessous pour ouvrir l’application dans un onglet dédié.');
+    } else {
+      setAuthUi('signed-out', 'Erreur de connexion : ' + (err && err.message ? err.message : String(err)));
+    }
+  }
+}
+
+async function signOutFamily() {
+  cleanupListeners();
+  await signOutUser().catch(() => {});
+  setAuthUi('signed-out');
+}
+
+function cleanupListeners() {
+  unsubs.forEach((u) => { try { u(); } catch (_) {} });
+  unsubs = [];
+  if (invitedEventsPollTimer) { clearInterval(invitedEventsPollTimer); invitedEventsPollTimer = null; }
+  userRole = null;
+  Object.keys(initialLoaded).forEach((k) => { initialLoaded[k] = false; });
+  seenDocIds = { courses: new Set(), recettes: new Set(), eventItems: new Set() };
+  _newKeys = {};
+}
+
+function maybeHighlightNew(kind, docs, nameField, byField) {
+  const newOnes = [];
+  docs.forEach((d) => {
+    const key = d.id;
+    if (!seenDocIds[kind].has(key)) {
+      seenDocIds[kind].add(key);
+      if (initialLoaded[kind] && d[byField] && d[byField] !== currentUserName) {
+        newOnes.push({ k: `${kind[0]}${d.id}`, name: d[nameField], by: d[byField] });
+      }
+    }
+  });
+  if (newOnes.length) {
+    newOnes.forEach((n) => { _newKeys[n.k] = true; });
+    const n = newOnes[0];
+    syncToast(
+      newOnes.length === 1
+        ? `${n.by ? n.by + ' a' : 'Quelqu’un a'} ajouté « ${n.name} »`
+        : `${newOnes.length} nouveaux articles ajoutés`
+    );
+    if (_newKeysTimer) clearTimeout(_newKeysTimer);
+    _newKeysTimer = setTimeout(() => { _newKeys = {}; render(); }, 6000);
+  }
+  initialLoaded[kind] = true;
+}
+
+function mapCourse(docSnap) {
+  const d = docSnap.data() || {};
+  return {
+    id: docSnap.id,
+    nb: Math.max(0, Math.min(999, Math.round(Number(d.nb) || 0))),
+    article: d.article || '',
+    quantite: d.quantite || '',
+    panier: d.panier || 'Vide',
+    theme: d.theme || 'Autre',
+    frequence: d.frequence || 'Non définie',
+    notes: d.notes || '',
+    ajoutePar: d.ajoutePar || '',
+    image: d.image || '',
+    createdByUid: d.createdByUid || '',
+  };
+}
+
+function mapRecette(docSnap) {
+  const d = docSnap.data() || {};
+  return {
+    id: docSnap.id,
+    aAcheter: d.aAcheter === true,
+    recette: d.recette || '',
+    categorie: d.categorie || 'Plat',
+    statut: d.statut || 'Idée',
+    jour: d.jour || '',
+    occasion: d.occasion || '',
+    portions: String(d.portions == null ? '' : d.portions),
+    ingredients: d.ingredients || '',
+    etapes: d.etapes || '',
+    ajoutePar: d.ajoutePar || '',
+    createdByUid: d.createdByUid || '',
+  };
+}
+
+function mapIng(docSnap) {
+  const d = docSnap.data() || {};
+  return {
+    id: docSnap.id,
+    recetteId: d.recetteId || '',
+    name: d.name || '',
+    base: Number(d.base) || 0,
+    unit: d.unit || '',
+    rayon: d.rayon || 'Autre',
+    mode: d.mode === 'ajusté' ? 'ajusté' : 'suivi',
+    adj: Number(d.adj) || 0,
+    createdByUid: d.createdByUid || '',
+  };
+}
+
+function mapEvent(docSnap) {
+  const d = docSnap.data() || {};
+  return {
+    id: docSnap.id,
+    name: d.name || '',
+    created: d.created || '',
+    createdBy: d.createdBy || '',
+    partageActif: d.partageActif === true,
+    expiration: d.expiration || '',
+    dateDebut: d.dateDebut || '',
+    dateFin: d.dateFin || '',
+    invitedEmails: Array.isArray(d.invitedEmails) ? d.invitedEmails.slice() : [],
+    invitedNames: d.invitedNames && typeof d.invitedNames === 'object' && !Array.isArray(d.invitedNames) ? { ...d.invitedNames } : {},
+    createdByUid: d.createdByUid || '',
+  };
+}
+
+function mapEventItem(docSnap) {
+  const d = docSnap.data() || {};
+  return {
+    id: docSnap.id,
+    eventId: d.eventId || '',
+    name: d.name || '',
+    rayon: d.rayon || 'Autre',
+    quantite: Math.max(1, Math.min(999, Math.round(Number(d.quantite) || 1))),
+    achete: d.achete === true,
+    ajoutePar: d.ajoutePar || '',
+    modifiePar: d.modifiePar || '',
+    jour: d.jour || '',
+    repas: d.repas || 'À classer',
+    image: d.image || '',
+    partie: d.partie || '',
+    commentaire: d.commentaire || '',
+    createdByUid: d.createdByUid || '',
+  };
+}
+
+function mapMealTitle(docSnap) {
+  const d = docSnap.data() || {};
+  return {
+    id: docSnap.id,
+    eventId: d.eventId || '',
+    jour: d.jour || '',
+    repas: d.repas || 'Midi',
+    titre: d.titre || '',
+    partie: validPart(d.partie) || 'Plat',
+    preparation: d.preparation || '',
+    createdByUid: d.createdByUid || '',
+  };
+}
+
+async function authFetch(url, options = {}) {
+  if (!currentUser) throw new Error('Authentification requise.');
+  const token = await currentUser.getIdToken();
+  const headers = { ...(options.headers || {}), Authorization: `Bearer ${token}` };
+  if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Erreur serveur (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function setRoleUi(role) {
+  const isGuest = role === 'event_guest';
+  const tabsEl = document.querySelector('.tabs');
+  if (tabsEl) tabsEl.style.display = isGuest ? 'none' : '';
+  const adminBtn = $('adminBtn');
+  if (adminBtn) adminBtn.style.display = isGuest ? 'none' : '';
+  const burgerBtn = document.querySelector('.burger');
+  if (burgerBtn) burgerBtn.style.display = isGuest ? 'none' : '';
+  const guestBanner = $('eventGuestBanner');
+  if (guestBanner) guestBanner.style.display = isGuest ? 'block' : 'none';
+  const adminMembersSec = $('adminMembersSection');
+  if (adminMembersSec) adminMembersSec.style.display = role === 'admin' ? 'block' : 'none';
+}
+
+function applyInvitedEventsPayload(d) {
+  if (!d) return;
+  if (Array.isArray(d.themes) && d.themes.length) DATA.themes = d.themes.slice();
+  if (Array.isArray(d.eventCats) && d.eventCats.length) {
+    DATA.eventCats = d.eventCats.slice();
+    EVENT_CATS = d.eventCats.slice();
+  }
+  if (d.displayName) currentUserName = d.displayName;
+  const items = Array.isArray(d.eventItems) ? d.eventItems : [];
+  maybeHighlightNew('eventItems', items, 'name', 'ajoutePar');
+  DATA.events = Array.isArray(d.events) ? d.events : [];
+  DATA.eventItems = items;
+  DATA.mealTitles = Array.isArray(d.mealTitles) ? d.mealTitles : [];
+  DATA.courses = [];
+  DATA.recettes = [];
+  DATA.recetteIngs = [];
+  refreshThemeControls();
+  render();
+}
+
+async function invitedGuestAction(method, url, body) {
+  try {
+    const data = await authFetch(url, {
+      method,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    applyInvitedEventsPayload(data);
+    return data;
+  } catch (err) {
+    if (err && err.status === 403) {
+      cleanupListeners();
+      setAuthUi('denied', 'Ton accès à cet événement a été retiré.');
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function pollInvitedEvents() {
+  if (userRole !== 'event_guest' || invitedSyncBusy || document.visibilityState !== 'visible') return;
+  const ovs = document.querySelectorAll('.overlay');
+  for (let i = 0; i < ovs.length; i++) if (ovs[i].style.display === 'flex') return;
+  invitedSyncBusy = true;
+  try {
+    await invitedGuestAction('GET', '/api/invited-events');
+  } catch (_) {
+    // silent background poll error
+  } finally {
+    invitedSyncBusy = false;
+  }
+}
+
+async function startFamilySession(user) {
+  cleanupListeners();
+  currentUser = user;
+  currentUserName = whoFromUser(user);
+
+  let me;
+  try {
+    me = await authFetch('/api/me');
+  } catch (err) {
+    setAuthUi('signed-out', 'Erreur lors de la vérification du compte : ' + (err && err.message ? err.message : String(err)));
+    return;
+  }
+
+  if (!me || me.role === 'denied') {
+    setAuthUi('denied', `Accès réservé aux personnes autorisées (${user.email || 'compte non autorisé'}).`);
+    return;
+  }
+
+  userRole = me.role;
+  if (me.displayName) currentUserName = me.displayName;
+  if (Array.isArray(me.themes) && me.themes.length) DATA.themes = me.themes.slice();
+  if (Array.isArray(me.eventCats) && me.eventCats.length) {
+    DATA.eventCats = me.eventCats.slice();
+    EVENT_CATS = me.eventCats.slice();
+  }
+
+  setRoleUi(userRole);
+
+  if (userRole === 'event_guest') {
+    setAuthUi('signed-in');
+    show('events');
+    try {
+      await invitedGuestAction('GET', '/api/invited-events');
+    } catch (err) {
+      errorToast('Erreur de chargement des événements : ' + (err && err.message ? err.message : String(err)));
+    }
+    if (invitedEventsPollTimer) clearInterval(invitedEventsPollTimer);
+    invitedEventsPollTimer = setInterval(pollInvitedEvents, 10000);
+    if (!invitedSyncBound) {
+      invitedSyncBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') pollInvitedEvents();
+      });
+      window.addEventListener('focus', pollInvitedEvents);
+    }
+    return;
+  }
+
+  const hhRef = doc(db, 'households', HOUSEHOLD_ID);
+  setAuthUi('signed-in');
+
+  const onErr = (op, path) => (err) => {
+    handleFirestoreError(err, op, path);
+    if (err && err.code === 'permission-denied') {
+      cleanupListeners();
+      setAuthUi('denied', `Ton accès a été révoqué (${user.email || ''}).`);
+    } else {
+      errorToast('Synchronisation interrompue. Vérifie ta connexion.');
+    }
+  };
+
+  unsubs.push(onSnapshot(hhRef, (snap) => {
+    if (!snap.exists()) return;
+    const d = snap.data() || {};
+    if (Array.isArray(d.themes) && d.themes.length) DATA.themes = d.themes.slice();
+    if (Array.isArray(d.eventCats) && d.eventCats.length) {
+      DATA.eventCats = d.eventCats.slice();
+      EVENT_CATS = d.eventCats.slice();
+    }
+    DATA.invitedEmails = Array.isArray(d.invitedEmails) ? d.invitedEmails.slice() : [];
+    DATA.memberNames = d.memberNames && typeof d.memberNames === 'object' && !Array.isArray(d.memberNames) ? { ...d.memberNames } : {};
+    const emailLow = String(user.email || '').toLowerCase();
+    if (DATA.memberNames[emailLow]) currentUserName = DATA.memberNames[emailLow];
+    initialLoaded.household = true;
+    refreshThemeControls();
+    render();
+    if ($('adminOverlay') && $('adminOverlay').style.display === 'flex' && userRole === 'admin') {
+      renderAdminMembers();
+    }
+  }, onErr(OperationType.GET, `households/${HOUSEHOLD_ID}`)));
+
+  const qByHh = (colName) => query(collection(db, colName), where('householdId', '==', HOUSEHOLD_ID));
+
+  unsubs.push(onSnapshot(qByHh('courses'), (snap) => {
+    const docs = snap.docs.map(mapCourse);
+    maybeHighlightNew('courses', docs, 'article', 'ajoutePar');
+    DATA.courses = docs;
+    render();
+  }, onErr(OperationType.LIST, 'courses')));
+
+  unsubs.push(onSnapshot(qByHh('recettes'), (snap) => {
+    const docs = snap.docs.map(mapRecette);
+    maybeHighlightNew('recettes', docs, 'recette', 'ajoutePar');
+    DATA.recettes = docs;
+    render();
+  }, onErr(OperationType.LIST, 'recettes')));
+
+  unsubs.push(onSnapshot(qByHh('recetteIngredients'), (snap) => {
+    DATA.recetteIngs = snap.docs.map(mapIng);
+    initialLoaded.recetteIngs = true;
+    render();
+  }, onErr(OperationType.LIST, 'recetteIngredients')));
+
+  unsubs.push(onSnapshot(qByHh('events'), (snap) => {
+    DATA.events = snap.docs.map(mapEvent).sort((a, b) => String(a.created).localeCompare(String(b.created)));
+    initialLoaded.events = true;
+    render();
+  }, onErr(OperationType.LIST, 'events')));
+
+  unsubs.push(onSnapshot(qByHh('eventItems'), (snap) => {
+    const docs = snap.docs.map(mapEventItem);
+    maybeHighlightNew('eventItems', docs, 'name', 'ajoutePar');
+    DATA.eventItems = docs;
+    render();
+  }, onErr(OperationType.LIST, 'eventItems')));
+
+  unsubs.push(onSnapshot(qByHh('mealTitles'), (snap) => {
+    DATA.mealTitles = snap.docs.map(mapMealTitle);
+    initialLoaded.mealTitles = true;
+    render();
+  }, onErr(OperationType.LIST, 'mealTitles')));
+}
+
+// ---------- UI State & Navigation ----------
+let currentView = 'courses';
+let F = { rayon: 'Tous', acheter: 'Toutes', panier: 'Tous', freq: 'Toutes', cat: 'Toutes', racherter: 'Toutes', statut: 'Tous' };
+let filtersOpen = true;
+let openRecetteId = null;
+let recetteReturnTo = 'list';
+let _recapHistPushed = false;
+let editingCourseId = null;
+let editingRecetteId = null;
+let deleteTarget = null;
+let _lastRenderAt = 0;
+let _delPress = null;
+
+document.addEventListener('pointerdown', (e) => {
+  let el = e.target;
+  while (el && !(el.getAttribute && el.getAttribute('data-del'))) el = el.parentElement;
+  _delPress = el ? { k: el.getAttribute('data-del'), t: Date.now() } : null;
+}, true);
+
+function deleteTapOk_() { return Date.now() - _lastRenderAt > 400; }
+function delPressOk_(k) { return deleteTapOk_() && !!_delPress && _delPress.k === String(k) && (Date.now() - _delPress.t) < 800; }
+
+function refreshThemeControls() {
+  const sel = $('nTheme');
+  if (sel) {
+    const current = sel.value;
+    sel.innerHTML = DATA.themes.map((t) => `<option>${esc(t)}</option>`).join('');
+    if (DATA.themes.includes(current)) sel.value = current;
+  }
+  if (F.rayon !== 'Tous' && !DATA.themes.includes(F.rayon)) F.rayon = 'Tous';
+  if (!EVENT_CATS.includes(curMeal) && !MEALS.includes(curMeal)) curMeal = 'À classer';
+  buildChips();
+}
+
+function show(v) {
+  currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
+  $('viewCourses').style.display = v === 'courses' ? '' : 'none';
+  $('viewRecettes').style.display = v === 'recettes' ? '' : 'none';
+  $('viewEvents').style.display = v === 'events' ? '' : 'none';
+  $('viewCoursesBody').style.display = v === 'courses' ? '' : 'none';
+  $('viewRecettesBody').style.display = v === 'recettes' ? '' : 'none';
+  $('viewEventsBody').style.display = v === 'events' ? '' : 'none';
+  $('viewRecetteDetail').style.display = 'none';
+  $('viewRecapBody').style.display = v === 'recap' ? '' : 'none';
+  updateSummary();
+  $('tabCourses').className = v === 'courses' ? 'on' : '';
+  $('tabRecettes').className = v === 'recettes' ? 'on' : '';
+  $('tabEvents').className = v === 'events' ? 'on' : '';
+  $('tabRecap').className = v === 'recap' ? 'on' : '';
+  render();
+}
+
+function foldFilters() {
+  filtersOpen = !filtersOpen;
+  $('filtersCourses').style.display = filtersOpen ? '' : 'none';
+  $('filtersRecettes').style.display = filtersOpen ? '' : 'none';
+  $('eventTop').style.display = filtersOpen ? '' : 'none';
+  $('eventActions').style.display = filtersOpen ? '' : 'none';
+  $('eventSummary').style.display = filtersOpen ? 'none' : 'block';
+  $('toggleFilters').textContent = filtersOpen ? 'Filtres ▴' : 'Filtres ▾';
+  updateSummary();
+}
+
+function updateSummary() {
+  const el = $('filterSummary');
+  if (!el) return;
+  if (filtersOpen) { el.style.display = 'none'; return; }
+  const coursesVis = $('viewCourses').style.display !== 'none';
+  const eventsVis = $('viewEvents').style.display !== 'none';
+  if (eventsVis) {
+    el.style.display = 'none';
+    const ev = curEvent();
+    $('eventSummary').textContent = ev
+      ? `${ev.name} · ${curMeal ? slotLabel(curDay, curMeal) : ''} · ${curItems().length} article(s)`
+      : 'Aucun événement';
+    return;
+  }
+  el.textContent = coursesVis
+    ? `Rayon : ${F.rayon} · À acheter : ${F.acheter} · Panier : ${F.panier} · Fréquence : ${F.freq}`
+    : `Catégorie : ${F.cat} · À acheter : ${F.racherter} · Statut : ${F.statut}`;
+  el.style.display = 'block';
+}
+
+function chipRow(id, key, values, labels) {
+  const container = $(id);
+  if (!container) return;
+  container.innerHTML = values.map((v, i) => {
+    const cls = 'chip' + (F[key] === v ? ' on' : '') + (v === 'Panier Auchan' ? ' auchan' : '') + (v === 'Panier Leclerc' ? ' leclerc' : '');
+    return `<button class="${cls}" onclick="pickChip('${jsStr(key)}','${jsStr(v)}')">${esc(labels ? labels[i] : v)}</button>`;
+  }).join('');
+}
+function pickChip(key, v) { F[key] = v; buildChips(); render(); updateSummary(); }
+function buildChips() {
+  chipRow('chipsRayon', 'rayon', ['Tous'].concat(DATA.themes), ['Tous'].concat(DATA.themes.map((t) => (RAYON_ICONS[t] ? RAYON_ICONS[t] + ' ' : '') + t)));
+  chipRow('chipsAcheter', 'acheter', ['Toutes', 'Oui', 'Non']);
+  chipRow('chipsPanier', 'panier', ['Tous', 'Vide', 'Panier Auchan', 'Panier Leclerc'], ['Tous', 'Vide', 'Auchan', 'Leclerc']);
+  chipRow('chipsFreq', 'freq', ['Toutes', 'Non définie', 'Récurrent', 'Rare']);
+  chipRow('chipsCat', 'cat', ['Toutes', 'Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'], ['Toutes', '🥨 Apéro', '🥗 Entrée', '🍽️ Plat', '🍰 Dessert', '🥤 Boisson']);
+  chipRow('chipsRAcheter', 'racherter', ['Toutes', 'Oui', 'Non']);
+  chipRow('chipsStatut', 'statut', ['Tous', 'Idée', 'Dans le panier']);
+}
+
+function updateSearchClear(input) {
+  const b = input && input.parentNode ? input.parentNode.querySelector('.searchclear') : null;
+  if (b) b.style.display = input.value ? 'flex' : 'none';
+}
+function clearSearch(id) {
+  const input = $(id);
+  if (!input) return;
+  input.value = '';
+  updateSearchClear(input);
+  render();
+  input.focus();
+}
+
+function iconHtml(r) {
+  if (r.image) return `<img class="thumb" loading="lazy" src="${esc(r.image)}" alt="">`;
+  return `<span class="icon">${iconFor(r)}</span>`;
+}
+function iconFor(r) {
+  const n = String(r.article || '').toLowerCase();
+  const map = [['banane','🍌'],['pomme de terre','🥔'],['pomme','🍎'],['poire','🍐'],['citron','🍋'],['orange','🍊'],['kiwi','🥝'],['avocat','🥑'],['tomate','🍅'],['carotte','🥕'],['concombre','🥒'],['poivron','🫑'],['oignon','🧅'],['ail','🧄'],['champignon','🍄'],['salade','🥬'],['chou','🥬'],['endive','🥬'],['radis','🌱'],['betterave','🫜'],['haricot','🫘'],['petit pois','🫛'],['maïs','🌽'],['fraise','🍓'],['raisin','🍇'],['mangue','🥭'],['ananas','🍍'],['pêche','🍑'],['cerise','🍒'],['pain','🍞'],['baguette','🥖'],['croissant','🥐'],['fromage','🧀'],['raclette','🧀'],['mont d','🧀'],['comté','🧀'],['chèvre','🧀'],['lait','🥛'],['yaourt','🥛'],['crème','🥛'],['beurre','🧈'],['œuf','🥚'],['oeuf','🥚'],['poulet','🍗'],['viande','🥩'],['bœuf','🥩'],['porc','🥓'],['jambon','🍖'],['saucisson','🍖'],['charcuterie','🍖'],['lardon','🥓'],['saumon','🐟'],['poisson','🐟'],['merlu','🐟'],['crevette','🦐'],['thon','🐟'],['pâte','🍝'],['tagliatelle','🍝'],['tortellini','🍝'],['gnocchi','🍝'],['riz','🍚'],['pizza','🍕'],['farine','🌾'],['sucre','🍬'],['chocolat','🍫'],['café','☕'],['thé','🍵'],['vin','🍷'],['bière','🍺'],['jus','🧃'],['coca','🥤'],['soda','🥤'],['eau','💧'],['huile','🫒'],['vinaigre','🍶'],['moutarde','🌭'],['mayonnaise','🥚'],['ketchup','🍅'],['sauce','🥫'],['cornichon','🥒'],['noix','🌰'],['amande','🌰'],['cajou','🌰'],['houmous','🥣'],['tzatziki','🥣'],['ktipiti','🥣'],['cracker','🍪'],['biscuit','🍪'],['glace','🍦'],['magnum','🍦'],['céréales','🥣'],['confiture','🍓'],['miel','🍯'],['éponge','🧽'],['vaisselle','🧴'],['savon','🧼'],['shampooing','🧴'],['dentifrice','🪥'],['papier','🧻'],['mouchoir','🤧'],['surgelé','🧊'],['frite','🍟']];
+  for (const [kw, ic] of map) if (n.includes(kw)) return ic;
+  return RAYON_ICONS[r.theme] || '🛒';
+}
+function iconRecette(r) {
+  return { 'Apéro': '🥨', 'Entrée': '🥗', 'Plat': '🍽️', 'Dessert': '🍰', 'Boisson': '🥤' }[r.categorie] || '🍽️';
+}
+
+// ---------- Main Render ----------
+function render() {
+  if (!$('listCourses')) return;
+  _lastRenderAt = Date.now();
+  const th = F.rayon, ac = F.acheter, pa = F.panier, fr = F.freq;
+  const se = ($('fSearch') ? $('fSearch').value : '').toLowerCase();
+  const list = DATA.courses.filter((r) => (
+    (th === 'Tous' || r.theme === th) &&
+    (ac === 'Toutes' || (ac === 'Oui') === (r.nb > 0)) &&
+    (pa === 'Tous' || r.panier === pa) &&
+    (fr === 'Toutes' || r.frequence === fr) &&
+    (!se || r.article.toLowerCase().includes(se))
+  )).sort((a, b) => a.theme.localeCompare(b.theme) || a.article.localeCompare(b.article));
+
+  $('countCourses').textContent = `${list.length} article(s)`;
+  lastCourseIds = list.map((r) => r.id);
+  const nSel = Object.keys(courseSel).filter((k) => courseSel[k]).length;
+  $('toEventCount').textContent = `${nSel} article${nSel > 1 ? 's' : ''}`;
+
+  $('listCourses').innerHTML = list.map((r) => {
+    const cls = r.panier === 'Panier Auchan' ? 'auchan' : r.panier === 'Panier Leclerc' ? 'leclerc' : '';
+    const nb = Number(r.nb) || 0;
+    const qty = selectingCourses
+      ? `<span class="selcircle${courseSel[r.id] ? ' on' : ''}" onclick="toggleCourseSel('${jsStr(r.id)}')">${courseSel[r.id] ? '✓' : ''}</span>`
+      : nb === 0
+        ? `<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('${jsStr(r.id)}',1)">🛒</button>`
+        : `<span class="stepper"><button aria-label="Augmenter" onclick="setNb('${jsStr(r.id)}',${nb + 1})">+</button><span class="n">${nb}</span><button aria-label="Diminuer" onclick="setNb('${jsStr(r.id)}',${nb - 1})">−</button></span>`;
+    return `<div class="item${_newKeys['c' + r.id] ? ' newitem' : ''}">${qty}${iconHtml(r)}<div class="grow"><div class="name">${esc(r.article)}</div><div class="sub">${esc(r.quantite)} · ${esc(r.theme)} · ${esc(r.frequence)}</div></div><div class="side"><select class="${cls}" onchange="setPanier('${jsStr(r.id)}',this.value)">${[['Vide','Vide'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map((p) => `<option value="${p[0]}" ${p[0] === r.panier ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><div class="btns"><button class="editbtn" title="Modifier" aria-label="Modifier" onclick="editCourse('${jsStr(r.id)}')">✎</button><button class="delbtn" data-del="c${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteCourse('${jsStr(r.id)}')">🗑</button></div></div></div>`;
+  }).join('') || '<div class="count">Aucun article</div>';
+
+  const rc = F.cat, ra = F.racherter, rs = F.statut;
+  const rse = ($('rSearch') ? $('rSearch').value : '').toLowerCase();
+  const rl = DATA.recettes.filter((r) => (
+    (rc === 'Toutes' || r.categorie === rc) &&
+    (ra === 'Toutes' || (ra === 'Oui') === (r.aAcheter === true)) &&
+    (rs === 'Tous' || r.statut === rs) &&
+    (!rse || r.recette.toLowerCase().includes(rse))
+  )).sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
+  $('countRecettes').textContent = `${rl.length} recette(s)`;
+  $('listRecettes').innerHTML = rl.map((r) => (
+    `<div class="recrow"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span><button class="rarrow" title="Ingrédients" aria-label="Ingrédients" onclick="openRecette('${jsStr(r.id)}')">›</button></div>`
+  )).join('') || '<div class="count">Aucune recette</div>';
+
+  renderRecetteDetail();
+  renderRecap();
+  updateSummary();
+  renderEvents();
+}
+
+// ---------- Courses Actions ----------
+async function setNb(id, v) {
+  v = Math.max(0, Math.min(999, Math.round(Number(v) || 0)));
+  const r = DATA.courses.find((x) => x.id === id);
+  if (!r) return;
+  const update = { nb: v, updatedAt: serverTimestamp() };
+  if (v === 0) update.panier = 'Vide';
+  try {
+    await updateDoc(doc(db, 'courses', id), update);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `courses/${id}`);
+    errorToast(`Erreur : quantité de « ${r.article} » non enregistrée.`);
+  }
+}
+
+async function setPanier(id, v) {
+  const r = DATA.courses.find((x) => x.id === id);
+  if (!r) return;
+  try {
+    await updateDoc(doc(db, 'courses', id), { panier: v, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `courses/${id}`);
+    errorToast(`Erreur : panier de « ${r.article} » non enregistré.`);
+  }
+}
+
+async function addCourse() {
+  const article = $('nArticle').value.trim();
+  if (!article) { msg('Nom de l’article manquant'); return; }
+  const payload = {
+    householdId: HOUSEHOLD_ID,
+    nb: Math.max(0, Math.min(999, Math.round(Number($('nNb').value) || 0))),
+    article: article.slice(0, 200),
+    quantite: $('nQuantite').value.trim().slice(0, 100),
+    panier: $('nPanier').value,
+    theme: validRayon($('nTheme').value),
+    frequence: $('nFreq').value,
+    notes: $('nNotes').value.trim().slice(0, 1000),
+    ajoutePar: currentUserName,
+    image: '',
+    createdByUid: currentUser.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  $('nArticle').value = ''; $('nQuantite').value = ''; $('nNotes').value = ''; $('nNb').value = 1;
+  try {
+    await addDoc(collection(db, 'courses'), payload);
+    msg('Article ajouté');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'courses');
+    errorToast(`Erreur : « ${article} » n’a pas pu être ajouté.`);
+  }
+}
+
+async function toggleRecette(id, v) {
+  const r = DATA.recettes.find((x) => x.id === id);
+  if (!r) return;
+  try {
+    await updateDoc(doc(db, 'recettes', id), { aAcheter: v === true, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+    errorToast(`Erreur : « ${r.recette} » non mise à jour.`);
+  }
+}
+
+async function addRecette() {
+  const name = $('nrNom').value.trim();
+  if (!name) { msg('Nom de la recette manquant'); return; }
+  const payload = {
+    householdId: HOUSEHOLD_ID,
+    aAcheter: $('nrAcheter').checked === true,
+    recette: name.slice(0, 200),
+    categorie: $('nrCat').value,
+    statut: 'Idée',
+    jour: $('nrJour').value || '',
+    occasion: $('nrOccasion').value.trim().slice(0, 200),
+    portions: String($('nrPortions').value || '').slice(0, 40),
+    ingredients: '',
+    etapes: $('nrEtapes').value.slice(0, 10000),
+    ajoutePar: currentUserName,
+    createdByUid: currentUser.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  $('nrNom').value = ''; $('nrPortions').value = ''; $('nrJour').value = ''; $('nrOccasion').value = ''; $('nrEtapes').value = ''; $('nrAcheter').checked = false;
+  try {
+    await addDoc(collection(db, 'recettes'), payload);
+    msg('Recette ajoutée');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'recettes');
+    errorToast(`Erreur : « ${name} » n’a pas pu être ajoutée.`);
+  }
+}
+
+// ---------- Edit & Delete Modals ----------
+function field(id, label, value, wide) {
+  return `<label class="${wide ? 'wide' : ''}" style="font-size:13px;color:#5a6b5a">${label}<input id="${id}" value="${esc(value || '')}" style="margin-top:4px"></label>`;
+}
+function selectField(id, label, options, value) {
+  return `<label style="font-size:13px;color:#5a6b5a">${label}<select id="${id}" style="margin-top:4px">${options.map((o) => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+}
+function checkField(id, label, checked) {
+  return `<label style="align-self:end;padding-bottom:10px"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} style="width:auto"> ${label}</label>`;
+}
+function openEdit() { $('editOverlay').style.display = 'flex'; }
+function closeEdit() { $('editOverlay').style.display = 'none'; editingCourseId = null; editingRecetteId = null; }
+
+function editCourse(id) {
+  const r = DATA.courses.find((x) => x.id === id);
+  if (!r) return;
+  editingCourseId = id; editingRecetteId = null;
+  $('editTitle').textContent = 'Modifier l’article';
+  $('editFields').innerHTML =
+    field('eArticle', 'Article *', r.article, true) +
+    field('eQuantite', 'Quantité', r.quantite) +
+    selectField('eTheme', 'Thème', DATA.themes, r.theme) +
+    selectField('eFreq', 'Fréquence', ['Non définie', 'Récurrent', 'Rare'], r.frequence) +
+    selectField('ePanier', 'Panier', ['Vide', 'Panier Auchan', 'Panier Leclerc'], r.panier) +
+    `<label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="eNb" type="number" min="0" value="${Number(r.nb) || 0}" style="margin-top:4px"></label>` +
+    field('eNotes', 'Notes', r.notes, true);
+  openEdit();
+}
+
+function editRecette(id) {
+  const r = DATA.recettes.find((x) => x.id === id);
+  if (!r) return;
+  editingRecetteId = id; editingCourseId = null;
+  $('editTitle').textContent = 'Modifier la recette';
+  $('editFields').innerHTML =
+    field('eNom', 'Recette *', r.recette, true) +
+    selectField('eCat', 'Catégorie', ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'], r.categorie) +
+    `<label style="font-size:13px;color:#5a6b5a">Personnes<input id="ePortions" type="number" min="1" value="${personsOf(r)}" style="margin-top:4px"></label>` +
+    `<label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="eJour" type="date" value="${esc(r.jour || '')}" style="margin-top:4px"></label>` +
+    field('eOccasion', 'Occasion', r.occasion) +
+    `<label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="eEtapes" rows="3" style="margin-top:4px">${esc(r.etapes || '')}</textarea></label>` +
+    checkField('eAcheter', 'À acheter', r.aAcheter === true);
+  openEdit();
+}
+
+async function saveEdit() {
+  if (editingCourseId) {
+    const article = $('eArticle').value.trim();
+    if (!article) { msg('Nom de l’article manquant'); return; }
+    const id = editingCourseId;
+    const data = {
+      nb: Math.max(0, Math.min(999, Math.round(Number($('eNb').value) || 0))),
+      article: article.slice(0, 200),
+      quantite: $('eQuantite').value.trim().slice(0, 100),
+      theme: validRayon($('eTheme').value),
+      frequence: $('eFreq').value,
+      panier: $('ePanier').value,
+      notes: $('eNotes').value.trim().slice(0, 1000),
+      updatedAt: serverTimestamp(),
+    };
+    closeEdit();
+    try {
+      await updateDoc(doc(db, 'courses', id), data);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `courses/${id}`);
+      errorToast('Erreur : modification non enregistrée.');
+    }
+  } else if (editingRecetteId) {
+    const recette = $('eNom').value.trim();
+    if (!recette) { msg('Nom de la recette manquant'); return; }
+    const id = editingRecetteId;
+    const data = {
+      recette: recette.slice(0, 200),
+      categorie: $('eCat').value,
+      portions: String($('ePortions').value || '').slice(0, 40),
+      jour: $('eJour').value || '',
+      occasion: $('eOccasion').value.trim().slice(0, 200),
+      etapes: $('eEtapes').value.slice(0, 10000),
+      aAcheter: $('eAcheter').checked === true,
+      updatedAt: serverTimestamp(),
+    };
+    closeEdit();
+    try {
+      await updateDoc(doc(db, 'recettes', id), data);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+      errorToast('Erreur : modification de la recette annulée.');
+    }
+  }
+}
+
+function askDeleteCourse(id) {
+  if (!delPressOk_('c' + id)) return;
+  const r = DATA.courses.find((x) => x.id === id); if (!r) return;
+  deleteTarget = { type: 'course', id };
+  $('confirmTitle').textContent = 'Supprimer cet article ?';
+  $('confirmText').textContent = `« ${r.article} » sera définitivement retiré de la liste de courses.`;
+  $('confirmOverlay').style.display = 'flex';
+}
+function askDeleteRecette(id) {
+  if (!delPressOk_('r' + id)) return;
+  const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
+  deleteTarget = { type: 'recette', id };
+  $('confirmTitle').textContent = 'Supprimer cette recette ?';
+  $('confirmText').textContent = `« ${r.recette} » et ses ingrédients seront définitivement supprimés.`;
+  $('confirmOverlay').style.display = 'flex';
+}
+function askDeleteIngredient(id) {
+  if (!delPressOk_('i' + id)) return;
+  const ing = DATA.recetteIngs.find((x) => x.id === id); if (!ing) return;
+  deleteTarget = { type: 'ing', id };
+  $('confirmTitle').textContent = 'Supprimer cet ingrédient ?';
+  $('confirmText').textContent = `« ${ing.name} » sera retiré de la recette.`;
+  $('confirmOverlay').style.display = 'flex';
+}
+function closeConfirm() { $('confirmOverlay').style.display = 'none'; deleteTarget = null; }
+
+async function doDelete() {
+  if (!deleteTarget) return;
+  const t = deleteTarget; closeConfirm();
+  try {
+    if (t.type === 'course') {
+      await deleteDoc(doc(db, 'courses', t.id));
+    } else if (t.type === 'recette') {
+      const batch = writeBatch(db);
+      DATA.recetteIngs.filter((i) => i.recetteId === t.id).forEach((i) => {
+        batch.delete(doc(db, 'recetteIngredients', i.id));
+      });
+      batch.delete(doc(db, 'recettes', t.id));
+      await batch.commit();
+      if (openRecetteId === t.id) {
+        const fromRecap = recetteReturnTo === 'recap';
+        openRecetteId = null;
+        if (fromRecap) closeRecette();
+      }
+    } else if (t.type === 'ing') {
+      await deleteDoc(doc(db, 'recetteIngredients', t.id));
+    } else if (t.type === 'event') {
+      const batch = writeBatch(db);
+      DATA.eventItems.filter((it) => it.eventId === t.id).forEach((it) => {
+        batch.delete(doc(db, 'eventItems', it.id));
+      });
+      DATA.mealTitles.filter((mt) => mt.eventId === t.id).forEach((mt) => {
+        batch.delete(doc(db, 'mealTitles', mt.id));
+      });
+      batch.delete(doc(db, 'events', t.id));
+      await batch.commit();
+      if (curEventId === t.id) curEventId = null;
+    } else if (t.type === 'eventItem') {
+      if (userRole === 'event_guest') {
+        const it = DATA.eventItems.find((x) => x.id === t.id);
+        const evId = it ? it.eventId : curEventId;
+        await invitedGuestAction('DELETE', `/api/invited-events/${encodeURIComponent(evId)}/items/${encodeURIComponent(t.id)}`);
+      } else {
+        await deleteDoc(doc(db, 'eventItems', t.id));
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, t.type);
+    errorToast('Erreur lors de la suppression.');
+  }
+}
+
+// ---------- Recettes Detail & Ingredients ----------
+function personsOf(r) {
+  const m = String(r && r.portions != null ? r.portions : '').match(/\d+/);
+  return m ? Math.max(1, parseInt(m[0], 10)) : 4;
+}
+function fmtQty(n) {
+  return String(Math.round((Number(n) || 0) * 100) / 100).replace('.', ',');
+}
+function ingQty(recette, ing) {
+  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * personsOf(recette);
+}
+function ingsOf(recetteId) {
+  return DATA.recetteIngs.filter((i) => i.recetteId === recetteId)
+    .sort((a, b) => a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name));
+}
+function openRecette(id) {
+  recetteReturnTo = 'list'; _recapHistPushed = false;
+  openRecetteId = id;
+  $('viewRecettes').style.display = 'none';
+  $('viewRecettesBody').style.display = 'none';
+  renderRecetteDetail();
+  window.scrollTo(0, 0);
+}
+function closeRecette() {
+  if (recetteReturnTo === 'recap') {
+    if (_recapHistPushed) {
+      _recapHistPushed = false;
+      try { history.back(); } catch (_) { backToRecapFromPane(); }
+      setTimeout(() => { if (recetteReturnTo === 'recap') backToRecapFromPane(); }, 400);
+    } else backToRecapFromPane();
+    return;
+  }
+  openRecetteId = null;
+  $('viewRecetteDetail').style.display = 'none';
+  if (currentView === 'recettes') {
+    $('viewRecettes').style.display = '';
+    $('viewRecettesBody').style.display = '';
+  }
+  render();
+}
+function renderRecetteDetail() {
+  const box = $('viewRecetteDetail');
+  if (!box) return;
+  if (!openRecetteId) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  const r = DATA.recettes.find((x) => x.id === openRecetteId);
+  if (!r) { openRecetteId = null; box.style.display = 'none'; box.innerHTML = ''; return; }
+  const pers = personsOf(r);
+  const ings = ingsOf(r.id);
+  box.innerHTML =
+    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><span class="icon">${iconRecette(r)}</span><span class="vtitle">${esc(r.recette)}</span><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('${jsStr(r.id)}')">✎</button><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
+    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button></div>` +
+    ings.map((ing) => {
+      const q = ingQty(r, ing);
+      const chip = ing.mode === 'ajusté'
+        ? `<span class="ingchip adj">×${pers}</span><button class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('${jsStr(ing.id)}')">↺</button>`
+        : `<span class="ingchip follow">×${pers}</span>`;
+      return `<div class="ingline"><div class="iname clickable" title="Modifier" onclick="openIngEdit('${jsStr(ing.id)}')"><div>${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)} ${esc(ing.unit)} / pers. · ${esc(ing.rayon)}</div></div>${chip}<span class="istep"><button title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroIng('${jsStr(ing.id)}')">0</button><button aria-label="Diminuer" onclick="stepIng('${jsStr(ing.id)}',-1)">−</button><span class="iqty">${fmtQty(q)} ${esc(ing.unit)}</span><button aria-label="Augmenter" onclick="stepIng('${jsStr(ing.id)}',1)">+</button></span><button class="iconbtn" data-del="i${esc(ing.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('${jsStr(ing.id)}')">🗑</button></div>`;
+    }).join('');
+  box.style.display = '';
+}
+async function setPersons(id, n) {
+  n = Math.max(1, Math.min(99, Math.round(Number(n) || 1)));
+  try {
+    await updateDoc(doc(db, 'recettes', id), { portions: String(n), updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+    errorToast('Erreur : nombre de personnes non enregistré.');
+  }
+}
+async function stepIng(id, dir) {
+  const ing = DATA.recetteIngs.find((x) => x.id === id); if (!ing) return;
+  const rec = DATA.recettes.find((x) => x.id === ing.recetteId); if (!rec) return;
+  const q = Math.max(0, Math.round((ingQty(rec, ing) + dir * (Number(ing.base) || 0)) * 1000) / 1000);
+  try {
+    await updateDoc(doc(db, 'recetteIngredients', id), { mode: 'ajusté', adj: q, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recetteIngredients/${id}`);
+    errorToast('Erreur : quantité non enregistrée.');
+  }
+}
+async function zeroIng(id) {
+  try {
+    await updateDoc(doc(db, 'recetteIngredients', id), { mode: 'ajusté', adj: 0, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recetteIngredients/${id}`);
+    errorToast('Erreur : quantité non enregistrée.');
+  }
+}
+async function resyncIng(id) {
+  try {
+    await updateDoc(doc(db, 'recetteIngredients', id), { mode: 'suivi', adj: 0, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recetteIngredients/${id}`);
+    errorToast('Erreur : resynchronisation impossible.');
+  }
+}
+
+let editingIngId = null;
+function openIngEdit(id) {
+  editingIngId = id || null;
+  const ing = id ? DATA.recetteIngs.find((x) => x.id === id) : null;
+  if (id && !ing) return;
+  $('ingEditTitle').textContent = ing ? 'Modifier l’ingrédient' : 'Nouvel ingrédient';
+  $('giUnit').innerHTML = ING_UNITS.map((u) => `<option value="${esc(u)}">${esc(u || 'pièce')}</option>`).join('');
+  $('giRayon').innerHTML = DATA.themes.map((t) => `<option>${esc(t)}</option>`).join('');
+  $('giNom').value = ing ? ing.name : '';
+  $('giBase').value = ing ? ing.base : '';
+  if (ing) { $('giUnit').value = ing.unit || ''; $('giRayon').value = ing.rayon; }
+  $('ingEditOverlay').style.display = 'flex';
+}
+function closeIngEdit() { $('ingEditOverlay').style.display = 'none'; editingIngId = null; }
+async function saveIngEdit() {
+  const name = $('giNom').value.trim();
+  const base = Number($('giBase').value) || 0;
+  if (!name) { msg('Nom de l’ingrédient manquant'); return; }
+  if (!(base > 0)) { msg('Quantité par personne manquante'); return; }
+  const unit = $('giUnit').value;
+  const rayon = validRayon($('giRayon').value);
+  try {
+    if (editingIngId) {
+      const id = editingIngId; closeIngEdit();
+      await updateDoc(doc(db, 'recetteIngredients', id), { name: name.slice(0, 200), base, unit, rayon, updatedAt: serverTimestamp() });
+    } else {
+      const recetteId = openRecetteId; if (!recetteId) return;
+      closeIngEdit();
+      await addDoc(collection(db, 'recetteIngredients'), {
+        householdId: HOUSEHOLD_ID,
+        recetteId,
+        name: name.slice(0, 200),
+        base,
+        unit,
+        rayon,
+        mode: 'suivi',
+        adj: 0,
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'recetteIngredients');
+    errorToast('Erreur lors de l’enregistrement de l’ingrédient.');
+  }
+}
+
+// ---------- Récap (unit conversion fusion) ----------
+let _recapLines = [];
+function unitFam_(u) {
+  u = String(u == null ? '' : u).trim().toLowerCase(); if (!u) u = 'pièce';
+  if (u === 'g' || u === 'kg' || u === 'mg') return { fam: 'masse', f: u === 'kg' ? 1000 : (u === 'mg' ? 0.001 : 1) };
+  if (u === 'cl' || u === 'ml' || u === 'l') return { fam: 'volume', f: u === 'l' ? 100 : (u === 'ml' ? 0.1 : 1) };
+  return { fam: 'unité:' + u, f: 1 };
+}
+function convertUnit_(qty, from, to) {
+  const a = unitFam_(from), b = unitFam_(to);
+  if (a.fam !== b.fam) return null;
+  return qty * a.f / b.f;
+}
+function parseCourseQty_(txt) {
+  const t = String(txt || '').trim(); if (!t) return null;
+  const m = t.match(/^(\d+)\s*\/\s*(\d+)|^(\d+(?:[.,]\d+)?)/);
+  if (!m) return null;
+  const qty = m[1] !== undefined ? Number(m[1]) / Number(m[2]) : Number(String(m[3]).replace(',', '.'));
+  if (!(qty > 0)) return null;
+  const rest = t.slice(m[0].length).trim();
+  if (!rest) return { qty, unit: 'pièce' };
+  const words = rest.split(/\s+/);
+  if (words.length > 1) return null;
+  const w0 = words[0].toLowerCase();
+  const conv = {
+    'g': ['g', 1], 'gramme': ['g', 1], 'grammes': ['g', 1], 'kg': ['g', 1000], 'mg': ['g', 0.001],
+    'cl': ['cl', 1], 'l': ['cl', 100], 'litre': ['cl', 100], 'litres': ['cl', 100], 'ml': ['cl', 0.1],
+    'pièce': 'pièce', 'pièces': 'pièce', 'gousse': 'gousse', 'gousses': 'gousse',
+    'bouteille': 'bouteille', 'bouteilles': 'bouteille', 'bocal': 'bocal', 'bocaux': 'bocal',
+    'botte': 'botte', 'bottes': 'botte', 'pincée': 'pincée', 'pincées': 'pincée',
+    'laitue': 'laitue', 'laitues': 'laitue', 'noisette': 'noisette', 'noisettes': 'noisette',
+    'lamelle': 'lamelle', 'lamelles': 'lamelle', 'pain': 'pain', 'pains': 'pain',
+    'c.c.': 'c.c.', 'c.s.': 'c.s.'
+  };
+  const c = conv[w0] || conv[w0.replace(/[,;]$/, '')];
+  if (!c) return null;
+  if (typeof c === 'string') return { qty, unit: c };
+  return { qty: qty * c[1], unit: c[0] };
+}
+function renderRecap() {
+  const box = $('listRecap'); if (!box) return;
+  const merged = {}, order = [], byName = {};
+  DATA.recettes.filter((r) => r.aAcheter === true).forEach((r) => {
+    ingsOf(r.id).forEach((ing) => {
+      const q = ingQty(r, ing);
+      const key = `${ing.name.trim().toLowerCase()}|${ing.unit}`;
+      if (!merged[key]) {
+        merged[key] = { name: ing.name, unit: ing.unit, rayon: ing.rayon, total: 0, srcs: [] };
+        order.push(key);
+        const nk = ing.name.trim().toLowerCase();
+        (byName[nk] = byName[nk] || []).push(merged[key]);
+      }
+      merged[key].total += q;
+      merged[key].srcs.push({ type: 'recette', recetteId: r.id, ingId: ing.id, name: r.recette, qty: q });
+    });
+  });
+  DATA.courses.filter((c) => c.nb > 0).forEach((c) => {
+    const nb = c.nb;
+    const name = c.article.trim();
+    const nk = name.toLowerCase();
+    const p = parseCourseQty_(c.quantite);
+    let done = false;
+    if (p) {
+      const candidates = byName[nk] || [];
+      for (const cand of candidates) {
+        const conv = convertUnit_(p.qty, p.unit, cand.unit);
+        if (conv != null) {
+          cand.total += conv * nb;
+          cand.srcs.push({ type: 'courses', courseId: c.id, name: 'Courses', qty: conv * nb, unitQty: conv, rawQty: c.quantite, nb });
+          done = true; break;
+        }
+      }
+      if (!done) {
+        const key = `direct|${nk}|${p.unit}`;
+        if (!merged[key]) {
+          merged[key] = { name, unit: p.unit, rayon: c.theme, total: 0, srcs: [] };
+          order.push(key);
+          (byName[nk] = byName[nk] || []).push(merged[key]);
+        }
+        merged[key].total += p.qty * nb;
+        merged[key].srcs.push({ type: 'courses', courseId: c.id, name: 'Courses', qty: p.qty * nb, unitQty: p.qty, rawQty: c.quantite, nb });
+        done = true;
+      }
+    }
+    if (!done) {
+      merged['raw|' + c.id] = {
+        name, unit: '', rayon: c.theme, total: 0, raw: true,
+        srcs: [{ type: 'courses', courseId: c.id, name: 'Courses', qty: null, unitQty: null, rawQty: c.quantite, nb }],
+      };
+      order.push('raw|' + c.id);
+    }
+  });
+  const byRayon = {};
+  order.forEach((k) => {
+    const m = merged[k];
+    if (!m.raw && Math.round(m.total * 1e6) === 0) return;
+    (byRayon[m.rayon] = byRayon[m.rayon] || []).push(m);
+  });
+  let html = ''; _recapLines = [];
+  const rayonOrder = DATA.themes.slice();
+  Object.keys(byRayon).forEach((ray) => { if (!rayonOrder.includes(ray)) rayonOrder.push(ray); });
+  rayonOrder.forEach((ray) => {
+    const lines = byRayon[ray]; if (!lines || !lines.length) return;
+    lines.sort((a, b) => (
+      a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }) ||
+      a.unit.localeCompare(b.unit, 'fr', { sensitivity: 'base' }) ||
+      ((a.total || 0) - (b.total || 0))
+    ));
+    html += `<div class="recapRayon">${esc(ray)}</div>` + lines.map((m) => {
+      const idx = _recapLines.length; _recapLines.push(m);
+      const seen = {}, provParts = [];
+      m.srcs.forEach((s) => { if (!seen[s.name]) { seen[s.name] = 1; provParts.push(s.name); } });
+      const qtyHtml = m.raw
+        ? `${esc(m.srcs[0].rawQty)}${m.srcs[0].rawQty ? ' · ' : ''}×${m.srcs[0].nb}`
+        : `${fmtQty(m.total)} ${esc(m.unit)}`;
+      return `<div class="recapLine clickable" title="Quantités" onclick="recapIngClick(${idx})"><span class="rname">${esc(m.name)}<div class="rprov">${esc(provParts.join(' · '))}</div></span><span class="rqty">${qtyHtml}</span><span class="rchev">›</span></div>`;
+    }).join('');
+  });
+  box.innerHTML = html || '<div class="count">Rien à acheter</div>';
+}
+
+let _recapPickIdx = null, _recapQtyIngId = null, _recapNbId = null, _recapNbUnitQty = null, _recapNbLineUnit = '';
+function recapIngClick(idx) {
+  const m = _recapLines[idx]; if (!m || !m.srcs || !m.srcs.length) return;
+  if (m.srcs.length === 1) { openRecapSrc(idx, 0); return; }
+  _recapPickIdx = idx;
+  $('recapPickTitle').textContent = m.name;
+  $('recapPickList').innerHTML = m.srcs.map((s, i) => {
+    const q = s.qty == null ? `${esc(s.rawQty)}${s.rawQty ? ' · ' : ''}×${s.nb}` : `${fmtQty(s.qty)} ${esc(m.unit)}`;
+    return `<button class="recapPickBtn" onclick="recapPickChoose(${i})">${esc(s.name)}<span class="pq">${q}</span></button>`;
+  }).join('');
+  $('recapPickOverlay').style.display = 'flex';
+}
+function closeRecapPick() { $('recapPickOverlay').style.display = 'none'; _recapPickIdx = null; }
+function recapPickChoose(i) {
+  const lineIdx = _recapPickIdx; closeRecapPick();
+  openRecapSrc(lineIdx, i);
+}
+function openRecapSrc(lineIdx, srcIdx) {
+  const m = _recapLines[lineIdx]; if (!m || !m.srcs[srcIdx]) return;
+  if (m.srcs[srcIdx].type === 'courses') { openRecapNb(m, m.srcs[srcIdx]); return; }
+  openRecapQty(m.srcs[srcIdx].ingId);
+}
+function openRecapQty(ingId) {
+  _recapQtyIngId = ingId;
+  renderRecapQty();
+  if (_recapQtyIngId) $('recapQtyOverlay').style.display = 'flex';
+}
+function renderRecapQty() {
+  const ing = DATA.recetteIngs.find((x) => x.id === _recapQtyIngId);
+  if (!ing) { closeRecapQty(); return; }
+  const rec = DATA.recettes.find((x) => x.id === ing.recetteId);
+  if (!rec) { closeRecapQty(); return; }
+  const pers = personsOf(rec), q = ingQty(rec, ing);
+  $('recapQtyTitle').textContent = ing.name;
+  $('recapQtyRecipe').textContent = rec.recette;
+  $('recapQtyBase').textContent = `${fmtQty(ing.base)} ${ing.unit} / pers.`;
+  $('recapQtyPers').textContent = pers;
+  $('recapQtyTotal').textContent = `${fmtQty(q)} ${ing.unit}`;
+  const chip = $('recapQtyChip');
+  if (ing.mode === 'ajusté') { chip.textContent = 'ajusté'; chip.className = 'ingchip adj'; }
+  else { chip.textContent = `×${pers} · suit les personnes`; chip.className = 'ingchip follow'; }
+  $('recapQtyResync').style.display = ing.mode === 'ajusté' ? '' : 'none';
+}
+async function recapQtyStep(dir) { if (_recapQtyIngId) { await stepIng(_recapQtyIngId, dir); renderRecapQty(); } }
+async function recapQtyResync() { if (_recapQtyIngId) { await resyncIng(_recapQtyIngId); renderRecapQty(); } }
+function recapQtyOpenRecette() {
+  const ing = DATA.recetteIngs.find((x) => x.id === _recapQtyIngId); if (!ing) return;
+  const rid = ing.recetteId; closeRecapQty(); openRecetteFromRecap(rid);
+}
+function closeRecapQty() { $('recapQtyOverlay').style.display = 'none'; _recapQtyIngId = null; }
+function openRecapNb(line, src) {
+  _recapNbId = src.courseId; _recapNbUnitQty = src.unitQty; _recapNbLineUnit = line.unit || '';
+  renderRecapNb();
+  if (_recapNbId) $('recapNbOverlay').style.display = 'flex';
+}
+function renderRecapNb() {
+  const c = DATA.courses.find((x) => x.id === _recapNbId);
+  if (!c) { closeRecapNb(); return; }
+  const nb = Number(c.nb) || 0;
+  $('recapNbTitle').textContent = c.article;
+  $('recapNbUnit').textContent = c.quantite || '—';
+  $('recapNbVal').textContent = nb;
+  $('recapNbTotal').textContent = _recapNbUnitQty != null
+    ? `Total : ${fmtQty(_recapNbUnitQty * nb)} ${_recapNbLineUnit}`
+    : `Total : ${c.quantite ? c.quantite + ' · ' : ''}×${nb}`;
+}
+async function recapNbStep(dir) {
+  const c = DATA.courses.find((x) => x.id === _recapNbId); if (!c) return;
+  await setNb(c.id, c.nb + dir);
+  setTimeout(renderRecapNb, 100);
+}
+function closeRecapNb() { $('recapNbOverlay').style.display = 'none'; _recapNbId = null; _recapNbUnitQty = null; _recapNbLineUnit = ''; }
+function openRecetteFromRecap(rid) {
+  closeRecapPick(); openRecette(rid);
+  recetteReturnTo = 'recap'; currentView = 'recettes';
+  $('viewRecapBody').style.display = 'none';
+  $('tabCourses').className = ''; $('tabRecettes').className = 'on';
+  $('tabEvents').className = ''; $('tabRecap').className = '';
+  try { history.pushState({ cbRecetteFromRecap: rid }, ''); _recapHistPushed = true; } catch (_) { _recapHistPushed = false; }
+}
+function backToRecapFromPane() { recetteReturnTo = 'list'; _recapHistPushed = false; show('recap'); }
+window.addEventListener('popstate', () => { if (recetteReturnTo === 'recap') backToRecapFromPane(); });
+
+// ---------- Events ----------
+let curEventId = null, selectingCourses = false, courseSel = {}, lastCourseIds = [];
+let selectingEvent = false, eventSel = {}, editingItemId = null, editingItemNameId = null;
+let curDay = '', curMeal = 'À classer', curPart = 'Plat', editingPart = null, editItemPart = 'Plat';
+let _recapOpen = {}, _swapFrom = null, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null;
+let _findOpen = {}, dupTargetId = null, _evMenuDocBound = false;
+
+function curEvent() { return DATA.events.find((e) => e.id === curEventId) || null; }
+function curItems() { return DATA.eventItems.filter((it) => it.eventId === curEventId); }
+function isCatMeal(m) { return EVENT_CATS.includes(m || curMeal); }
+function eventDays(e) {
+  const out = []; if (!e || !e.dateDebut || !e.dateFin) return out;
+  const d = new Date(e.dateDebut + 'T12:00:00'), end = new Date(e.dateFin + 'T12:00:00');
+  while (d <= end && out.length < 62) { out.push(d.toISOString().slice(0, 10)); d.setDate(d.getDate() + 1); }
+  return out;
+}
+function fmtDay(iso) {
+  const d = new Date(iso + 'T12:00:00');
+  return { j: ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'][d.getDay()], s: d.getDate() + ' ' + ['janv','févr','mars','avr','mai','juin','juil','août','sept','oct','nov','déc'][d.getMonth()] };
+}
+function slotLabel(day, meal) { return EVENT_CATS.includes(meal) ? meal : (fmtDay(day).j + ' ' + fmtDay(day).s + ' ' + meal.toLowerCase()); }
+function todayIso_() { const d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function defaultDay_(days) { const t = todayIso_(); if (days.includes(t)) return t; for (const dy of days) if (dy > t) return dy; return days[days.length - 1]; }
+function defaultMeal_() { return new Date().getHours() < 14 ? 'Midi' : 'Soir'; }
+function mealPart(day, meal, part) {
+  const t = DATA.mealTitles.find((x) => x.eventId === curEventId && x.jour === day && x.repas === meal && (x.partie || 'Plat') === part);
+  return t ? { id: t.id, titre: t.titre || '', preparation: t.preparation || '' } : { id: null, titre: '', preparation: '' };
+}
+function mealTitle(day, meal) { return mealPart(day, meal, 'Plat').titre; }
+function setCurPart(p) { curPart = p; renderEvents(); }
+function pickDay(iso) { curDay = iso; if (isCatMeal()) curMeal = 'Soir'; render(); }
+function pickMeal(m) { curMeal = m; render(); }
+
+function renderEvents() {
+  const evs = DATA.events;
+  if (!curEvent() && evs.length) curEventId = evs[0].id;
+  $('chipsEvents').innerHTML = evs.map((e) => (
+    `<button class="chip${e.id === curEventId ? ' on' : ''}" onclick="pickEvent('${jsStr(e.id)}')">${esc(e.name)}</button>`
+  )).join('');
+  const ev0 = curEvent();
+  const evGuestCount = ev0 && Array.isArray(ev0.invitedEmails) ? ev0.invitedEmails.length : 0;
+  $('evDropdown').innerHTML = `<div class="dh">${ev0 ? esc(ev0.name) : 'Aucun événement'}</div>` +
+    `<button onclick="evMenuDo(newEvent)">＋&nbsp; Nouvel événement</button>` +
+    (ev0
+      ? `<button onclick="evMenuDo(openEventEdit)">✎&nbsp; Modifier l'événement</button><button onclick="evMenuDo(dupEvent)">⧉&nbsp; Dupliquer</button><button onclick="evMenuDo(openEventAccess)">👥&nbsp; Personnes autorisées (${evGuestCount})</button><button onclick="evMenuDo(openShare)">🔗&nbsp; Lien de partage</button><button onclick="evMenuDo(toggleSelectEvent)">☑&nbsp; Sélectionner des articles</button><button class="danger" onclick="evMenuDo(askDeleteEvent)">🗑&nbsp; Supprimer l'événement</button>`
+      : '');
+  if ($('eventAccessOverlay') && $('eventAccessOverlay').style.display === 'flex') {
+    renderEventAccess();
+  }
+  const qr = $('qEventRayon'), qrv = qr.value;
+  qr.innerHTML = DATA.themes.map((t) => `<option value="${esc(t)}">${RAYON_ICONS[t] || ''} ${esc(t)}</option>`).join('');
+  if (qrv && DATA.themes.includes(qrv)) qr.value = qrv;
+  $('toEventDest').innerHTML = evs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+  $('copyEventDest').innerHTML = evs.filter((e) => e.id !== curEventId).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+  const n = Object.keys(eventSel).filter((k) => eventSel[k]).length;
+  $('copyEventCount').textContent = `${n} article${n > 1 ? 's' : ''}`;
+
+  const ev = curEvent(), days = eventDays(ev);
+  if (days.length && !days.includes(curDay)) { curDay = defaultDay_(days); curMeal = defaultMeal_(); }
+  if (!days.length && !isCatMeal()) curMeal = 'À classer';
+  $('chipsDays').innerHTML = days.length
+    ? days.map((iso) => {
+      const cnt = curItems().filter((it) => it.jour === iso && !it.achete).length;
+      return `<button class="daychip${curDay === iso && !isCatMeal() ? ' on' : ''}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
+    }).join('')
+    : '<div class="sub" style="padding:4px 2px">Sans dates : catégories seulement.</div>';
+  $('chipsMeals').innerHTML = (days.length ? MEALS : []).concat(EVENT_CATS).map((m) => {
+    const cnt = m === 'À classer' ? curItems().filter((it) => it.repas === m).length : 0;
+    return `<button class="chip${curMeal === m ? ' on' : ''}${m === 'À classer' ? ' inbox' : ''}" onclick="pickMeal('${jsStr(m)}')">${MEAL_ICONS[m] || '📦'} ${esc(m)}${cnt ? ' (' + cnt + ')' : ''}</button>`;
+  }).join('');
+  $('printMealBtn').style.display = (ev && !isCatMeal()) ? '' : 'none';
+  $('qEventName').placeholder = `Ajouter dans ${slotLabel(curDay, curMeal)}…`;
+  const q = ($('evSearch').value || '').trim().toLowerCase();
+  const items = q
+    ? curItems().filter((it) => it.name.toLowerCase().includes(q))
+    : curItems().filter((it) => it.repas === curMeal && (isCatMeal() || it.jour === curDay));
+  let html = '';
+  if (!ev) html = '<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
+  else if (q) html = `<div class="rayonhead">🔎 ${items.length} résultat(s) dans l'événement</div>`;
+  else html = `<div class="rayonhead slothead"><span>${MEAL_ICONS[curMeal] || '📦'} ${esc(slotLabel(curDay, curMeal))}</span>${!isCatMeal() ? PARTS.map((p) => `<button class="partbtn sm${curPart === p ? ' on' : ''}" title="${p}" onclick="setCurPart('${p}')">${PART_ICONS[p]}</button>`).join('') : ''}<button class="findbtn" title="Chercher un article dans un autre repas ou une autre catégorie" onclick="openFindItem()">🔍</button></div>`;
+
+  function eventItemRowHtml(it) {
+    const left = selectingEvent
+      ? `<span class="selcircle${eventSel[it.id] ? ' on' : ''}" onclick="toggleEventSel('${jsStr(it.id)}')">${eventSel[it.id] ? '✓' : ''}</span>`
+      : `<input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)">`;
+    const thumb = it.image ? `<img class="thumb" loading="lazy" src="${esc(it.image)}" alt="">` : '';
+    const nameHtml = editingItemNameId === it.id
+      ? `<input class="nameInput" id="itemNameInput" value="${esc(it.name)}" onblur="saveItemName('${jsStr(it.id)}')" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){window.cancelItemName()}">`
+      : `<div class="name" title="Toucher pour renommer" style="${it.achete && !selectingEvent ? 'text-decoration:line-through;color:#8a9a8a' : ''}" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${q ? `<div class="sub">${esc(slotLabel(it.jour, it.repas || 'À classer'))}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
+    return `<div class="item${_newKeys['e' + it.id] ? ' newitem' : ''}">${left}${thumb}<div class="grow">${nameHtml}</div><span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('${jsStr(it.id)}',${it.quantite - 1})">−</button><span class="n">${it.quantite}</span><button aria-label="Augmenter" onclick="setEventQty('${jsStr(it.id)}',${it.quantite + 1})">+</button></span><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
+  }
+
+  if (ev && !q && !isCatMeal()) {
+    PARTS.forEach((p) => {
+      const t = mealPart(curDay, curMeal, p);
+      const sub = items.filter((it) => (it.partie || 'Plat') === p)
+        .sort((a, b) => a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name));
+      html += `<div class="parthead" onclick="openPart('${p}')"><span class="pn">${PART_ICONS[p]} ${p}</span><span class="pt${t.titre ? '' : ' empty'}">${t.titre ? esc(t.titre) : '— toucher pour nommer'}</span><span class="pe">✎</span></div>` + sub.map(eventItemRowHtml).join('');
+    });
+  } else {
+    DATA.themes.forEach((rayon) => {
+      const sub = items.filter((it) => it.rayon === rayon);
+      if (!sub.length) return;
+      html += `<div class="rayonhead">${RAYON_ICONS[rayon] || ''} ${esc(rayon)}</div>` + sub.map(eventItemRowHtml).join('');
+    });
+  }
+  if (ev && !items.length) html += `<div class="count">${q ? 'Aucun article trouvé.' : 'Rien ici : ajoute un article ci-dessus, ou copie depuis les courses.'}</div>`;
+  $('listEventItems').innerHTML = html;
+  if (editingItemNameId !== null) {
+    const inp = $('itemNameInput'); if (inp) { inp.focus(); inp.select(); }
+  }
+  if ($('recapOverlay') && $('recapOverlay').style.display === 'flex') renderEventRecap();
+}
+
+function pickEvent(id) { curEventId = id; eventSel = {}; editingItemNameId = null; curDay = ''; curMeal = 'À classer'; render(); }
+function toggleEvMenu(ev) {
+  if (ev) ev.stopPropagation();
+  const dd = $('evDropdown');
+  dd.style.display = dd.style.display === 'none' ? 'block' : 'none';
+  if (!_evMenuDocBound) {
+    _evMenuDocBound = true;
+    document.addEventListener('click', (e) => {
+      const d = $('evDropdown');
+      if (d && d.style.display !== 'none' && !d.contains(e.target)) d.style.display = 'none';
+    });
+  }
+}
+function evMenuDo(fn) { $('evDropdown').style.display = 'none'; fn(); }
+
+async function newEvent() {
+  try {
+    const ref = await addDoc(collection(db, 'events'), {
+      householdId: HOUSEHOLD_ID,
+      name: '✨ Nouvel événement',
+      created: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      createdBy: currentUserName,
+      partageActif: false,
+      expiration: '',
+      dateDebut: '',
+      dateFin: '',
+      invitedEmails: [],
+      invitedNames: {},
+      createdByUid: currentUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    curEventId = ref.id;
+    setTimeout(openEventEdit, 250);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'events');
+    errorToast('Impossible de créer l’événement.');
+  }
+}
+
+function openEventEdit() {
+  const e = curEvent(); if (!e) return;
+  $('evEditName').value = e.name;
+  $('evEditStart').value = e.dateDebut || '';
+  $('evEditEnd').value = e.dateFin || '';
+  $('eventEditOverlay').style.display = 'flex';
+}
+function closeEventEdit() { $('eventEditOverlay').style.display = 'none'; }
+async function saveEventEdit() {
+  const e = curEvent(); if (!e) return;
+  const name = $('evEditName').value.trim() || e.name;
+  let debut = $('evEditStart').value || '';
+  let fin = $('evEditEnd').value || '';
+  if (debut && !fin) fin = debut;
+  if (!debut && fin) debut = fin;
+  if (debut && fin < debut) { fin = debut; msg('Date de fin ajustée au ' + fin); }
+  closeEventEdit();
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'events', e.id), { name: name.slice(0, 200), dateDebut: debut, dateFin: fin, updatedAt: serverTimestamp() });
+    if (debut !== e.dateDebut || fin !== e.dateFin) {
+      curItems().forEach((it) => {
+        if (!isCatMeal(it.repas) && (!debut || !it.jour || it.jour < debut || it.jour > fin)) {
+          batch.update(doc(db, 'eventItems', it.id), { jour: '', repas: 'À classer', partie: '', updatedAt: serverTimestamp() });
+        }
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `events/${e.id}`);
+    errorToast('Erreur lors de la modification de l’événement.');
+  }
+}
+
+function dupEvent() {
+  const e = curEvent(); if (!e) return;
+  dupTargetId = e.id;
+  $('dupText').textContent = `« ${e.name} » sera dupliqué avec ses articles, ses dates et ses titres de repas.`;
+  $('dupOverlay').style.display = 'flex';
+}
+function closeDupEvent() { $('dupOverlay').style.display = 'none'; dupTargetId = null; }
+async function confirmDupEvent() {
+  const id = dupTargetId; closeDupEvent(); if (!id) return;
+  const src = DATA.events.find((e) => e.id === id); if (!src) return;
+  try {
+    const newRef = doc(collection(db, 'events'));
+    const batch = writeBatch(db);
+    batch.set(newRef, {
+      householdId: HOUSEHOLD_ID,
+      name: `${src.name} (copie)`.slice(0, 200),
+      created: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      createdBy: currentUserName,
+      partageActif: false,
+      expiration: '',
+      dateDebut: src.dateDebut || '',
+      dateFin: src.dateFin || '',
+      invitedEmails: [],
+      invitedNames: {},
+      createdByUid: currentUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    DATA.eventItems.filter((it) => it.eventId === src.id).forEach((it) => {
+      batch.set(doc(collection(db, 'eventItems')), {
+        householdId: HOUSEHOLD_ID,
+        eventId: newRef.id,
+        name: it.name,
+        rayon: validRayon(it.rayon),
+        quantite: it.quantite,
+        achete: false,
+        ajoutePar: currentUserName,
+        modifiePar: '',
+        jour: it.jour || '',
+        repas: validSlot(it.repas),
+        image: it.image || '',
+        partie: it.partie || '',
+        commentaire: it.commentaire || '',
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    DATA.mealTitles.filter((t) => t.eventId === src.id).forEach((t) => {
+      batch.set(doc(collection(db, 'mealTitles')), {
+        householdId: HOUSEHOLD_ID,
+        eventId: newRef.id,
+        jour: t.jour,
+        repas: t.repas,
+        titre: t.titre,
+        partie: t.partie || 'Plat',
+        preparation: t.preparation || '',
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    curEventId = newRef.id;
+    msg('Événement dupliqué');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'events');
+    errorToast('Erreur lors de la duplication.');
+  }
+}
+
+function askDeleteEvent() {
+  if (!deleteTapOk_()) return;
+  const e = curEvent(); if (!e) return;
+  deleteTarget = { type: 'event', id: e.id };
+  $('confirmTitle').textContent = 'Supprimer cet événement ?';
+  $('confirmText').textContent = `« ${e.name} » et ses ${curItems().length} articles seront définitivement supprimés.`;
+  $('confirmOverlay').style.display = 'flex';
+}
+
+function toggleSelectEvent() {
+  selectingEvent = !selectingEvent; eventSel = {};
+  $('copyEventBar').style.display = selectingEvent ? 'flex' : 'none';
+  render();
+}
+function toggleEventSel(id) { eventSel[id] = !eventSel[id]; render(); }
+function allEventSel(v) { eventSel = {}; if (v) curItems().forEach((it) => { eventSel[it.id] = true; }); render(); }
+async function copyEventSel() {
+  const dest = $('copyEventDest').value;
+  const ids = Object.keys(eventSel).filter((k) => eventSel[k]);
+  if (!dest || !ids.length) { msg('Sélectionne des articles et un événement de destination'); return; }
+  selectingEvent = false; eventSel = {};
+  $('copyEventBar').style.display = 'none';
+  try {
+    const batch = writeBatch(db);
+    let added = 0;
+    const existing = DATA.eventItems.filter((it) => it.eventId === dest);
+    ids.forEach((id) => {
+      const it = DATA.eventItems.find((x) => x.id === id);
+      if (!it || it.eventId === dest) return;
+      if (existing.some((x) => norm(x.name) === norm(it.name) && x.rayon === it.rayon && x.repas === 'À classer')) return;
+      batch.set(doc(collection(db, 'eventItems')), {
+        householdId: HOUSEHOLD_ID,
+        eventId: dest,
+        name: it.name,
+        rayon: validRayon(it.rayon),
+        quantite: it.quantite,
+        achete: false,
+        ajoutePar: currentUserName,
+        modifiePar: '',
+        jour: '',
+        repas: 'À classer',
+        image: it.image || '',
+        partie: '',
+        commentaire: it.commentaire || '',
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      added++;
+    });
+    if (added) await batch.commit();
+    msg('Articles copiés');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'eventItems');
+    errorToast('Erreur lors de la copie.');
+  }
+}
+
+async function quickAddEventItem() {
+  const inp = $('qEventName'), v = inp.value.trim();
+  if (!v || !curEventId) return;
+  const rayon = validRayon($('qEventRayon').value);
+  inp.value = ''; inp.focus();
+  const partie = isCatMeal() ? '' : curPart;
+  const jour = isCatMeal() ? '' : curDay;
+  if (curItems().some((it) => norm(it.name) === norm(v) && it.rayon === rayon && it.repas === curMeal && (isCatMeal() || it.jour === jour) && (isCatMeal() || (it.partie || 'Plat') === partie))) return;
+  try {
+    if (userRole === 'event_guest') {
+      await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(curEventId)}/items`, {
+        name: v.slice(0, 200), rayon, jour, repas: curMeal, partie,
+      });
+      return;
+    }
+    await addDoc(collection(db, 'eventItems'), {
+      householdId: HOUSEHOLD_ID,
+      eventId: curEventId,
+      name: v.slice(0, 200),
+      rayon,
+      quantite: 1,
+      achete: false,
+      ajoutePar: currentUserName,
+      modifiePar: '',
+      jour,
+      repas: curMeal,
+      image: '',
+      partie,
+      commentaire: '',
+      createdByUid: currentUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'eventItems');
+    errorToast(`Erreur : « ${v} » n’a pas pu être ajouté.`);
+  }
+}
+
+async function toggleEventItem(id, v) {
+  try {
+    if (userRole === 'event_guest') {
+      const it = DATA.eventItems.find((x) => x.id === id);
+      const evId = it ? it.eventId : curEventId;
+      await invitedGuestAction('PATCH', `/api/invited-events/${encodeURIComponent(evId)}/items/${encodeURIComponent(id)}`, { achete: v === true });
+      return;
+    }
+    await updateDoc(doc(db, 'eventItems', id), { achete: v === true, modifiePar: currentUserName, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventItems/${id}`);
+    errorToast('Erreur de mise à jour.');
+  }
+}
+async function setEventQty(id, v) {
+  v = Math.max(1, Math.min(999, Math.round(Number(v) || 1)));
+  try {
+    if (userRole === 'event_guest') {
+      const it = DATA.eventItems.find((x) => x.id === id);
+      const evId = it ? it.eventId : curEventId;
+      await invitedGuestAction('PATCH', `/api/invited-events/${encodeURIComponent(evId)}/items/${encodeURIComponent(id)}`, { quantite: v });
+      return;
+    }
+    await updateDoc(doc(db, 'eventItems', id), { quantite: v, modifiePar: currentUserName, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventItems/${id}`);
+    errorToast('Erreur de mise à jour.');
+  }
+}
+function editItemName(id) { editingItemNameId = id; render(); }
+function cancelItemName() { editingItemNameId = null; render(); }
+async function saveItemName(id) {
+  const inp = $('itemNameInput');
+  const v = inp ? inp.value.trim() : '';
+  editingItemNameId = null;
+  const it = DATA.eventItems.find((x) => x.id === id);
+  if (v && it && v !== it.name) {
+    try {
+      if (userRole === 'event_guest') {
+        await invitedGuestAction('PATCH', `/api/invited-events/${encodeURIComponent(it.eventId)}/items/${encodeURIComponent(id)}`, { name: v.slice(0, 200) });
+        return;
+      }
+      await updateDoc(doc(db, 'eventItems', id), { name: v.slice(0, 200), modifiePar: currentUserName, updatedAt: serverTimestamp() });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `eventItems/${id}`);
+      errorToast('Renommage impossible.');
+    }
+  } else render();
+}
+
+function setEditPart(p) {
+  editItemPart = p;
+  PARTS.forEach((x) => { const b = $(PART_SEG_IDS[x]); if (b) b.className = x === p ? 'on' : ''; });
+}
+function openEditItem(id) {
+  const it = curItems().find((x) => x.id === id); if (!it) return;
+  editingItemId = id;
+  $('editItemTitle').textContent = "Modifier l'article" + (it.ajoutePar ? ' - ajouté par ' + it.ajoutePar : '');
+  $('editItemName').value = it.name;
+  $('editItemComment').value = it.commentaire || '';
+  $('editItemPartWrap').style.display = MEALS.includes(it.repas) ? '' : 'none';
+  setEditPart(it.partie || 'Plat');
+  const themes = DATA.themes.slice();
+  if (it.rayon && !themes.includes(it.rayon)) themes.push(it.rayon);
+  $('editItemRayon').innerHTML = themes.map((t) => `<option value="${esc(t)}"${t === it.rayon ? ' selected' : ''}>${RAYON_ICONS[t] || ''} ${esc(t)}</option>`).join('');
+  const opts = [];
+  eventDays(curEvent()).forEach((iso) => {
+    MEALS.forEach((m) => opts.push({ v: `${iso}|${m}`, l: `${fmtDay(iso).j} ${fmtDay(iso).s} · ${MEAL_ICONS[m] || ''} ${m}` }));
+  });
+  EVENT_CATS.forEach((c) => opts.push({ v: `|${c}`, l: `${MEAL_ICONS[c] || ''} ${c}` }));
+  const cur = `${it.jour || ''}|${it.repas || ''}`;
+  if (!opts.some((o) => o.v === cur)) opts.push({ v: cur, l: `${it.repas || 'Sans catégorie'}${it.jour ? ' · ' + it.jour : ''}` });
+  $('editItemSlot').innerHTML = opts.map((o) => `<option value="${esc(o.v)}"${o.v === cur ? ' selected' : ''}>${esc(o.l)}</option>`).join('');
+  $('editItemOverlay').style.display = 'flex';
+}
+function closeEditItem() { $('editItemOverlay').style.display = 'none'; editingItemId = null; }
+async function saveEditItem() {
+  if (!editingItemId) return;
+  const v = $('editItemName').value.trim();
+  if (!v) { msg('Nom de l’article manquant'); return; }
+  const slot = ($('editItemSlot').value || '').split('|');
+  const repas = validSlot(slot[1]);
+  const isMeal = MEALS.includes(repas);
+  const id = editingItemId; closeEditItem();
+  const fields = {
+    name: v.slice(0, 200),
+    rayon: validRayon($('editItemRayon').value),
+    jour: isMeal ? (slot[0] || '') : '',
+    repas,
+    partie: isMeal ? (validPart(editItemPart) || 'Plat') : '',
+    commentaire: $('editItemComment').value.trim().slice(0, 1000),
+  };
+  try {
+    if (userRole === 'event_guest') {
+      const it = DATA.eventItems.find((x) => x.id === id);
+      const evId = it ? it.eventId : curEventId;
+      await invitedGuestAction('PATCH', `/api/invited-events/${encodeURIComponent(evId)}/items/${encodeURIComponent(id)}`, fields);
+      return;
+    }
+    await updateDoc(doc(db, 'eventItems', id), {
+      ...fields,
+      modifiePar: currentUserName,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventItems/${id}`);
+    errorToast('Erreur lors de la modification.');
+  }
+}
+function askDeleteEventItem(id) {
+  if (!delPressOk_('e' + id)) return;
+  const it = curItems().find((x) => x.id === id); if (!it) return;
+  deleteTarget = { type: 'eventItem', id };
+  $('confirmTitle').textContent = 'Supprimer cet article ?';
+  $('confirmText').textContent = `« ${it.name} » sera retiré de l’événement.`;
+  $('confirmOverlay').style.display = 'flex';
+}
+
+function openPart(part) {
+  if (isCatMeal()) return;
+  editingPart = part;
+  const t = mealPart(curDay, curMeal, part);
+  $('partTitle').textContent = `${PART_ICONS[part]} ${part}`;
+  $('partSub').textContent = slotLabel(curDay, curMeal);
+  $('partNameInput').value = t.titre;
+  $('partPrepInput').value = t.preparation;
+  $('partOverlay').style.display = 'flex';
+}
+function closePart() { $('partOverlay').style.display = 'none'; editingPart = null; }
+async function savePart() {
+  const e = curEvent(); if (!e || !editingPart) return;
+  const part = editingPart, day = curDay, meal = curMeal;
+  const titre = $('partNameInput').value.trim().slice(0, 200);
+  const preparation = $('partPrepInput').value.slice(0, 10000);
+  const existing = DATA.mealTitles.find((x) => x.eventId === e.id && x.jour === day && x.repas === meal && (x.partie || 'Plat') === part);
+  closePart();
+  try {
+    if (userRole === 'event_guest') {
+      await invitedGuestAction('PUT', `/api/invited-events/${encodeURIComponent(e.id)}/meal-title`, {
+        jour: day, repas: meal, titre, partie: part, preparation,
+      });
+      return;
+    }
+    if (!titre && !preparation) {
+      if (existing) await deleteDoc(doc(db, 'mealTitles', existing.id));
+    } else if (existing) {
+      await updateDoc(doc(db, 'mealTitles', existing.id), { titre, partie: part, preparation, updatedAt: serverTimestamp() });
+    } else {
+      await addDoc(collection(db, 'mealTitles'), {
+        householdId: HOUSEHOLD_ID,
+        eventId: e.id,
+        jour: day,
+        repas: meal,
+        titre,
+        partie: part,
+        preparation,
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'mealTitles');
+    errorToast('Erreur lors de l’enregistrement du plat.');
+  }
+}
+
+// ---------- Event Recap, Swap, Move, Clear ----------
+function recapSections() {
+  const items = curItems(), days = eventDays(curEvent()), sections = [];
+  days.forEach((iso) => {
+    const meals = MEALS.map((m) => {
+      const list = items.filter((it) => it.jour === iso && it.repas === m);
+      const t = mealTitle(iso, m), te = mealPart(iso, m, 'Entrée').titre, td = mealPart(iso, m, 'Dessert').titre;
+      return { key: `${iso}|${m}`, jour: iso, repas: m, isMeal: true, title: `${MEAL_ICONS[m]} ${m}${te ? ' · 🥗 ' + te : ''}${t ? ' — ' + t : ''}${td ? ' · 🍰 ' + td : ''}`, items: list };
+    });
+    sections.push({ day: `${fmtDay(iso).j} ${fmtDay(iso).s}`, meals });
+  });
+  const cats = [];
+  EVENT_CATS.forEach((c) => {
+    const list = items.filter((it) => it.repas === c);
+    if (list.length) cats.push({ key: `cat|${c}`, title: `${MEAL_ICONS[c] || '📦'} ${c}`, items: list });
+  });
+  if (cats.length) sections.push({ day: 'Catégories', meals: cats, cats: true });
+  return sections;
+}
+function recapItemLi(it) {
+  return `<li>${esc(it.quantite)} × ${esc(it.name)}${it.commentaire ? ` <i>(${esc(it.commentaire)})</i>` : ''}${it.achete ? ' ✓' : ''}</li>`;
+}
+function recapMealBodyHtml(m) {
+  const groups = PARTS.map((p) => ({
+    p, titre: mealPart(m.jour, m.repas, p).titre,
+    items: m.items.filter((it) => (it.partie || 'Plat') === p),
+  })).filter((g) => g.items.length || g.titre);
+  if (!groups.length) return '<span class="sub">à prévoir</span>';
+  return groups.map((g) => `<div class="recapsub">${PART_ICONS[g.p]} ${g.p}${g.titre ? ' — ' + esc(g.titre) : ''}</div>${g.items.length ? '<ul>' + g.items.map(recapItemLi).join('') + '</ul>' : ''}`).join('');
+}
+function renderEventRecap() {
+  const sections = recapSections(); let html = '';
+  if (sections.some((sec) => !sec.cats)) {
+    html += '<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 ou ↔️ balayage sur un repas : déplacer ses ingrédients vers un autre repas, ou les supprimer (avec confirmation).</div>';
+  }
+  sections.forEach((sec) => {
+    html += `<div class="recapday">${esc(sec.day)}</div>`;
+    sec.meals.forEach((m) => {
+      const isOpen = !!_recapOpen[m.key];
+      html += `<div class="recapmeal"${m.isMeal ? ` ontouchstart="recapTouchStart(event)" ontouchend="recapTouchEnd(event,'${jsStr(m.jour)}','${jsStr(m.repas)}')"` : ''}><div class="recaprow"><button class="recaphead" onclick="toggleRecap('${jsStr(m.key)}')"><b>${esc(m.title)}</b><span class="count">${m.items.length} article(s)</span><span class="chev">${isOpen ? '▴' : '▾'}</span></button>${m.isMeal ? `<button class="recapact" title="Échanger ce menu" onclick="openSwapMeal('${jsStr(m.jour)}','${jsStr(m.repas)}')">⇄</button><button class="recapact danger" title="Déplacer ou supprimer les ingrédients" onclick="openMealActions('${jsStr(m.jour)}','${jsStr(m.repas)}')">🧹</button>` : ''}</div>${isOpen ? `<div class="recapbody">${m.isMeal ? recapMealBodyHtml(m) : (m.items.length ? '<ul>' + m.items.map(recapItemLi).join('') + '</ul>' : '<span class="sub">à prévoir</span>')}</div>` : ''}</div>`;
+    });
+  });
+  $('recapBody').innerHTML = html || '<div class="sub">Événement vide.</div>';
+}
+function recapEvent() { if (!curEvent()) return; _recapOpen = {}; renderEventRecap(); $('recapOverlay').style.display = 'flex'; }
+function toggleRecap(key) { _recapOpen[key] = !_recapOpen[key]; renderEventRecap(); }
+function setRecapAll(v) { recapSections().forEach((sec) => sec.meals.forEach((m) => { _recapOpen[m.key] = v; })); renderEventRecap(); }
+function mealSlotLabel(jour, repas) {
+  const t = mealTitle(jour, repas);
+  return `${fmtDay(jour).j} ${fmtDay(jour).s} ${MEAL_ICONS[repas]} ${repas}${t ? ' — ' + t : ''}`;
+}
+function openSwapMeal(jour, repas) {
+  _swapFrom = { jour, repas };
+  $('swapTitle').textContent = `Échanger « ${mealSlotLabel(jour, repas)} »`;
+  let html = '';
+  eventDays(curEvent()).forEach((iso) => MEALS.forEach((m) => {
+    if (iso === jour && m === repas) return;
+    html += `<button onclick="doSwapMeal('${jsStr(iso)}','${jsStr(m)}')">${esc(mealSlotLabel(iso, m))}</button>`;
+  }));
+  $('swapDests').innerHTML = html || '<div class="sub">Aucun autre repas.</div>';
+  $('swapOverlay').style.display = 'flex';
+}
+function closeSwapMeal() { $('swapOverlay').style.display = 'none'; _swapFrom = null; }
+async function doSwapMeal(jour, repas) {
+  const a = _swapFrom, b = { jour, repas }; closeSwapMeal(); if (!a || !curEventId) return;
+  try {
+    if (userRole === 'event_guest') {
+      await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(curEventId)}/meals/swap`, {
+        aJour: a.jour, aRepas: a.repas, bJour: b.jour, bRepas: b.repas,
+      });
+      return;
+    }
+    const batch = writeBatch(db);
+    DATA.eventItems.filter((it) => it.eventId === curEventId).forEach((it) => {
+      if (it.jour === a.jour && it.repas === a.repas) batch.update(doc(db, 'eventItems', it.id), { jour: b.jour, repas: b.repas, modifiePar: currentUserName, updatedAt: serverTimestamp() });
+      else if (it.jour === b.jour && it.repas === b.repas) batch.update(doc(db, 'eventItems', it.id), { jour: a.jour, repas: a.repas, modifiePar: currentUserName, updatedAt: serverTimestamp() });
+    });
+    DATA.mealTitles.filter((t) => t.eventId === curEventId).forEach((t) => {
+      if (t.jour === a.jour && t.repas === a.repas) batch.update(doc(db, 'mealTitles', t.id), { jour: b.jour, repas: b.repas, updatedAt: serverTimestamp() });
+      else if (t.jour === b.jour && t.repas === b.repas) batch.update(doc(db, 'mealTitles', t.id), { jour: a.jour, repas: a.repas, updatedAt: serverTimestamp() });
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'eventItems');
+    errorToast('Erreur lors de l’échange des repas.');
+  }
+}
+function recapTouchStart(e) { _recapTouchX = e.changedTouches ? e.changedTouches[0].clientX : null; }
+function recapTouchEnd(e, jour, repas) {
+  if (_recapTouchX === null || !e.changedTouches) return;
+  const dx = e.changedTouches[0].clientX - _recapTouchX; _recapTouchX = null;
+  if (Math.abs(dx) > 60) openMealActions(jour, repas);
+}
+function openMealActions(jour, repas) {
+  _actionsSlot = { jour, repas };
+  $('mealActionsTitle').textContent = mealSlotLabel(jour, repas);
+  $('mealActionsOverlay').style.display = 'flex';
+}
+function closeMealActions() { $('mealActionsOverlay').style.display = 'none'; _actionsSlot = null; }
+function mealActionsMove() { const s = _actionsSlot; closeMealActions(); if (s) openMoveMeal(s.jour, s.repas); }
+function mealActionsClear() { const s = _actionsSlot; closeMealActions(); if (s) openClearMeal(s.jour, s.repas); }
+function openMoveMeal(jour, repas) {
+  _moveFrom = { jour, repas };
+  $('moveTitle').textContent = `Déplacer les ingrédients de « ${mealSlotLabel(jour, repas)} » vers :`;
+  let html = '';
+  eventDays(curEvent()).forEach((iso) => MEALS.forEach((m) => {
+    if (iso === jour && m === repas) return;
+    html += `<button onclick="doMoveMeal('${jsStr(iso)}','${jsStr(m)}')">${esc(mealSlotLabel(iso, m))}</button>`;
+  }));
+  $('moveDests').innerHTML = html || '<div class="sub">Aucun autre repas.</div>';
+  $('moveOverlay').style.display = 'flex';
+}
+function closeMoveMeal() { $('moveOverlay').style.display = 'none'; _moveFrom = null; }
+async function doMoveMeal(jour, repas) {
+  const a = _moveFrom, b = { jour, repas }; closeMoveMeal(); if (!a || !curEventId) return;
+  try {
+    if (userRole === 'event_guest') {
+      await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(curEventId)}/meals/move`, {
+        aJour: a.jour, aRepas: a.repas, bJour: b.jour, bRepas: b.repas,
+      });
+      return;
+    }
+    const batch = writeBatch(db);
+    DATA.eventItems.filter((it) => it.eventId === curEventId && it.jour === a.jour && it.repas === a.repas).forEach((it) => {
+      batch.update(doc(db, 'eventItems', it.id), { jour: b.jour, repas: b.repas, modifiePar: currentUserName, updatedAt: serverTimestamp() });
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'eventItems');
+    errorToast('Erreur lors du déplacement.');
+  }
+}
+function openClearMeal(jour, repas) {
+  _clearSlot = { jour, repas };
+  const n = curItems().filter((it) => it.jour === jour && it.repas === repas).length;
+  $('clearMealTitle').textContent = `Vider « ${mealSlotLabel(jour, repas)} » ?`;
+  $('clearMealText').textContent = `${n} ingrédient(s) seront supprimés. Le titre du repas reste.`;
+  $('clearMealOverlay').style.display = 'flex';
+}
+function closeClearMeal() { $('clearMealOverlay').style.display = 'none'; _clearSlot = null; }
+async function confirmClearMeal() {
+  const slot = _clearSlot; closeClearMeal(); if (!slot || !curEventId) return;
+  try {
+    if (userRole === 'event_guest') {
+      await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(curEventId)}/meals/clear`, {
+        jour: slot.jour, repas: slot.repas,
+      });
+      return;
+    }
+    const batch = writeBatch(db);
+    curItems().filter((it) => it.jour === slot.jour && it.repas === slot.repas).forEach((it) => {
+      batch.delete(doc(db, 'eventItems', it.id));
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'eventItems');
+    errorToast('Erreur lors du vidage du repas.');
+  }
+}
+
+// ---------- Find Item Overlay ----------
+function findNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function findSections() {
+  const items = curItems(), secs = [];
+  const ac = items.filter((it) => it.repas === 'À classer');
+  if (curMeal !== 'À classer' && ac.length) secs.push({ key: 'aclasse', label: '📥 À classer', items: ac });
+  eventDays(curEvent()).forEach((iso) => MEALS.forEach((m) => {
+    if (iso === curDay && m === curMeal) return;
+    const list = items.filter((it) => it.jour === iso && it.repas === m);
+    if (list.length) secs.push({ key: `${iso}|${m}`, label: `${fmtDay(iso).j} ${fmtDay(iso).s} · ${MEAL_ICONS[m]} ${m}${mealTitle(iso, m) ? ' — ' + mealTitle(iso, m) : ''}`, items: list });
+  }));
+  EVENT_CATS.forEach((c) => {
+    if (c === 'À classer' || c === curMeal) return;
+    const list = items.filter((it) => it.repas === c);
+    if (list.length) secs.push({ key: `cat|${c}`, label: `${MEAL_ICONS[c] || '📦'} ${c}`, items: list });
+  });
+  return secs;
+}
+function fitFindOverlay_() {
+  const ov = $('findOverlay');
+  if (!ov || ov.style.display !== 'flex') return;
+  if (window.visualViewport) { ov.style.height = window.visualViewport.height + 'px'; ov.style.top = window.visualViewport.offsetTop + 'px'; }
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fitFindOverlay_);
+  window.visualViewport.addEventListener('scroll', fitFindOverlay_);
+}
+function openFindItem() {
+  if (!curEvent()) return;
+  $('findTitle').textContent = 'Ajouter à : ' + slotLabel(curDay, curMeal);
+  $('findStatus').textContent = '';
+  $('findQuery').value = '';
+  $('findClear').style.display = 'none';
+  _findOpen = { aclasse: true };
+  renderFindList();
+  $('findOverlay').style.display = 'flex';
+  fitFindOverlay_();
+}
+function closeFindItem() { const ov = $('findOverlay'); ov.style.display = 'none'; ov.style.height = ''; ov.style.top = ''; }
+function onFindQuery() { const v = $('findQuery').value; $('findClear').style.display = v ? 'block' : 'none'; renderFindList(); }
+function clearFindQuery() { const inp = $('findQuery'); inp.value = ''; $('findClear').style.display = 'none'; renderFindList(); inp.focus(); }
+function toggleFindSec(key) { _findOpen[key] = !_findOpen[key]; renderFindList(); }
+function renderFindList() {
+  const q = findNorm(($('findQuery').value || '').trim());
+  let html = '', any = false;
+  findSections().forEach((sec) => {
+    const its = sec.items.filter((it) => !q || findNorm(it.name).includes(q));
+    if (!its.length) return; any = true;
+    const open = q ? true : !!_findOpen[sec.key];
+    html += `<div class="findsec"><button class="recaphead" onclick="toggleFindSec('${jsStr(sec.key)}')"><b>${esc(sec.label)}</b><span class="count">${its.length} article(s)</span><span class="chev">${open ? '▴' : '▾'}</span></button>${open ? its.map((it) => `<button class="finditem" onclick="moveFoundItem('${jsStr(it.id)}')"><span>${esc(it.name)}</span><span><span class="q">× ${it.quantite}</span> <span class="plus">＋</span></span></button>`).join('') : ''}</div>`;
+  });
+  $('findList').innerHTML = any ? html : '<div class="sub" style="margin-top:10px">Aucun article trouvé.</div>';
+}
+async function moveFoundItem(id) {
+  const it = DATA.eventItems.find((x) => x.id === id); if (!it) return;
+  const isMeal = !isCatMeal();
+  const fields = {
+    jour: isMeal ? curDay : '',
+    repas: curMeal,
+    partie: isMeal ? (it.partie || curPart || 'Plat') : '',
+  };
+  try {
+    if (userRole === 'event_guest') {
+      await invitedGuestAction('PATCH', `/api/invited-events/${encodeURIComponent(it.eventId)}/items/${encodeURIComponent(id)}`, fields);
+      $('findStatus').textContent = `✓ ${it.name} déplacé dans ${slotLabel(curDay, curMeal)}`;
+      setTimeout(renderFindList, 100);
+      return;
+    }
+    await updateDoc(doc(db, 'eventItems', id), {
+      ...fields,
+      modifiePar: currentUserName,
+      updatedAt: serverTimestamp(),
+    });
+    $('findStatus').textContent = `✓ ${it.name} déplacé dans ${slotLabel(curDay, curMeal)}`;
+    setTimeout(renderFindList, 100);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventItems/${id}`);
+    errorToast('Erreur lors du déplacement.');
+  }
+}
+
+// ---------- Print & Extract ----------
+function printRecap(full) {
+  const e = curEvent(); if (!e) return;
+  let html = `<h1>${esc(e.name)}</h1><div class="psub">Récap des repas${full ? ' avec ingrédients' : ' — titres seulement'}</div>`;
+  recapSections().forEach((sec) => {
+    if (sec.cats && !full) return;
+    html += `<div class="pday">${esc(sec.day)}</div>`;
+    sec.meals.forEach((m) => {
+      html += `<div class="pmeal">${esc(m.title)}</div>`;
+      if (full && m.items.length) {
+        if (m.isMeal) {
+          PARTS.forEach((p) => {
+            const sub = m.items.filter((it) => (it.partie || 'Plat') === p);
+            if (!sub.length) return;
+            const t = mealPart(m.jour, m.repas, p);
+            html += `<div class="pmeal" style="font-weight:600">${PART_ICONS[p]} ${p}${t.titre ? ' — ' + esc(t.titre) : ''}</div><ul>${sub.map(recapItemLi).join('')}</ul>`;
+          });
+        } else html += `<ul>${m.items.map(recapItemLi).join('')}</ul>`;
+      }
+    });
+  });
+  $('printArea').innerHTML = html;
+  setTimeout(() => window.print(), 50);
+}
+function openExtractChoice() { $('extractChoiceOverlay').style.display = 'flex'; }
+function closeExtractChoice() { $('extractChoiceOverlay').style.display = 'none'; }
+function extractChoiceText() { closeExtractChoice(); extractEvent(); }
+function extractChoicePdf() { closeExtractChoice(); printCourses(); }
+function extractEvent() {
+  const e = curEvent(); if (!e) return;
+  const lines = [`${e.name} — liste par rayon`, ''];
+  DATA.themes.forEach((rayon) => {
+    const sub = curItems().filter((it) => it.rayon === rayon && !it.achete);
+    if (!sub.length) return;
+    lines.push(`${RAYON_ICONS[rayon] || ''} ${rayon}`);
+    const agg = {}, order = [];
+    sub.forEach((it) => { const k = it.name.toLowerCase(); if (!agg[k]) { agg[k] = { name: it.name, qty: 0 }; order.push(k); } agg[k].qty += it.quantite; });
+    order.forEach((k) => lines.push(`  • ${agg[k].qty} × ${agg[k].name}`));
+    lines.push('');
+  });
+  $('extractText').value = lines.join('\n');
+  $('extractOverlay').style.display = 'flex';
+}
+function printCourses() {
+  const e = curEvent(); if (!e) return;
+  let html = `<h1>${esc(e.name)}</h1><div class="psub">Liste par rayon — articles restant à prendre</div>`;
+  DATA.themes.forEach((rayon) => {
+    const sub = curItems().filter((it) => it.rayon === rayon && !it.achete);
+    if (!sub.length) return;
+    const agg = {}, order = [];
+    sub.forEach((it) => { const k = it.name.toLowerCase(); if (!agg[k]) { agg[k] = { name: it.name, qty: 0 }; order.push(k); } agg[k].qty += it.quantite; });
+    html += `<div class="pday">${RAYON_ICONS[rayon] || ''} ${esc(rayon)}</div><ul>${order.map((k) => `<li>${agg[k].qty} × ${esc(agg[k].name)}</li>`).join('')}</ul>`;
+  });
+  $('printArea').innerHTML = html;
+  setTimeout(() => window.print(), 50);
+}
+function printMeal() {
+  const e = curEvent(); if (!e || isCatMeal()) return;
+  const items = curItems().filter((it) => it.jour === curDay && it.repas === curMeal);
+  let html = `<h1>${esc(e.name)}</h1><div class="psub">${esc(slotLabel(curDay, curMeal))} — menu et recettes</div>`;
+  PARTS.forEach((p) => {
+    const t = mealPart(curDay, curMeal, p);
+    const sub = items.filter((it) => (it.partie || 'Plat') === p);
+    if (!t.titre && !sub.length && !t.preparation) return;
+    html += `<div class="pday">${PART_ICONS[p]} ${p}${t.titre ? ' — ' + esc(t.titre) : ''}</div>`;
+    if (sub.length) html += `<ul>${sub.map(recapItemLi).join('')}</ul>`;
+    if (t.preparation) html += `<div class="pprep">${esc(t.preparation)}</div>`;
+  });
+  $('printArea').innerHTML = html;
+  setTimeout(() => window.print(), 50);
+}
+function copyExtract() {
+  const ta = $('extractText'); ta.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(ta.value).then(() => msg('Liste copiée'), () => { document.execCommand('copy'); msg('Liste copiée'); });
+  } else { document.execCommand('copy'); msg('Liste copiée'); }
+}
+
+// ---------- Share (Authenticated Server API) ----------
+function openShare() {
+  const e = curEvent(); if (!e) { msg('Crée d’abord un événement'); return; }
+  $('shareInfo').innerHTML = e.partageActif
+    ? `Partage actif jusqu’au ${esc(e.expiration)}. Régénérer crée un nouveau code et invalide l’ancien.`
+    : 'Aucun partage actif. Génère un code valable 30 jours à donner à tes amis : ils ne verront que cet événement.';
+  $('shareResult').innerHTML = '';
+  $('revokeShareBtn').style.display = e.partageActif ? '' : 'none';
+  $('shareOverlay').style.display = 'flex';
+}
+function closeShare() { $('shareOverlay').style.display = 'none'; }
+async function doShare() {
+  if (!curEventId || !currentUser) return;
+  try {
+    const token = await currentUser.getIdToken();
+    const res = await fetch(`/api/events/${encodeURIComponent(curEventId)}/share`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erreur serveur');
+    let html = `<p><strong>Code : ${esc(data.code)}</strong><br>Valable jusqu’au ${esc(data.expiration)}.</p>`;
+    if (data.guestUrl) {
+      html += `<p>Lien à envoyer :</p><input id="guestUrlInput" readonly value="${esc(data.guestUrl)}"><button onclick="copyGuestUrl()">Copier le lien</button>`;
+    }
+    $('shareResult').innerHTML = html;
+    $('revokeShareBtn').style.display = '';
+  } catch (err) {
+    msg('Erreur : ' + (err && err.message ? err.message : String(err)));
+  }
+}
+function copyGuestUrl() {
+  const inp = $('guestUrlInput'); if (!inp) return; inp.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(inp.value);
+  else document.execCommand('copy');
+  msg('Lien copié');
+}
+async function doRevokeShare() {
+  if (!curEventId || !currentUser) return;
+  const id = curEventId; closeShare();
+  try {
+    const token = await currentUser.getIdToken();
+    const res = await fetch(`/api/events/${encodeURIComponent(id)}/share`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erreur serveur');
+    msg('Partage révoqué');
+  } catch (err) {
+    errorToast('Erreur : ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+// ---------- Multi-select courses -> event ----------
+function toggleSelectCourses() {
+  selectingCourses = !selectingCourses; courseSel = {};
+  $('selCoursesBtn').className = selectingCourses ? 'on' : '';
+  $('toEventBar').style.display = selectingCourses ? 'flex' : 'none';
+  render();
+}
+function toggleCourseSel(id) { courseSel[id] = !courseSel[id]; render(); }
+function allCoursesSel(v) { courseSel = {}; if (v) lastCourseIds.forEach((id) => { courseSel[id] = true; }); render(); }
+async function putInEvent() {
+  const dest = $('toEventDest').value;
+  const ids = Object.keys(courseSel).filter((k) => courseSel[k]);
+  if (!dest) { msg('Crée d’abord un événement dans l’onglet Événements'); return; }
+  if (!ids.length) { msg('Sélectionne au moins un article'); return; }
+  selectingCourses = false; courseSel = {};
+  $('selCoursesBtn').className = '';
+  $('toEventBar').style.display = 'none';
+  try {
+    const batch = writeBatch(db);
+    const existing = DATA.eventItems.filter((it) => it.eventId === dest);
+    let added = 0;
+    ids.forEach((id) => {
+      const c = DATA.courses.find((x) => x.id === id);
+      if (!c) return;
+      if (existing.some((x) => norm(x.name) === norm(c.article) && x.rayon === validRayon(c.theme) && x.repas === 'À classer')) return;
+      batch.set(doc(collection(db, 'eventItems')), {
+        householdId: HOUSEHOLD_ID,
+        eventId: dest,
+        name: c.article,
+        rayon: validRayon(c.theme),
+        quantite: 1,
+        achete: false,
+        ajoutePar: currentUserName,
+        modifiePar: '',
+        jour: '',
+        repas: 'À classer',
+        image: c.image || '',
+        partie: '',
+        commentaire: '',
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      added++;
+    });
+    if (added) await batch.commit();
+    curEventId = dest;
+    msg('Articles mis dans l’événement');
+    show('events');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'eventItems');
+    errorToast('Erreur lors de l’ajout dans l’événement.');
+  }
+}
+
+// ---------- Administration ----------
+let adminDraft = null, adminConfirm = false;
+function adminBase() {
+  return {
+    themes: DATA.themes.map((n) => ({ n, st: '' })),
+    eventCats: EVENT_CATS.map((n) => ({ n, st: '' })),
+  };
+}
+function openAdmin() {
+  adminDraft = adminBase(); adminConfirm = false;
+  $('adminNewTheme').value = ''; $('adminNewEventCat').value = '';
+  const memSec = $('adminMembersSection');
+  if (memSec) {
+    memSec.style.display = userRole === 'admin' ? 'block' : 'none';
+    if (userRole === 'admin') {
+      $('adminNewMemberEmail').value = '';
+      $('adminNewMemberName').value = '';
+      setMemberMsg('adminMembersMsg', '', false);
+      renderAdminMembers();
+    }
+  }
+  const agSec = $('adminAgentsSection');
+  if (agSec) {
+    agSec.style.display = userRole === 'admin' ? 'block' : 'none';
+    if (userRole === 'admin') {
+      $('agentNewLabel').value = '';
+      $('agentTokenReveal').style.display = 'none';
+      lastCreatedAgentBundle = null;
+      setMemberMsg('adminAgentsMsg', '', false);
+      populateAgentSelects();
+      loadAgentTokens();
+    }
+  }
+  renderAdmin(); $('adminOverlay').style.display = 'flex';
+}
+function setMemberMsg(id, text, isErr) {
+  const el = $(id); if (!el) return;
+  el.textContent = text || '';
+  el.className = isErr ? 'member-msg err' : 'member-msg';
+}
+function renderAdminMembers() {
+  const box = $('adminMembersList'); if (!box) return;
+  const emails = Array.isArray(DATA.invitedEmails) ? DATA.invitedEmails : [];
+  const names = DATA.memberNames || {};
+  if (!emails.length) {
+    box.innerHTML = '<div class="sub">Aucune adresse enregistrée.</div>';
+    return;
+  }
+  box.innerHTML = emails.map((em) => {
+    const low = String(em).toLowerCase();
+    const label = names[low] || NAME_MAP[low] || '';
+    const isAdm = low === ADMIN_EMAIL;
+    return `<div class="member-row"><div class="member-info">${label ? `<div class="member-name">${esc(label)}</div>` : ''}<div class="member-email">${esc(low)}</div></div>${isAdm ? '<span class="member-badge">admin</span>' : `<button type="button" class="member-del" title="Retirer l’accès" aria-label="Retirer ${esc(low)}" onclick="removeFamilyMember('${jsStr(low)}')">✕</button>`}</div>`;
+  }).join('');
+}
+async function addFamilyMember() {
+  const emailInp = $('adminNewMemberEmail');
+  const nameInp = $('adminNewMemberName');
+  const email = emailInp.value.trim().toLowerCase();
+  const name = nameInp.value.trim();
+  if (!email) { setMemberMsg('adminMembersMsg', 'Adresse e-mail manquante.', true); emailInp.focus(); return; }
+  setMemberMsg('adminMembersMsg', 'Ajout en cours…', false);
+  try {
+    const res = await authFetch('/api/admin/members', {
+      method: 'POST',
+      body: JSON.stringify({ email, name }),
+    });
+    DATA.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : DATA.invitedEmails;
+    DATA.memberNames = res.memberNames && typeof res.memberNames === 'object' ? res.memberNames : DATA.memberNames;
+    emailInp.value = ''; nameInp.value = '';
+    renderAdminMembers();
+    setMemberMsg('adminMembersMsg', `${email} ajouté avec accès complet.`, false);
+    if (userRole === 'admin') populateAgentSelects();
+  } catch (err) {
+    setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de l’ajout.', true);
+  }
+}
+async function removeFamilyMember(email) {
+  if (!window.confirm(`Retirer l’accès complet pour « ${email} » ?`)) return;
+  setMemberMsg('adminMembersMsg', 'Suppression en cours…', false);
+  try {
+    const res = await authFetch(`/api/admin/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
+    DATA.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : DATA.invitedEmails;
+    DATA.memberNames = res.memberNames && typeof res.memberNames === 'object' ? res.memberNames : DATA.memberNames;
+    renderAdminMembers();
+    setMemberMsg('adminMembersMsg', `${email} retiré.`, false);
+    if (userRole === 'admin') populateAgentSelects();
+  } catch (err) {
+    setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de la suppression.', true);
+  }
+}
+
+// ---------- Admin AI Agent Tokens (API REST & MCP) ----------
+let agentTokensCache = [];
+let lastCreatedAgentBundle = null;
+
+function populateAgentSelects() {
+  const ownerSel = $('agentNewOwner');
+  if (ownerSel) {
+    const emails = Array.isArray(DATA.invitedEmails) && DATA.invitedEmails.length ? DATA.invitedEmails : [ADMIN_EMAIL];
+    const names = DATA.memberNames || {};
+    const prev = ownerSel.value;
+    ownerSel.innerHTML = emails.map((em) => {
+      const low = String(em).toLowerCase();
+      const label = names[low] || NAME_MAP[low] || '';
+      return `<option value="${esc(low)}">${label ? esc(label) + ' — ' : ''}${esc(low)}</option>`;
+    }).join('');
+    if (prev && emails.includes(prev)) ownerSel.value = prev;
+  }
+  const scopeSel = $('agentNewScope');
+  if (scopeSel) {
+    const prev = scopeSel.value;
+    const evOpts = (DATA.events || []).map((ev) => (
+      `<option value="event:${esc(ev.id)}">Événement uniquement : ${esc(ev.name)}</option>`
+    )).join('');
+    scopeSel.innerHTML = `<option value="full">Accès complet (courses, recettes, événements)</option>${evOpts}`;
+    if (prev) scopeSel.value = prev;
+  }
+}
+
+async function loadAgentTokens() {
+  const box = $('adminAgentsList');
+  if (box) box.innerHTML = '<div class="sub">Chargement…</div>';
+  try {
+    const res = await authFetch('/api/admin/agent-tokens');
+    agentTokensCache = Array.isArray(res.tokens) ? res.tokens : [];
+    renderAgentTokens();
+  } catch (err) {
+    if (box) box.innerHTML = '';
+    setMemberMsg('adminAgentsMsg', err && err.message ? err.message : 'Erreur lors du chargement des jetons.', true);
+  }
+}
+
+function formatShortDate(iso) {
+  if (!iso) return 'jamais utilisé';
+  try {
+    return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  } catch (_) {
+    return iso;
+  }
+}
+
+function renderAgentTokens() {
+  const box = $('adminAgentsList'); if (!box) return;
+  if (!agentTokensCache.length) {
+    box.innerHTML = '<div class="sub">Aucun jeton actif. Crée un jeton pour Lia, Cyrius, Marcy ou Scilly.</div>';
+    return;
+  }
+  box.innerHTML = agentTokensCache.map((t) => {
+    const scopeLabel = t.scope === 'event'
+      ? `Événement : ${((DATA.events || []).find((e) => e.id === t.eventId) || {}).name || t.eventId || ''}`
+      : 'Accès complet';
+    return `<div class="member-row"><div class="member-info"><div class="member-name">${esc(t.label)} <span class="member-badge">${esc(t.scope === 'event' ? 'événement' : 'complet')}</span></div><div class="member-email">${esc(t.ownerEmail)} · ${esc(t.tokenPrefix)}… · ${esc(formatShortDate(t.lastUsedAtIso))}</div>${t.scope === 'event' ? `<div class="member-email">${esc(scopeLabel)}</div>` : ''}</div><button type="button" class="member-del" title="Révoquer ce jeton" aria-label="Révoquer ${esc(t.label)}" onclick="revokeAgentToken('${jsStr(t.id)}','${jsStr(t.label)}')">✕</button></div>`;
+  }).join('');
+}
+
+async function createAgentToken() {
+  const labelInp = $('agentNewLabel');
+  const label = labelInp.value.trim();
+  if (!label) { setMemberMsg('adminAgentsMsg', 'Nom de l’agent manquant.', true); labelInp.focus(); return; }
+  const ownerEmail = $('agentNewOwner').value;
+  const rawScope = $('agentNewScope').value || 'full';
+  const isEvent = rawScope.startsWith('event:');
+  const body = {
+    label,
+    authorName: label,
+    ownerEmail,
+    scope: isEvent ? 'event' : 'full',
+    eventId: isEvent ? rawScope.slice(6) : undefined,
+  };
+  setMemberMsg('adminAgentsMsg', 'Création du jeton…', false);
+  try {
+    const res = await authFetch('/api/admin/agent-tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    lastCreatedAgentBundle = res;
+    $('agentTokenValue').value = res.token;
+    $('agentTokenReveal').style.display = 'block';
+    labelInp.value = '';
+    agentTokensCache.push(res.meta);
+    renderAgentTokens();
+    setMemberMsg('adminAgentsMsg', `Jeton créé pour « ${label} ». Copie-le maintenant.`, false);
+  } catch (err) {
+    setMemberMsg('adminAgentsMsg', err && err.message ? err.message : 'Erreur lors de la création.', true);
+  }
+}
+
+async function revokeAgentToken(id, label) {
+  if (!window.confirm(`Révoquer immédiatement le jeton de « ${label} » ?`)) return;
+  setMemberMsg('adminAgentsMsg', 'Révocation…', false);
+  try {
+    await authFetch(`/api/admin/agent-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    agentTokensCache = agentTokensCache.filter((t) => t.id !== id);
+    renderAgentTokens();
+    setMemberMsg('adminAgentsMsg', `Jeton « ${label} » révoqué.`, false);
+  } catch (err) {
+    setMemberMsg('adminAgentsMsg', err && err.message ? err.message : 'Erreur lors de la révocation.', true);
+  }
+}
+
+function copyTextFallback(text, okMsg) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => setMemberMsg('adminAgentsMsg', okMsg, false),
+      () => {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        setMemberMsg('adminAgentsMsg', okMsg, false);
+      }
+    );
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    setMemberMsg('adminAgentsMsg', okMsg, false);
+  }
+}
+
+function copyAgentToken() {
+  if (!lastCreatedAgentBundle || !lastCreatedAgentBundle.token) return;
+  copyTextFallback(lastCreatedAgentBundle.token, 'Jeton copié !');
+}
+
+function copyAgentGuide() {
+  if (!lastCreatedAgentBundle) return;
+  const b = lastCreatedAgentBundle;
+  const scopeText = b.meta.scope === 'event' ? `événement uniquement (${b.meta.eventId})` : 'accès complet (courses, recettes, récap, événements)';
+  const text = [
+    `Configuration Courses — Famille Bueno pour l’agent « ${b.meta.label} » (${b.meta.ownerEmail})`,
+    `Portée : ${scopeText}`,
+    ``,
+    `Jeton Bearer (à garder secret) :`,
+    b.token,
+    ``,
+    `Option 1 — Serveur MCP distant (Streamable HTTP) :`,
+    `URL : ${b.mcpUrl}`,
+    `En-tête : Authorization: Bearer ${b.token}`,
+    ``,
+    `Option 2 — API REST JSON (Gemini / Meta Muse / Raccourcis) :`,
+    `Base URL : ${b.restBaseUrl}`,
+    `Schéma OpenAPI 3.1 : ${b.openApiUrl}`,
+    `En-tête : Authorization: Bearer ${b.token}`,
+    ``,
+    `Exemples rapides :`,
+    `- GET ${b.restBaseUrl}/me`,
+    `- GET ${b.restBaseUrl}/courses?aAcheter=true`,
+    `- POST ${b.restBaseUrl}/courses/bulk  {"items":[{"article":"Lait demi-écrémé","nb":2,"mode":"add"}]}`,
+    `- GET ${b.restBaseUrl}/recap`,
+  ].join('\n');
+  copyTextFallback(text, 'Configuration complète copiée !');
+}
+
+// ---------- Per-Event Access Modal (Family & Admin) ----------
+function openEventAccess() {
+  const e = curEvent(); if (!e) { msg('Crée d’abord un événement'); return; }
+  $('eventAccessSub').textContent = `Personnes autorisées pour « ${e.name} » : elles peuvent se connecter avec Google pour voir et modifier uniquement cet événement.`;
+  $('eventNewMemberEmail').value = '';
+  $('eventNewMemberName').value = '';
+  setMemberMsg('eventMembersMsg', '', false);
+  renderEventAccess();
+  $('eventAccessOverlay').style.display = 'flex';
+}
+function closeEventAccess() { $('eventAccessOverlay').style.display = 'none'; }
+function renderEventAccess() {
+  const box = $('eventMembersList'); if (!box) return;
+  const e = curEvent();
+  if (!e) { box.innerHTML = ''; return; }
+  const emails = Array.isArray(e.invitedEmails) ? e.invitedEmails : [];
+  const names = e.invitedNames || {};
+  if (!emails.length) {
+    box.innerHTML = '<div class="sub">Aucune personne invitée par compte Google sur cet événement.</div>';
+    return;
+  }
+  box.innerHTML = emails.map((em) => {
+    const low = String(em).toLowerCase();
+    const label = names[low] || '';
+    return `<div class="member-row"><div class="member-info">${label ? `<div class="member-name">${esc(label)}</div>` : ''}<div class="member-email">${esc(low)}</div></div><button type="button" class="member-del" title="Retirer de l’événement" aria-label="Retirer ${esc(low)}" onclick="removeEventMember('${jsStr(low)}')">✕</button></div>`;
+  }).join('');
+}
+async function addEventMember() {
+  const e = curEvent(); if (!e) return;
+  const emailInp = $('eventNewMemberEmail');
+  const nameInp = $('eventNewMemberName');
+  const email = emailInp.value.trim().toLowerCase();
+  const name = nameInp.value.trim();
+  if (!email) { setMemberMsg('eventMembersMsg', 'Adresse e-mail manquante.', true); emailInp.focus(); return; }
+  setMemberMsg('eventMembersMsg', 'Ajout en cours…', false);
+  try {
+    const res = await authFetch(`/api/events/${encodeURIComponent(e.id)}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ email, name }),
+    });
+    e.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : e.invitedEmails;
+    e.invitedNames = res.invitedNames && typeof res.invitedNames === 'object' ? res.invitedNames : e.invitedNames;
+    emailInp.value = ''; nameInp.value = '';
+    renderEventAccess();
+    setMemberMsg('eventMembersMsg', `${email} ajouté à « ${e.name} ».`, false);
+  } catch (err) {
+    setMemberMsg('eventMembersMsg', err && err.message ? err.message : 'Erreur lors de l’ajout.', true);
+  }
+}
+async function removeEventMember(email) {
+  const e = curEvent(); if (!e) return;
+  if (!window.confirm(`Retirer « ${email} » de l’événement « ${e.name} » ?`)) return;
+  setMemberMsg('eventMembersMsg', 'Suppression en cours…', false);
+  try {
+    const res = await authFetch(`/api/events/${encodeURIComponent(e.id)}/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
+    e.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : e.invitedEmails;
+    e.invitedNames = res.invitedNames && typeof res.invitedNames === 'object' ? res.invitedNames : e.invitedNames;
+    renderEventAccess();
+    setMemberMsg('eventMembersMsg', `${email} retiré de cet événement.`, false);
+  } catch (err) {
+    setMemberMsg('eventMembersMsg', err && err.message ? err.message : 'Erreur lors de la suppression.', true);
+  }
+}
+function closeAdmin() { $('adminOverlay').style.display = 'none'; }
+function cancelAdmin() { adminDraft = adminBase(); adminConfirm = false; renderAdmin(); closeAdmin(); }
+function adminUsage(kind, name) {
+  const t = name.toLowerCase(); let n = 0;
+  if (kind === 'theme') {
+    DATA.courses.forEach((c) => { if (c.theme.trim().toLowerCase() === t) n++; });
+    DATA.eventItems.forEach((it) => { if (it.rayon.trim().toLowerCase() === t) n++; });
+    DATA.recetteIngs.forEach((i) => { if (i.rayon.trim().toLowerCase() === t) n++; });
+  } else {
+    DATA.eventItems.forEach((it) => { if (it.repas.trim().toLowerCase() === t) n++; });
+  }
+  return n;
+}
+function adminChips(kind, list, essential) {
+  return list.map((c, i) => {
+    const icon = kind === 'theme' ? (RAYON_ICONS[c.n] || '🛒') : (MEAL_ICONS[c.n] || '📦');
+    const action = c.n === essential
+      ? '<span class="essential">indispensable</span>'
+      : `<button title="${c.st === 'del' ? 'Restaurer' : 'Supprimer'}" onclick="toggleAdminItem('${kind}',${i})">${c.st === 'del' ? '↩' : '✕'}</button>`;
+    const badge = c.st === 'new' ? '<span class="newbadge">nouveau</span>' : '';
+    return `<span class="adminchip ${c.st}"><span class="adminname">${esc(icon + ' ' + c.n)}</span>${badge}${action}</span>`;
+  }).join('');
+}
+function adminMods() { return adminDraft ? adminDraft.themes.concat(adminDraft.eventCats).filter((c) => c.st).length : 0; }
+function renderAdmin() {
+  if (!adminDraft) adminDraft = adminBase();
+  $('adminThemes').innerHTML = adminChips('theme', adminDraft.themes, 'Autre');
+  $('adminEventCats').innerHTML = adminChips('eventCat', adminDraft.eventCats, 'À classer');
+  const mods = adminMods();
+  $('adminDirty').textContent = mods ? `${mods} modification(s) non enregistrée(s)` : '';
+  $('adminSave').disabled = !mods;
+  const warn = $('adminWarn');
+  if (adminConfirm) {
+    const lines = [];
+    adminDraft.themes.filter((c) => c.st === 'del').forEach((c) => lines.push(`« ${esc(c.n)} » est utilisé par ${adminUsage('theme', c.n)} article(s) : ils passeront en « Autre ».`));
+    adminDraft.eventCats.filter((c) => c.st === 'del').forEach((c) => lines.push(`« ${esc(c.n)} » est utilisé par ${adminUsage('eventCat', c.n)} article(s) : ils passeront en « À classer ».`));
+    warn.innerHTML = `<b>Confirmer les suppressions ?</b><br>${lines.join('<br>')}<br><button class="danger" onclick="confirmSaveAdmin()">Oui, enregistrer</button><button class="grey" onclick="cancelAdminConfirm()">Retour</button>`;
+    warn.className = 'adminwarn open';
+  } else { warn.className = 'adminwarn'; warn.innerHTML = ''; }
+}
+function cancelAdminConfirm() { adminConfirm = false; renderAdmin(); }
+function toggleAdminItem(kind, i) {
+  const arr = adminDraft[kind === 'theme' ? 'themes' : 'eventCats'];
+  const c = arr[i]; if (!c) return;
+  if (c.st === 'new') arr.splice(i, 1);
+  else c.st = c.st === 'del' ? '' : 'del';
+  adminConfirm = false; renderAdmin();
+}
+function addAdminItem(kind) {
+  const input = $(kind === 'theme' ? 'adminNewTheme' : 'adminNewEventCat');
+  const name = input.value.trim().replace(/\s+/g, ' ');
+  if (!name) { errorToast('Nom manquant'); input.focus(); return; }
+  if (name.length > 40) { errorToast('Nom trop long (40 caractères maximum)'); return; }
+  if (/['"\\<>]/.test(name)) { errorToast('Nom invalide : éviter les guillemets et les chevrons'); return; }
+  const list = adminDraft[kind === 'theme' ? 'themes' : 'eventCats'];
+  if (list.some((c) => c.n.toLowerCase() === name.toLowerCase())) { errorToast(`« ${name} » existe déjà`); return; }
+  if (kind === 'eventCat' && MEALS.includes(name)) { errorToast(`« ${name} » est déjà un repas`); return; }
+  if (kind === 'theme' && name.toLowerCase() === 'tous') { errorToast('« Tous » est réservé au filtre'); return; }
+  list.splice(list.length - 1, 0, { n: name, st: 'new' });
+  input.value = ''; adminConfirm = false; renderAdmin(); input.focus();
+}
+function saveAdmin() {
+  const dels = adminDraft.themes.concat(adminDraft.eventCats).some((c) => c.st === 'del');
+  if (dels && !adminConfirm) { adminConfirm = true; renderAdmin(); return; }
+  confirmSaveAdmin();
+}
+async function confirmSaveAdmin() {
+  const themes = adminDraft.themes.filter((c) => c.st !== 'del').map((c) => c.n);
+  const cats = adminDraft.eventCats.filter((c) => c.st !== 'del').map((c) => c.n);
+  const removedThemes = new Set(adminDraft.themes.filter((c) => c.st === 'del').map((c) => c.n.toLowerCase()));
+  const removedCats = new Set(adminDraft.eventCats.filter((c) => c.st === 'del').map((c) => c.n.toLowerCase()));
+  closeAdmin();
+  try {
+    const batch = writeBatch(db);
+    let reclassified = 0;
+    DATA.courses.forEach((c) => {
+      if (removedThemes.has(c.theme.trim().toLowerCase())) {
+        batch.update(doc(db, 'courses', c.id), { theme: 'Autre', updatedAt: serverTimestamp() });
+        reclassified++;
+      }
+    });
+    DATA.recetteIngs.forEach((ing) => {
+      if (removedThemes.has(ing.rayon.trim().toLowerCase())) {
+        batch.update(doc(db, 'recetteIngredients', ing.id), { rayon: 'Autre', updatedAt: serverTimestamp() });
+        reclassified++;
+      }
+    });
+    DATA.eventItems.forEach((it) => {
+      const upd = {};
+      if (removedThemes.has(it.rayon.trim().toLowerCase())) upd.rayon = 'Autre';
+      if (removedCats.has(it.repas.trim().toLowerCase())) { upd.repas = 'À classer'; upd.jour = ''; upd.partie = ''; }
+      if (Object.keys(upd).length) {
+        upd.updatedAt = serverTimestamp();
+        batch.update(doc(db, 'eventItems', it.id), upd);
+        reclassified++;
+      }
+    });
+    batch.update(doc(db, 'households', HOUSEHOLD_ID), { themes, eventCats: cats, updatedAt: serverTimestamp() });
+    await batch.commit();
+    msg(`Administration enregistrée${reclassified ? ` (${reclassified} article(s) reclassé(s))` : ''}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'households');
+    errorToast('Erreur d’enregistrement : ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+// Placeholder functions retained for compatibility with extracted HTML buttons
+function cancelEditCourse() {}
+function cancelEditRecette() {}
+function onVersionBannerTap() { window.location.reload(); }
+
+// Expose handlers globally for inline onclick attributes
+Object.assign(window, {
+  handleGoogleSignIn, signOutFamily, show, foldFilters, pickChip, updateSearchClear, clearSearch,
+  setNb, setPanier, addCourse, toggleRecette, addRecette,
+  editCourse, editRecette, saveEdit, closeEdit,
+  askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doDelete,
+  cancelEditCourse, cancelEditRecette,
+  openRecette, closeRecette, setPersons, stepIng, zeroIng, resyncIng,
+  openIngEdit, closeIngEdit, saveIngEdit,
+  recapIngClick, closeRecapPick, recapPickChoose,
+  recapQtyStep, recapQtyResync, recapQtyOpenRecette, closeRecapQty,
+  recapNbStep, closeRecapNb,
+  pickEvent, toggleEvMenu, evMenuDo, newEvent, openEventEdit, closeEventEdit, saveEventEdit,
+  dupEvent, closeDupEvent, confirmDupEvent, askDeleteEvent,
+  toggleSelectEvent, toggleEventSel, allEventSel, copyEventSel,
+  quickAddEventItem, toggleEventItem, setEventQty, editItemName, cancelItemName, saveItemName,
+  setCurPart, setEditPart, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
+  pickDay, pickMeal, openPart, closePart, savePart,
+  recapEvent, toggleRecap, setRecapAll,
+  openSwapMeal, closeSwapMeal, doSwapMeal,
+  recapTouchStart, recapTouchEnd, openMealActions, closeMealActions, mealActionsMove, mealActionsClear,
+  openMoveMeal, closeMoveMeal, doMoveMeal, openClearMeal, closeClearMeal, confirmClearMeal,
+  openFindItem, closeFindItem, onFindQuery, clearFindQuery, toggleFindSec, moveFoundItem,
+  printRecap, openExtractChoice, closeExtractChoice, extractChoiceText, extractChoicePdf,
+  extractEvent, printCourses, printMeal, copyExtract,
+  openShare, closeShare, doShare, copyGuestUrl, doRevokeShare,
+  toggleSelectCourses, toggleCourseSel, allCoursesSel, putInEvent,
+  openAdmin, closeAdmin, cancelAdmin, cancelAdminConfirm, toggleAdminItem, addAdminItem, saveAdmin, confirmSaveAdmin,
+  addFamilyMember, removeFamilyMember,
+  createAgentToken, revokeAgentToken, copyAgentToken, copyAgentGuide,
+  openEventAccess, closeEventAccess, addEventMember, removeEventMember,
+  onVersionBannerTap,
+});
+
+// Bootstrap auth state listener
+if (!normalizeLocalhostForAuth()) {
+  setAuthUi('loading');
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      startFamilySession(user);
+    } else {
+      cleanupListeners();
+      setAuthUi('signed-out');
+    }
+  });
+}

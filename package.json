@@ -1,0 +1,19 @@
+{
+  "name": "courses-buenos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Courses — Famille Bueno",
+  "main": "server.js",
+  "scripts": {
+    "build": "esbuild src/app.js --bundle --outfile=public/dist/app.bundle.js --format=esm --target=es2020 --minify",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "firebase": "^11.4.0"
+  }
+}
