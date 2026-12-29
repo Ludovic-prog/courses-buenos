@@ -29,8 +29,15 @@ restent inactifs tant que l'étape « Mise en service » ci-dessous n'a pas ét�
   (https://courses-buenos-preview-kgeen4rx5q-ew.a.run.app), `/api/health`
   répond 200 avec `seeded:false` (base de test) contre `seeded:true` en
   production — l'isolation est prouvée.
-- [ ] Domaine de l'aperçu ajouté aux domaines autorisés Firebase Auth.
-- [ ] Premier déploiement production automatique (au merge de la PR #92).
+- [x] Domaine de l'aperçu ajouté aux domaines autorisés Firebase Auth
+  (connexion Google vérifiée sur l'aperçu le 2026-12-29).
+- [x] Règles Firestore déployées sur la base de test
+  (`scripts/deployer-regles-test.sh`) — sans elles, le navigateur reçoit
+  `permission-denied`, affiché « accès révoqué » par l'application.
+  À relancer si `firestore.rules` évolue.
+- [x] Premier déploiement production automatique : merge de la PR #92 le
+  2026-12-29, workflow « Déploiement production » vert, `/api/health`
+  de production vérifié (200, `seeded:true`).
 
 ## Ce qui est en place
 
