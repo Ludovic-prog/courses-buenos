@@ -21,9 +21,18 @@
   var PARTS = ['Entrée', 'Plat', 'Dessert'];
   var PART_ICONS = { 'Entrée': '🥗', 'Plat': '🍽️', 'Dessert': '🍰' };
   var PART_SEG_IDS = { 'Entrée': 'sgEntree', 'Plat': 'sgPlat', 'Dessert': 'sgDessert' };
-  var curDay = '', curMeal = 'À classer', filtersOpen = true, curPart = 'Plat', editingPart = null, editItemPart = 'Plat';
+  var FILTERS_STORAGE_KEY = 'courses-buenos-invite-filters-open';
+  function loadFiltersOpen() {
+    try {
+      var saved = localStorage.getItem(FILTERS_STORAGE_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch (_) {}
+    return typeof window !== 'undefined' && window.innerWidth >= 640;
+  }
+  var curDay = '', curMeal = 'À classer', filtersOpen = loadFiltersOpen(), curPart = 'Plat', editingPart = null, editItemPart = 'Plat';
   var _recapOpen = {}, _swapFrom = null, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null, _findOpen = {};
-  var _syncTimer = null, _syncBusy = false, _seenIds = null, _newKeys = {};
+  var _syncTimer = null, _syncBusy = false, _seenIds = null, _newKeys = {}, _msgTimer = null;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -32,7 +41,35 @@
     });
   }
   function jsStr(s) { return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
-  function msg(t) { $('msg').textContent = t || ''; }
+  function hideMsg() {
+    if (_msgTimer) { clearTimeout(_msgTimer); _msgTimer = null; }
+    var el = $('msg');
+    if (el) el.classList.remove('show');
+  }
+  function msg(t, opts) {
+    var el = $('msg');
+    if (!el) return;
+    if (_msgTimer) { clearTimeout(_msgTimer); _msgTimer = null; }
+    if (!t) {
+      el.classList.remove('show');
+      el.innerHTML = '';
+      return;
+    }
+    var hasUndo = opts && typeof opts.onUndo === 'function';
+    el.innerHTML = '<span class="msg-text">' + esc(t) + '</span>' + (hasUndo ? '<button type="button" class="msg-undo">' + esc(opts.undoLabel || 'Annuler') + '</button>' : '');
+    if (hasUndo) {
+      var btn = el.querySelector('.msg-undo');
+      if (btn) {
+        btn.addEventListener('click', function () {
+          hideMsg();
+          opts.onUndo();
+        });
+      }
+    }
+    el.classList.add('show');
+    var duration = Number(opts && opts.duration) || (hasUndo ? 5000 : 3000);
+    _msgTimer = setTimeout(hideMsg, duration);
+  }
   function errorToast(t) { $('toastText').textContent = t; $('toast').style.display = 'block'; }
   function syncToast(t) {
     var el = $('syncToast'); el.textContent = t; el.style.display = 'block';
@@ -63,6 +100,8 @@
   }
 
   function init() {
+    var tb = $('toggleFilters');
+    if (tb) tb.style.display = 'none';
     $('prenom').value = localStorage.getItem('courses-buenos-prenom') || '';
     $('code').value = urlCode() || localStorage.getItem('courses-buenos-code') || '';
     if ($('prenom').value && $('code').value) enter();
@@ -106,6 +145,8 @@
     DATA = d;
     $('gate').style.display = 'none';
     $('main').style.display = '';
+    var tb = $('toggleFilters');
+    if (tb) tb.style.display = '';
     $('title').textContent = d.event.name;
     $('hello').textContent = 'Bonjour ' + PRENOM + ' ! Tu peux ajouter, cocher, ajuster et supprimer les articles de cette liste.';
     var qr = $('qRayon'), qrv = qr.value;
@@ -143,7 +184,11 @@
     }
   }
 
-  function foldFilters() { filtersOpen = !filtersOpen; render(); }
+  function foldFilters() {
+    filtersOpen = !filtersOpen;
+    try { localStorage.setItem(FILTERS_STORAGE_KEY, filtersOpen ? '1' : '0'); } catch (_) {}
+    render();
+  }
   function isCatMeal(m) { return EVENT_CATS.indexOf(m || curMeal) > -1; }
   function eventDays() {
     var e = DATA && DATA.event, out = [];
@@ -198,8 +243,8 @@
     $('printMealBtn').style.display = isCatMeal() ? 'none' : '';
     $('qName').placeholder = 'Ajouter dans ' + slotLabel(curDay, curMeal) + '…';
 
-    var q = ($('evSearch').value || '').trim().toLowerCase();
-    var visible = q ? DATA.items.filter(function (it) { return it.name.toLowerCase().indexOf(q) > -1; })
+    var q = findNorm($('evSearch').value);
+    var visible = q ? DATA.items.filter(function (it) { return findNorm(it.name).indexOf(q) > -1; })
       : DATA.items.filter(function (it) { return it.repas === curMeal && (isCatMeal() || it.jour === curDay); });
     var html = q ? '<div class="rayonhead">🔎 ' + visible.length + ' résultat(s) dans l\'événement</div>'
       : '<div class="rayonhead slothead"><span>' + (MEAL_ICONS[curMeal] || '📦') + ' ' + esc(slotLabel(curDay, curMeal)) + '</span>' +
@@ -279,13 +324,18 @@
     editItemPart = p;
     PARTS.forEach(function (x) { var b = $(PART_SEG_IDS[x]); if (b) b.className = x === p ? 'on' : ''; });
   }
+  function onEditSlotChange() {
+    var slot = ($('editSlot') && $('editSlot').value || '').split('|');
+    var repas = slot[1] || '';
+    var wrap = $('editPartWrap');
+    if (wrap) wrap.style.display = MEALS.indexOf(repas) > -1 ? '' : 'none';
+  }
   function openEdit(id) {
     var it = DATA.items.filter(function (x) { return x.id === id; })[0]; if (!it) return;
     editingId = id;
     $('editTitle').textContent = "Modifier l'article" + (it.ajoutePar ? ' - ajouté par ' + it.ajoutePar : '');
     $('editName').value = it.name;
     $('editComment').value = it.commentaire || '';
-    $('editPartWrap').style.display = MEALS.indexOf(it.repas) > -1 ? '' : 'none';
     setEditPart(it.partie || 'Plat');
     var themes = DATA.themes.slice();
     if (it.rayon && themes.indexOf(it.rayon) === -1) themes.push(it.rayon);
@@ -296,17 +346,20 @@
     var cur = (it.jour || '') + '|' + (it.repas || '');
     if (!opts.some(function (o) { return o.v === cur; })) opts.push({ v: cur, l: (it.repas || 'Sans catégorie') + (it.jour ? ' · ' + it.jour : '') });
     $('editSlot').innerHTML = opts.map(function (o) { return '<option value="' + esc(o.v) + '"' + (o.v === cur ? ' selected' : '') + '>' + esc(o.l) + '</option>'; }).join('');
+    onEditSlotChange();
     $('editOverlay').style.display = 'flex';
   }
   function closeEdit() { $('editOverlay').style.display = 'none'; editingId = null; }
   async function saveEdit() {
     var v = $('editName').value.trim(); if (!v) { msg('Nom de l’article manquant'); return; }
     var slot = ($('editSlot').value || '').split('|');
+    var repas = slot[1] || '';
+    var isMeal = MEALS.indexOf(repas) > -1;
     var id = editingId; closeEdit();
     try {
       var d = await api('PATCH', '/api/guest/items/' + encodeURIComponent(id), {
         code: CODE, prenom: PRENOM,
-        fields: { name: v, rayon: $('editRayon').value, jour: slot[0] || '', repas: slot[1] || '', partie: editItemPart, commentaire: $('editComment').value }
+        fields: { name: v, rayon: $('editRayon').value, jour: isMeal ? (slot[0] || '') : '', repas: repas, partie: isMeal ? editItemPart : '', commentaire: $('editComment').value }
       });
       onData(d, false);
     } catch (e) { errorToast(e.message); }
@@ -390,6 +443,7 @@
     $('recapBody').innerHTML = html || '<div class="sub">Liste vide.</div>';
   }
   function recap() { _recapOpen = {}; renderRecap(); $('recapOverlay').style.display = 'flex'; }
+  function closeRecap() { $('recapOverlay').style.display = 'none'; }
   function toggleRecap(key) { _recapOpen[key] = !_recapOpen[key]; renderRecap(); }
   function setRecapAll(v) { recapSections().forEach(function (sec) { sec.meals.forEach(function (m) { _recapOpen[m.key] = v; }); }); renderRecap(); }
   function mealSlotLabel(jour, repas) { var t = mealTitle(jour, repas); return fmtDay(jour).j + ' ' + fmtDay(jour).s + ' ' + MEAL_ICONS[repas] + ' ' + repas + (t ? ' — ' + t : ''); }
@@ -451,7 +505,7 @@
     } catch (e) { errorToast(e.message); }
   }
 
-  function findNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  function findNorm(s) { return String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe').replace(/æ/g, 'ae'); }
   function findSections() {
     var items = DATA.items, secs = [];
     var ac = items.filter(function (it) { return it.repas === 'À classer'; });
@@ -504,7 +558,8 @@
     var it = DATA.items.filter(function (x) { return x.id === id; })[0]; if (!it) return;
     try {
       var d = await api('PATCH', '/api/guest/items/' + encodeURIComponent(id), {
-        code: CODE, prenom: PRENOM, fields: { jour: isCatMeal() ? '' : curDay, repas: curMeal }
+        code: CODE, prenom: PRENOM,
+        fields: { jour: isCatMeal() ? '' : curDay, repas: curMeal, partie: isCatMeal() ? '' : (it.partie || curPart || 'Plat') }
       });
       $('findStatus').textContent = '✓ ' + it.name + ' déplacé dans ' + slotLabel(curDay, curMeal);
       onData(d, false);
@@ -554,6 +609,7 @@
     $('extractText').value = lines.join('\n');
     $('extractOverlay').style.display = 'flex';
   }
+  function closeExtract() { $('extractOverlay').style.display = 'none'; }
   function printCourses() {
     var e = DATA.event; if (!e) return;
     var html = '<h1>' + esc(e.name) + '</h1><div class="psub">Liste par rayon — articles restant à prendre</div>';
@@ -590,15 +646,46 @@
   }
   function onVersionBannerTap() { window.location.reload(); }
 
+  var OVERLAY_CLOSERS = {
+    confirmOverlay: closeConfirm,
+    partOverlay: closePart,
+    swapOverlay: closeSwapMeal,
+    clearMealOverlay: closeClearMeal,
+    mealActionsOverlay: closeMealActions,
+    moveOverlay: closeMoveMeal,
+    extractChoiceOverlay: closeExtractChoice,
+    findOverlay: closeFindItem,
+    editOverlay: closeEdit,
+    recapOverlay: closeRecap,
+    extractOverlay: closeExtract,
+  };
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var overlays = Array.prototype.slice.call(document.querySelectorAll('.overlay')).filter(function (el) { return el.style.display === 'flex'; });
+    if (!overlays.length) return;
+    var topEl = overlays[0];
+    var topZ = parseInt(getComputedStyle(topEl).zIndex, 10) || 0;
+    for (var i = 1; i < overlays.length; i++) {
+      var z = parseInt(getComputedStyle(overlays[i]).zIndex, 10) || 0;
+      if (z >= topZ) { topZ = z; topEl = overlays[i]; }
+    }
+    var closer = OVERLAY_CLOSERS[topEl.id];
+    if (closer) {
+      e.preventDefault();
+      closer();
+    }
+  });
+
   Object.assign(window, {
     enter: enter, foldFilters: foldFilters, pickDay: pickDay, pickMeal: pickMeal, setCurPart: setCurPart,
-    updateSearchClear: updateSearchClear, clearSearch: clearSearch,
+    updateSearchClear: updateSearchClear, clearSearch: clearSearch, render: render,
     quickAdd: quickAdd, toggleItem: toggleItem, setQty: setQty,
     editName: editName, cancelName: cancelName, saveName: saveName,
-    setEditPart: setEditPart, openEdit: openEdit, closeEdit: closeEdit, saveEdit: saveEdit,
+    setEditPart: setEditPart, onEditSlotChange: onEditSlotChange, openEdit: openEdit, closeEdit: closeEdit, saveEdit: saveEdit,
     askDelete: askDelete, closeConfirm: closeConfirm, doDelete: doDelete,
     openPart: openPart, closePart: closePart, savePart: savePart,
-    recap: recap, toggleRecap: toggleRecap, setRecapAll: setRecapAll,
+    recap: recap, closeRecap: closeRecap, toggleRecap: toggleRecap, setRecapAll: setRecapAll,
     openSwapMeal: openSwapMeal, closeSwapMeal: closeSwapMeal, doSwapMeal: doSwapMeal,
     recapTouchStart: recapTouchStart, recapTouchEnd: recapTouchEnd,
     openMealActions: openMealActions, closeMealActions: closeMealActions, mealActionsMove: mealActionsMove, mealActionsClear: mealActionsClear,
@@ -607,7 +694,7 @@
     openFindItem: openFindItem, closeFindItem: closeFindItem, onFindQuery: onFindQuery, clearFindQuery: clearFindQuery,
     toggleFindSec: toggleFindSec, moveFoundItem: moveFoundItem, fitFindOverlay_: fitFindOverlay_,
     printRecap: printRecap, openExtractChoice: openExtractChoice, closeExtractChoice: closeExtractChoice,
-    extractChoiceText: extractChoiceText, extractChoicePdf: extractChoicePdf, extract: extract,
+    extractChoiceText: extractChoiceText, extractChoicePdf: extractChoicePdf, extract: extract, closeExtract: closeExtract,
     printCourses: printCourses, printMeal: printMeal, copyExtract: copyExtract, onVersionBannerTap: onVersionBannerTap,
   });
 

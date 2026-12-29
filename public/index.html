@@ -45,9 +45,8 @@
       <div class="group"><div class="flabel">Panier</div><div class="chips" id="chipsPanier"></div></div>
       <div class="group"><div class="flabel">Fréquence</div><div class="chips" id="chipsFreq"></div></div>
     </div>
-    <div class="searchwrap"><span class="searchfield"><input id="fSearch" placeholder="Rechercher un article…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('fSearch')">✕</button></span><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button></div>
   </div>
-  <div id="filterSummary"></div>
+  <div class="searchwrap"><span class="searchfield"><input id="fSearch" placeholder="Rechercher un article…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('fSearch')">✕</button></span><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button></div>
 </div>
 
 <div id="viewRecettes" style="display:none">
@@ -55,17 +54,17 @@
     <div class="flabel">Catégorie</div><div class="chips" id="chipsCat"></div>
     <div class="trio">
       <div class="group"><div class="flabel">À acheter</div><div class="chips" id="chipsRAcheter"></div></div>
-      <div class="group"><div class="flabel">Statut</div><div class="chips" id="chipsStatut"></div></div>
     </div>
-    <div class="searchwrap"><span class="searchfield"><input id="rSearch" placeholder="Rechercher une recette…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('rSearch')">✕</button></span></div>
   </div>
+  <div class="searchwrap"><span class="searchfield"><input id="rSearch" placeholder="Rechercher une recette…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('rSearch')">✕</button></span></div>
 </div>
+<div id="filterSummary"></div>
 <div id="viewEvents" style="display:none">
+  <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="chips" id="chipsEvents"></div><div id="eventSummary" class="eventsummary-inline" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
   <div id="eventTop">
-  <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="chips" id="chipsEvents"></div><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
-  <div class="chips" id="chipsDays" style="padding-top:6px"></div>
-  <div class="chips" id="chipsMeals"></div></div>
-  <div id="eventSummary" style="display:none;padding:8px 12px 10px;font-size:14px;color:#28511f;font-weight:700"></div>
+    <div class="chips" id="chipsDays" style="padding-top:4px"></div>
+    <div class="chips" id="chipsMeals"></div>
+  </div>
 </div>
 </div>
 
@@ -90,7 +89,7 @@
       <label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="nNb" type="number" min="0" value="1" style="margin-top:4px"></label>
       <input id="nNotes" class="wide" placeholder="Notes">
     </div>
-    <button id="courseSubmit" onclick="addCourse()">Ajouter l’article</button><button id="courseCancel" style="display:none;background:#8a9a8a" onclick="cancelEditCourse()">Annuler la modification</button>
+    <button id="courseSubmit" onclick="addCourse()">Ajouter l’article</button>
   </div>
 </div>
 
@@ -107,13 +106,12 @@
       <textarea id="nrEtapes" class="wide" rows="3" placeholder="Étapes"></textarea>
       <label><input type="checkbox" id="nrAcheter" style="width:auto"> À acheter</label>
     </div>
-    <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button><button id="recetteCancel" style="display:none;background:#8a9a8a" onclick="cancelEditRecette()">Annuler la modification</button>
+    <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button>
   </div>
 </div>
 <div id="viewRecetteDetail" style="display:none"></div>
 <div id="viewRecapBody" style="display:none"><div id="listRecap"></div></div>
 <div id="viewEventsBody" style="display:none">
-  <div id="eventActions">
   <div class="bar" id="copyEventBar">
     <button class="ghost" onclick="allEventSel(true)">Tout</button>
     <button class="ghost" onclick="allEventSel(false)">Rien</button>
@@ -122,7 +120,6 @@
     <button onclick="copyEventSel()">Copier</button>
   </div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
-  </div>
   <div class="quick">
     <input id="qEventName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAddEventItem()">
     <select id="qEventRayon"></select>
@@ -133,25 +130,17 @@
   <button class="extractbtn" onclick="openExtractChoice()">Extraire les courses</button>
   <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
 </div>
-<div id="msg"></div>
-<div class="overlay" id="editOverlay"><div class="sheet">
+<div class="overlay" id="editOverlay" onclick="if(event.target===this)closeEdit()"><div class="sheet">
   <h2 id="editTitle">Modifier</h2>
   <div class="grid" id="editFields"></div>
   <button onclick="saveEdit()">Enregistrer les modifications</button>
   <button class="grey" onclick="closeEdit()">Annuler</button>
 </div></div>
-<div class="overlay" id="confirmOverlay"><div class="sheet">
+<div class="overlay" id="confirmOverlay" style="z-index:65" onclick="if(event.target===this)closeConfirm()"><div class="sheet">
   <h2 id="confirmTitle">Supprimer ?</h2>
   <div id="confirmText"></div>
-  <button class="danger" onclick="doDelete()">Supprimer</button>
+  <button class="danger" id="confirmActionBtn" onclick="doDelete()">Supprimer</button>
   <button class="grey" onclick="closeConfirm()">Annuler</button>
-</div></div>
-<div class="overlay" id="ingredientNbOverlay" style="z-index:60" onclick="if(event.target===this)closeIngredientNb()"><div class="sheet">
-  <h2 id="ingredientNbTitle">Ingrédient</h2>
-  <div class="sub" id="ingredientNbSub"></div>
-  <div class="flabel" style="padding-left:0">Quantité à acheter, Nb</div>
-  <div class="ingstepper"><button type="button" id="ingredientNbMinus" aria-label="Diminuer" onclick="changeIngredientNb(-1)">−</button><span class="nb" id="ingredientNbValue">0</span><button type="button" id="ingredientNbPlus" aria-label="Augmenter" onclick="changeIngredientNb(1)">＋</button><span class="hint" id="ingredientNbHint"></span></div>
-  <div class="ingactions"><button type="button" class="grey" onclick="closeIngredientNb()">Annuler</button><button type="button" onclick="saveIngredientNb()">Enregistrer</button></div>
 </div></div>
 <div class="overlay" id="ingEditOverlay" style="z-index:60" onclick="if(event.target===this)closeIngEdit()"><div class="sheet">
   <h2 id="ingEditTitle">Nouvel ingrédient</h2>
@@ -194,14 +183,14 @@
   <button onclick="confirmDupEvent()">Dupliquer</button>
   <button class="grey" onclick="closeDupEvent()">Annuler</button>
 </div></div>
-<div class="overlay" id="editItemOverlay"><div class="sheet">
+<div class="overlay" id="editItemOverlay" onclick="if(event.target===this)closeEditItem()"><div class="sheet">
   <h2 id="editItemTitle">Modifier l'article</h2>
   <div class="flabel" style="padding-left:0">Nom</div>
   <input id="editItemName">
   <div class="flabel" style="padding-left:0">Rayon</div>
   <select id="editItemRayon"></select>
   <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
-  <select id="editItemSlot"></select>
+  <select id="editItemSlot" onchange="onEditItemSlotChange()"></select>
   <div id="editItemPartWrap">
     <div class="flabel" style="padding-left:0">Partie du repas</div>
     <div class="seg">
@@ -236,7 +225,7 @@
   <button onclick="saveEventEdit()">Enregistrer</button>
   <button class="grey" onclick="closeEventEdit()">Annuler</button>
 </div></div>
-<div class="overlay" id="shareOverlay"><div class="sheet">
+<div class="overlay" id="shareOverlay" onclick="if(event.target===this)closeShare()"><div class="sheet">
   <h2>Partager l'événement</h2>
   <div id="shareInfo"></div>
   <div id="shareResult"></div>
@@ -244,9 +233,9 @@
   <button class="danger" id="revokeShareBtn" onclick="doRevokeShare()">Révoquer le partage</button>
   <button class="grey" onclick="closeShare()">Fermer</button>
 </div></div>
-<div class="overlay" id="recapOverlay"><div class="sheet">
+<div class="overlay" id="recapOverlay" onclick="if(event.target===this)closeRecap()"><div class="sheet">
   <h2>Récap/orga des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
-  <button class="grey" onclick="document.getElementById('recapOverlay').style.display='none'">Fermer</button>
+  <button class="grey" onclick="closeRecap()">Fermer</button>
 </div></div>
 <div class="overlay" id="swapOverlay" style="z-index:60" onclick="if(event.target===this)closeSwapMeal()"><div class="sheet">
   <h2 id="swapTitle">Échanger ce menu</h2>
@@ -371,13 +360,14 @@
   <div id="eventMembersMsg" class="member-msg"></div>
   <button class="grey" onclick="closeEventAccess()">Fermer</button>
 </div></div>
-<div class="overlay" id="extractOverlay"><div class="sheet">
+<div class="overlay" id="extractOverlay" onclick="if(event.target===this)closeExtract()"><div class="sheet">
   <h2>Liste par rayon</h2>
   <textarea id="extractText" rows="14" readonly></textarea>
   <button onclick="copyExtract()">Copier la liste</button>
-  <button class="grey" onclick="document.getElementById('extractOverlay').style.display='none'">Fermer</button>
+  <button class="grey" onclick="closeExtract()">Fermer</button>
 </div></div>
 </div>
+<div id="msg" role="status" aria-live="polite"></div>
 <div id="printArea"></div>
 <script type="module" src="/dist/app.bundle.js"></script>
 <script>

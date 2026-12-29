@@ -32,7 +32,7 @@
   <div class="flabel">Jour</div><div class="chipsrow" id="chipsDays"></div>
   <div class="flabel">Repas ou catégorie</div><div class="chipsrow" id="chipsMeals"></div>
   </div>
-  <div class="eventsummary" id="eventSummary" style="display:none"></div>
+  <div class="eventsummary" id="eventSummary" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div class="quick">
     <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
@@ -44,16 +44,16 @@
   <button class="extractbtn" onclick="openExtractChoice()">Extraire les courses</button>
   <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
 </div>
-<div id="msg"></div>
+<div id="msg" role="status" aria-live="polite"></div>
 
-<div class="overlay" id="editOverlay"><div class="sheet">
+<div class="overlay" id="editOverlay" onclick="if(event.target===this)closeEdit()"><div class="sheet">
   <h2 id="editTitle">Modifier l'article</h2>
   <div class="flabel" style="padding-left:0">Nom</div>
   <input id="editName">
   <div class="flabel" style="padding-left:0">Rayon</div>
   <select id="editRayon"></select>
   <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
-  <select id="editSlot"></select>
+  <select id="editSlot" onchange="onEditSlotChange()"></select>
   <div id="editPartWrap">
     <div class="flabel" style="padding-left:0">Partie du repas</div>
     <div class="seg">
@@ -77,15 +77,15 @@
   <button onclick="savePart()">Enregistrer</button>
   <button class="grey" onclick="closePart()">Annuler</button>
 </div></div>
-<div class="overlay" id="confirmOverlay"><div class="sheet">
+<div class="overlay" id="confirmOverlay" style="z-index:65" onclick="if(event.target===this)closeConfirm()"><div class="sheet">
   <h2>Supprimer cet article ?</h2>
   <div id="confirmText"></div>
   <button class="danger" onclick="doDelete()">Supprimer</button>
   <button class="grey" onclick="closeConfirm()">Annuler</button>
 </div></div>
-<div class="overlay" id="recapOverlay"><div class="sheet">
+<div class="overlay" id="recapOverlay" onclick="if(event.target===this)closeRecap()"><div class="sheet">
   <h2>Récap/orga des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
-  <button class="grey" onclick="document.getElementById('recapOverlay').style.display='none'">Fermer</button>
+  <button class="grey" onclick="closeRecap()">Fermer</button>
 </div></div>
 <div class="overlay" id="swapOverlay" style="z-index:60" onclick="if(event.target===this)closeSwapMeal()"><div class="sheet">
   <h2 id="swapTitle">Échanger ce menu</h2>
@@ -124,11 +124,11 @@
   <div class="findbox"><span>🔍</span><input id="findQuery" placeholder="Chercher un article…" oninput="onFindQuery()" onfocus="setTimeout(fitFindOverlay_,300)"><button class="findclear" id="findClear" title="Effacer la recherche" onclick="clearFindQuery()">✕</button></div>
   <div id="findList"></div>
 </div></div>
-<div class="overlay" id="extractOverlay"><div class="sheet">
+<div class="overlay" id="extractOverlay" onclick="if(event.target===this)closeExtract()"><div class="sheet">
   <h2>Liste par rayon</h2>
   <textarea id="extractText" rows="14" readonly></textarea>
   <button onclick="copyExtract()">Copier la liste</button>
-  <button class="grey" onclick="document.getElementById('extractOverlay').style.display='none'">Fermer</button>
+  <button class="grey" onclick="closeExtract()">Fermer</button>
 </div></div>
 <div id="printArea"></div>
 <script src="/invite.js"></script>
