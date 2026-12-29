@@ -78,39 +78,18 @@
   </div>
   <div class="count" id="countCourses"></div>
   <div id="listCourses"></div>
-  <div class="add">
-    <h2 id="courseFormTitle">Nouvel article</h2>
-    <div class="grid">
-      <input id="nArticle" class="wide" placeholder="Article *">
-      <input id="nQuantite" placeholder="Quantité">
-      <select id="nTheme"></select>
-      <select id="nFreq"><option>Non définie</option><option>Récurrent</option><option>Rare</option></select>
-      <select id="nPanier"><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select>
-      <label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="nNb" type="number" min="0" value="1" style="margin-top:4px"></label>
-      <input id="nNotes" class="wide" placeholder="Notes">
-    </div>
-    <button id="courseSubmit" onclick="addCourse()">Ajouter l’article</button>
-  </div>
 </div>
 
-<div id="viewRecettesBody" style="display:none"><div class="count" id="countRecettes"></div>
+<div id="viewRecettesBody" style="display:none">
+  <div class="count" id="countRecettes"></div>
   <div id="listRecettes"></div>
-  <div class="add" id="recetteAddForm">
-    <h2 id="recetteFormTitle">Nouvelle recette</h2>
-    <div class="grid">
-      <input id="nrNom" class="wide" placeholder="Recette *">
-      <select id="nrCat"><option>Apéro</option><option>Entrée</option><option selected>Plat</option><option>Dessert</option><option>Boisson</option></select>
-      <input id="nrPortions" type="number" min="1" placeholder="Personnes">
-      <input id="nrJour" type="date">
-      <input id="nrOccasion" placeholder="Occasion">
-      <textarea id="nrEtapes" class="wide" rows="3" placeholder="Étapes"></textarea>
-      <label><input type="checkbox" id="nrAcheter" style="width:auto"> À acheter</label>
-    </div>
-    <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button>
-  </div>
 </div>
 <div id="viewRecetteDetail" style="display:none"></div>
-<div id="viewRecapBody" style="display:none"><div id="listRecap"></div></div>
+<div id="viewRecapBody" style="display:none">
+  <div id="recapToolbar" class="recap-toolbar"></div>
+  <div id="listRecap"></div>
+  <div id="recapFinishBar" class="recap-finish-bar" style="display:none"></div>
+</div>
 <div id="viewEventsBody" style="display:none">
   <div class="bar" id="copyEventBar">
     <button class="ghost" onclick="allEventSel(true)">Tout</button>
@@ -361,11 +340,40 @@
   <button class="grey" onclick="closeEventAccess()">Fermer</button>
 </div></div>
 <div class="overlay" id="extractOverlay" onclick="if(event.target===this)closeExtract()"><div class="sheet">
-  <h2>Liste par rayon</h2>
+  <h2 id="extractTitle">Liste par rayon</h2>
   <textarea id="extractText" rows="14" readonly></textarea>
   <button onclick="copyExtract()">Copier la liste</button>
   <button class="grey" onclick="closeExtract()">Fermer</button>
 </div></div>
+<div class="overlay" id="addCourseOverlay" onclick="if(event.target===this)closeAddCourse()"><div class="sheet">
+  <h2 id="courseFormTitle">Nouvel article</h2>
+  <div class="grid">
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Article *<input id="nArticle" placeholder="Ex. Lait demi-écrémé" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Quantité<input id="nQuantite" placeholder="Ex. 1 L, 500 g…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Rayon<select id="nTheme" style="margin-top:4px"></select></label>
+    <label style="font-size:13px;color:#5a6b5a">Fréquence<select id="nFreq" style="margin-top:4px"><option>Non définie</option><option>Récurrent</option><option>Rare</option></select></label>
+    <label style="font-size:13px;color:#5a6b5a">Panier<select id="nPanier" style="margin-top:4px"><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select></label>
+    <label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="nNb" type="number" min="0" value="1" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Notes<input id="nNotes" placeholder="Marque, précision…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
+  </div>
+  <button id="courseSubmit" onclick="addCourse()">Ajouter l’article</button>
+  <button class="grey" onclick="closeAddCourse()">Annuler</button>
+</div></div>
+<div class="overlay" id="addRecetteOverlay" onclick="if(event.target===this)closeAddRecette()"><div class="sheet">
+  <h2 id="recetteFormTitle">Nouvelle recette</h2>
+  <div class="grid">
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Recette *<input id="nrNom" placeholder="Ex. Lasagnes bolognaise" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addRecette()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Catégorie<select id="nrCat" style="margin-top:4px"><option>Apéro</option><option>Entrée</option><option selected>Plat</option><option>Dessert</option><option>Boisson</option></select></label>
+    <label style="font-size:13px;color:#5a6b5a">Personnes<input id="nrPortions" type="number" min="1" placeholder="4" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addRecette()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="nrJour" type="date" style="margin-top:4px"></label>
+    <label style="font-size:13px;color:#5a6b5a">Occasion<input id="nrOccasion" placeholder="Ex. Dimanche midi" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addRecette()}"></label>
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="nrEtapes" rows="4" placeholder="Étapes de préparation…" style="margin-top:4px"></textarea></label>
+    <label class="wide" style="display:flex;align-items:center;gap:8px;font-size:15px;color:#1c2b1c;padding-top:4px"><input type="checkbox" id="nrAcheter" style="width:22px;height:22px"> À acheter (ajouter au récap)</label>
+  </div>
+  <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button>
+  <button class="grey" onclick="closeAddRecette()">Annuler</button>
+</div></div>
+<button id="fabAdd" class="fab" type="button" title="Ajouter" aria-label="Ajouter" onclick="onFabAdd()">＋</button>
 </div>
 <div id="msg" role="status" aria-live="polite"></div>
 <div id="printArea"></div>

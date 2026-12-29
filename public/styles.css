@@ -208,32 +208,78 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
   .recrow .rpers{color:#28511f;font-weight:800;white-space:nowrap}
   .recrow .rarrow{border:0;background:none;font-size:28px;color:#28511f;cursor:pointer;padding:2px 6px;line-height:1}
   .recrow input[type=checkbox]{width:24px;height:24px;flex:none}
-  .voletHead{display:flex;align-items:center;gap:8px;margin:6px 0 10px}
+  #viewRecetteDetail{padding:4px 12px 28px}
+  .voletHead{display:flex;align-items:center;gap:8px;margin:6px 0 8px}
   .voletHead .back{border:0;background:none;font-size:30px;color:#28511f;cursor:pointer;line-height:1;padding:2px 6px}
   .voletHead .vtitle{flex:1;font-size:18px;font-weight:800;min-width:0}
-  .voletHead input[type=checkbox]{width:24px;height:24px}
-  .persStepper{display:flex;align-items:center;gap:10px;margin:8px 0 12px;font-weight:800;color:#28511f}
+  .voletHead input[type=checkbox]{width:24px;height:24px;flex:none}
+  .recette-subbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+  .rmeta-list{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .rmeta-badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#28511f;background:#e5efe5;border-radius:999px;padding:4px 10px}
+  .wakelock-btn{flex:none;border:1px solid #b9cbb9;background:#fff;color:#28511f;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+  .wakelock-btn.on{background:#fff8e1;border-color:#e6a800;color:#6d4c00;box-shadow:0 1px 4px rgba(109,76,0,.15)}
+  .persStepper{display:flex;align-items:center;gap:10px;margin:4px 0 10px;font-weight:800;color:#28511f}
   .persStepper button{width:40px;height:40px;border-radius:50%;border:1px solid #b9cbb9;background:#fff;font-size:20px;font-weight:800;color:#28511f;cursor:pointer}
-  .ingline{display:flex;align-items:center;gap:8px;background:#fff;border-radius:12px;padding:9px 10px;margin-bottom:7px;box-shadow:0 1px 3px rgba(30,50,30,.08)}
+  .ingline{display:flex;flex-direction:column;gap:8px;background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 3px rgba(30,50,30,.08)}
+  .ing-row-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+  .ing-row-badges{display:flex;align-items:center;gap:4px;flex:none}
+  .ing-row-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:2px;border-top:1px solid #eef4ee}
   .ingline .iname{flex:1;min-width:0}
-  .ingline .iname .isub{font-size:12px;color:#5a6b5a}
-  .ingline .istep{display:flex;align-items:center;gap:5px}
-  .ingline .istep button{width:32px;height:32px;border-radius:50%;border:1px solid #b9cbb9;background:#fff;font-size:17px;font-weight:800;color:#28511f;cursor:pointer}
-  .ingline .iqty{font-weight:800;min-width:64px;text-align:center}
-  .ingtoprow{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
-  .newbtn{flex:none;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:15px;font-weight:700;padding:11px 16px;cursor:pointer;margin-top:8px}
+  .ingline .iname .inametxt{font-weight:700;font-size:15px;color:#1c2b1c;line-height:1.3}
+  .ingline .iname .isub{font-size:12px;color:#5a6b5a;margin-top:2px}
+  .ingline .istep{display:flex;align-items:center;gap:6px}
+  .ingline .istep button{width:36px;height:36px;border-radius:50%;border:1px solid #b9cbb9;background:#f7faf7;font-size:16px;font-weight:800;color:#28511f;cursor:pointer;padding:0;line-height:1}
+  .ingline .istep button.zero{font-size:14px;color:#5a6b5a;border-color:#d2ded2}
+  .ingline .iqty{font-weight:800;font-size:16px;color:#1c2b1c;min-width:74px;text-align:center}
+  .ing-delbtn{margin-left:auto;width:36px;height:36px;border:1px solid #e3b3b3;border-radius:9px;background:#fdeeee;font-size:16px;line-height:1;padding:0;cursor:pointer;flex:none}
+  .ingtoprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+  .newbtn{flex:none;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:15px;font-weight:700;padding:10px 15px;cursor:pointer}
   .ingline .iname.clickable{cursor:pointer}
   .ingchip{font-size:12px;font-weight:800;border-radius:999px;padding:3px 8px;white-space:nowrap}
   .ingchip.follow{background:#e8f5e9;color:#2e7d32}
   .ingchip.adj{background:#fff3e0;color:#e65100}
   .iconbtn{border:0;background:none;cursor:pointer;font-size:17px;padding:5px}
+  .recette-prep-card{margin-top:16px;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(30,50,30,.08)}
+  .recette-prep-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+  .recette-prep-head h3{margin:0;font-size:16px;color:#28511f}
+  .recette-prep-edit{border:1px solid #b9cbb9;background:#f4f7f4;color:#28511f;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:700;cursor:pointer}
+  .recette-prep-body{white-space:pre-line;font-size:15px;line-height:1.65;color:#1c2b1c}
+  .prep-add-btn{width:100%;border:1px dashed #9db89d;background:#f6faf6;color:#28511f;border-radius:10px;padding:11px 14px;font-size:14px;font-weight:700;cursor:pointer;text-align:center}
+  #viewRecapBody{padding-bottom:24px}
+  #viewRecapBody.has-finish-bar{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+  #listRecap{padding:0 12px}
+  .recap-toolbar{padding:8px 12px 6px}
+  .recap-toolbar .chips{padding:2px 0 6px}
+  .recap-meta-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px}
+  .recap-progress-wrap{flex:1;min-width:140px}
+  .recap-progress-label{font-size:13px;font-weight:700;color:#28511f;margin-bottom:4px}
+  .recap-progress-wrap .recetteprogress{margin:0}
+  .recap-tool-actions{display:flex;align-items:center;gap:6px;flex:none}
+  .recap-tool-btn{border:1px solid #b9cbb9;background:#fff;color:#28511f;border-radius:999px;padding:7px 11px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .recap-tool-btn.on{background:#28511f;border-color:#28511f;color:#fff}
   .recapRayon{font-weight:800;color:#28511f;margin:14px 4px 6px;font-size:15px}
-  .recapLine{display:flex;gap:8px;align-items:baseline;background:#fff;border-radius:12px;padding:9px 12px;margin-bottom:6px;box-shadow:0 1px 3px rgba(30,50,30,.08)}
-  .recapLine .rname{flex:1;min-width:0}
-  .recapLine .rprov{font-size:12px;color:#5a6b5a}
+  .recapLine{display:flex;gap:6px;align-items:center;background:#fff;border-radius:12px;padding:6px 12px 6px 4px;margin-bottom:6px;box-shadow:0 1px 3px rgba(30,50,30,.08);transition:opacity .15s ease,background .15s ease}
+  .recapLine .recap-check{flex:none;width:42px;height:42px;display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0}
+  .recapLine .recap-check input[type=checkbox]{width:22px;height:22px;margin:0;cursor:pointer;accent-color:#28511f}
+  .recapLine .rname{flex:1;min-width:0;padding:4px 0}
+  .recapLine .rname-text{font-weight:600;color:#1c2b1c}
+  .recapLine .rprov{font-size:12px;color:#5a6b5a;margin-top:2px}
   .recapLine .rqty{font-weight:800;white-space:nowrap}
   .recapLine.clickable{cursor:pointer}
   .recapLine .rchev{color:#5a6b5a;font-weight:700;align-self:center;flex:none}
+  .recapLine.taken{opacity:.54;background:#f3f7f3}
+  .recapLine.taken .rname-text,.recapLine.taken .rqty{text-decoration:line-through;color:#5a6b5a}
+  .recap-finish-bar{position:fixed;left:0;right:0;bottom:0;z-index:35;background:rgba(244,247,244,.96);backdrop-filter:blur(8px);border-top:1px solid #d5e2d5;box-shadow:0 -4px 16px rgba(0,0,0,.1);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+  .recap-finish-inner{max-width:560px;margin:0 auto;display:flex;gap:8px;align-items:center}
+  .recap-finish-btn{flex:1;border:0;border-radius:12px;background:#28511f;color:#fff;padding:13px 16px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 3px 10px rgba(40,81,31,.25)}
+  .recap-finish-clear{flex:none;width:46px;height:46px;border:1px solid #b9cbb9;border-radius:12px;background:#fff;color:#5a6b5a;font-size:19px;font-weight:700;cursor:pointer}
+  #viewCoursesBody,#viewRecettesBody{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+  .fab{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:30;width:56px;height:56px;border-radius:50%;border:0;background:#28511f;color:#fff;font-size:30px;font-weight:700;line-height:1;display:none;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(40,81,31,.35);cursor:pointer;transition:transform .12s ease,background .15s ease}
+  .fab:active{transform:scale(.94)}
+  .quick-create-wrap{margin:0 12px 10px}
+  .quick-create-btn{width:100%;border:1px dashed #28511f;background:#eef6ee;color:#28511f;border-radius:12px;padding:11px 14px;font-size:15px;font-weight:700;cursor:pointer;text-align:left;display:flex;align-items:center;gap:6px}
+  .quick-create-btn:active{background:#dfeedf}
+  #confirmText{white-space:pre-line;line-height:1.45;margin-bottom:4px}
   .sheet .recapPickBtn{text-align:left}
   .sheet .recapPickBtn .pq{display:block;font-size:13px;font-weight:400;opacity:.85}
   .recapQtyKv{display:flex;justify-content:space-between;gap:10px;padding:7px 2px;font-size:14px;border-bottom:1px solid #e3ece3}
