@@ -6,6 +6,15 @@
 # interdiction "gcloud services enable" ne valait que pour le Starter Tier.)
 
 PROJECT=reflected-processor-r3zd3
+
+echo "== 0) APIs nécessaires à l'authentification fédérée (WIF) =="
+# Sur ce projet issu du Starter Tier, plusieurs APIs sont désactivées par
+# défaut ; sans iamcredentials, le déploiement CI échoue au rafraîchissement
+# des jetons (constaté le 2026-12-29 sur le premier test d'aperçu).
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com \
+  cloudresourcemanager.googleapis.com --project="$PROJECT"
+echo ""
+
 NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
 BILLING=$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)' | sed 's|billingAccounts/||')
 SA=github-deployer@$PROJECT.iam.gserviceaccount.com
