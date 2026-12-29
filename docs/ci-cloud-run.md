@@ -147,3 +147,66 @@ pour que la connexion Google fonctionne sur l'aperçu. À ne faire qu'une fois.
 - La base de test n'est pas une copie de la production : pour tester une migration
   de données, l'alimenter à la main ou via l'API de l'aperçu.
 - `deploy.sh` reste utilisable en secours manuel, inchangé.
+
+## Annexe — Tout-en-un Cloud Shell (étapes 1 à 4 en un seul collage)
+
+Ouvrir [console.cloud.google.com](https://console.cloud.google.com), activer
+**Cloud Shell** (icône terminal en haut à droite), coller le bloc entier et
+appuyer sur Entrée. Il crée le budget d'alerte, la base de test, le compte de
+service et la fédération d'identité, puis affiche les deux valeurs à reporter
+dans les variables GitHub (étape 4 de la mise en service). Si une commande
+répond « already exists », c'est sans gravité : passer à la suite.
+
+```bash
+PROJECT=reflected-processor-r3zd3
+NUMBER=$(gcloud projects describe $PROJECT --format='value(projectNumber)')
+BILLING=$(gcloud billing projects describe $PROJECT --format='value(billingAccountName)' | sed 's|billingAccounts/||')
+echo "Projet $PROJECT (n° $NUMBER) — facturation : $BILLING"
+
+# 1) Budget d'alerte de 5 € sur ce projet
+gcloud billing budgets create --billing-account=$BILLING \
+  --display-name="Courses — alerte 5 €" \
+  --budget-amount=5 \
+  --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 \
+  --filter-projects=projects/$PROJECT
+
+# 2) Base Firestore de test (si refus : réessayer avec --edition=standard)
+gcloud firestore databases create --database=courses-buenos-test \
+  --location=europe-west1 --type=firestore-native --project=$PROJECT
+
+# 3) Compte de service de déploiement
+gcloud iam service-accounts create github-deployer \
+  --display-name="Déploiement GitHub Actions Courses" --project=$PROJECT
+SA=github-deployer@$PROJECT.iam.gserviceaccount.com
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member="serviceAccount:$SA" --role="roles/run.admin" --condition=None
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member="serviceAccount:$SA" --role="roles/storage.admin" --condition=None
+gcloud iam service-accounts add-iam-policy-binding \
+  $NUMBER-compute@developer.gserviceaccount.com \
+  --member="serviceAccount:$SA" --role="roles/iam.serviceAccountUser" --project=$PROJECT
+
+# 4) Workload Identity Federation (accès GitHub Actions, sans clé)
+gcloud iam workload-identity-pools create github \
+  --location=global --display-name="GitHub Actions" --project=$PROJECT
+gcloud iam workload-identity-pools providers create-oidc github-actions \
+  --workload-identity-pool=github --location=global \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
+  --attribute-condition="assertion.repository=='Ludovic-prog/courses-buenos'" \
+  --project=$PROJECT
+gcloud iam service-accounts add-iam-policy-binding $SA \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/Ludovic-prog/courses-buenos" \
+  --project=$PROJECT
+
+echo ""
+echo "=== Variables GitHub (Settings → Secrets and variables → Actions → Variables) ==="
+echo "WIF_PROVIDER        = projects/$NUMBER/locations/global/workloadIdentityPools/github/providers/github-actions"
+echo "WIF_SERVICE_ACCOUNT = $SA"
+```
+
+Après le premier déploiement d'aperçu, vérifier que les règles Firestore de la
+base de test sont bien celles du dépôt (`firestore.rules` s'applique par base) :
+l'aperçu lit Firestore depuis le navigateur, donc sans règles déployées sur
+`courses-buenos-test`, l'affichage restera vide même si l'API agents répond.
