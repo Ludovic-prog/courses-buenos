@@ -1,0 +1,74 @@
+name: CI Courses Bueno
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Syntaxe, build et hygiène
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Vérifier la syntaxe JS et Shell
+        run: |
+          node --check server.js
+          node --check agent-api.js
+          node --check public/invite.js
+          node --check public/sw.js
+          bash -n deploy.sh
+
+      - name: Vérifier les fichiers JSON
+        run: |
+          node -e "
+            const fs = require('fs');
+            for (const f of ['package.json', 'firebase-applet-config.json', 'firebase-blueprint.json', 'public/manifest.webmanifest']) {
+              JSON.parse(fs.readFileSync(f, 'utf8'));
+            }
+            console.log('JSON valide');
+          "
+
+      - name: Contrôles d'hygiène du dépôt public
+        run: |
+          if git ls-files --error-unmatch seed-data.json >/dev/null 2>&1; then
+            echo "ERREUR: seed-data.json ne doit pas être suivi par git."
+            exit 1
+          fi
+          if git ls-files '.env*' | grep -q .; then
+            echo "ERREUR: un fichier .env* est suivi par git."
+            exit 1
+          fi
+          if git grep -nE 'cb_[A-Za-z0-9_-]{20,}' -- ':!.github/workflows/ci.yml' >/dev/null 2>&1; then
+            echo "ERREUR: un jeton d'agent cb_... semble présent dans les fichiers suivis."
+            exit 1
+          fi
+
+      - name: Installer les dépendances et builder le frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          test -s public/dist/app.bundle.js
+
+      - name: Vérifier le packaging production Cloud Run (< 250 MiB)
+        run: |
+          rm -rf node_modules
+          bun install --production --frozen-lockfile
+          node -e "require('./agent-api.js'); require('express'); require('firebase-admin'); console.log('Modules production OK');"
+          SIZE_MB=$(du -sm node_modules public/dist | awk '{sum+=$1} END {print sum}')
+          echo "Taille node_modules + public/dist : ${SIZE_MB} MiB"
+          test "${SIZE_MB}" -lt 240
