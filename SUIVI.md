@@ -1,0 +1,112 @@
+# Suivi du projet — Courses — Famille Bueno
+
+Document de référence maintenu à jour pour conserver le contexte technique, l’état déployé, les règles du projet et l’historique des évolutions entre conversations.
+
+> **Dépôt public** : aucune donnée personnelle de courses, aucun secret `.env*` ni aucun jeton `cb_...` ne doit être stocké ici.
+
+---
+
+## 1. Vue d’ensemble & URLs actives
+
+| Élément | URL / Valeur |
+| --- | --- |
+| Application web (domaine principal) | https://courses-buenos.cloud.run |
+| URL Cloud Run de secours | https://courses-buenos-kgeen4rx5q-ew.a.run.app |
+| Page invité (accès par code) | https://courses-buenos.cloud.run/invite |
+| Passerelle Agents IA — API REST | `https://courses-buenos.cloud.run/api/agent` |
+| Passerelle Agents IA — OpenAPI 3.1 (public) | https://courses-buenos.cloud.run/api/agent/openapi.json |
+| Passerelle Agents IA — MCP distant (Streamable HTTP) | `POST https://courses-buenos.cloud.run/mcp` |
+| Santé serveur | `GET https://courses-buenos.cloud.run/api/health` |
+| Dépôt GitHub | `Ludovic-prog/courses-buenos` (public) |
+
+---
+
+## 2. Infrastructure Google Cloud & Firebase (Starter Tier)
+
+| Ressource | Valeur |
+| --- | --- |
+| Projet GCP / Firebase | `reflected-processor-r3zd3` (**Starter Tier gratuit**, sans facturation) |
+| Région canonique | `europe-west1` |
+| Service Cloud Run | `courses-buenos` (`nodejs22`, `--no-build --run-upload --max=1 --no-cpu-boost`) |
+| Révision Cloud Run active | `courses-buenos-00006-b6t` (100 % du trafic) |
+| Base Firestore Enterprise | `courses-buenos-db` (`--free-tier-limited`, `europe-west1`) |
+| Règles Firestore | `firestore.rules` (audit `4/5`, ruleset actif `7dbeeed3-0e70-4fe2-896c-fb7c2c7eb964`) + `firebase-blueprint.json` |
+| Authentification | Firebase Auth (Google Sign-In), domaines autorisés incluant `courses-buenos.cloud.run`, les URLs `.run.app` et `localhost` |
+| Firebase Web App | Config dans `firebase-applet-config.json` (`firestoreDatabaseId: "courses-buenos-db"`) |
+
+---
+
+## 3. Architecture du dépôt
+
+### Backend (Node.js 22 / Express / Firebase Admin)
+- `server.js` : serveur Express servant `public/`, démarrage (`ensureSeeded`, `ensureSchemaMigrated`), et routes :
+  - `/api/health`, `/api/me`
+  - `/api/admin/members` (`POST`, `DELETE`) — gestion admin des comptes autorisés en accès complet
+  - `/api/events/:eventId/members` (`POST`, `DELETE`) — invités Google autorisés sur un événement
+  - `/api/invited-events/*` — API dédiée aux invités Google en mode événement restreint
+  - `/api/events/:eventId/share` (`POST`, `DELETE`) et `/api/guest/*` — partage par code (`/invite`)
+  - Monte `agent-api.js` sur `/api/account/agent-tokens`, `/api/agent` et `/mcp`
+- `agent-api.js` : passerelle sécurisée pour les agents IA :
+  - `/api/account/agent-tokens` (`GET`, `POST`, `DELETE`) — chaque compte connecté gère uniquement ses propres jetons (`ownerEmail === req.callerEmail`), plafonds : **10 jetons actifs/compte**, **60 global**, stockage haché SHA-256 côté serveur dans `/agentTokens`
+  - `/api/agent/*` — API REST JSON (courses, bulk upsert avec déduplication sans accents, récap, recettes & ingrédients, événements & repas)
+  - `/api/agent/openapi.json` — schéma OpenAPI 3.1 public
+  - `POST /mcp` — serveur MCP distant stateless JSON-RPC 2.0
+
+### Frontend (ES Modules bundlés avec esbuild)
+- `src/app.js` & `src/firebase-client.js` → compilés vers `public/dist/app.bundle.js` (ignoré par git, inclus dans l’upload Cloud Run)
+- `public/index.html`, `public/styles.css`, `public/manifest.webmanifest`, `public/sw.js`
+- `public/invite.html`, `public/invite.js`, `public/invite.css` — page invité autonome (code de partage)
+- Modales clés :
+  - **👤 Mon compte** (`#accountOverlay`) : profil, déconnexion, **Mes jetons Agents IA** (génération & révocation personnelles), **Prompt prêt à fournir à une IA** (onglets **Meta Muse / API REST** et **Gemini / MCP** + **Copier config MCP JSON**, pré-rempli automatiquement avec le jeton tout juste créé et nettoyé à la fermeture)
+  - **⚙️ Administration** (`#adminOverlay`) : rayons/catégories partagés et **Personnes autorisées (accès complet)** (admin uniquement)
+  - **👥 Personnes autorisées** (`#eventAccessOverlay`) : accessible depuis le menu d’un événement (`☰`)
+
+### CI & Déploiement
+- `.github/workflows/ci.yml` : exécuté automatiquement sur chaque Pull Request et push sur `main` :
+  - Syntaxe Node 22 (`server.js`, `agent-api.js`, `public/invite.js`, `public/sw.js`) et Bash (`deploy.sh`)
+  - Validation JSON (`package.json`, `firebase-applet-config.json`, `firebase-blueprint.json`, `public/manifest.webmanifest`)
+  - Contrôles d’hygiène du dépôt public (absence de `seed-data.json`, `.env*`, jetons `cb_...`)
+  - Build frontend (`esbuild`), installation production (`bun install --production --frozen-lockfile`), test des `require()` serveur et contrôle de taille (`node_modules + public/dist` < 240 MiB, actuellement **~80 MiB**)
+- `deploy.sh` : déploiement Cloud Run Starter Tier en une commande (build, pruning production, `gcloud alpha run deploy` avec les drapeaux requis, vérification `Ready: True`).
+
+### Héritage conservé intact
+- `index.html`, `manifest.webmanifest`, `sw.js`, `apps-script/` : ancienne coquille GitHub Pages / Google Apps Script laissée intacte.
+
+---
+
+## 4. Contraintes & points d’attention
+
+- **Starter Tier gratuit** :
+  - Ne **jamais** exécuter `gcloud services enable`.
+  - Toujours déployer avec `--no-build --base-image=nodejs22 --run-upload --max=1 --no-cpu-boost` (via `./deploy.sh`).
+  - Pruner les `devDependencies` après `bun run build` pour rester sous la limite Cloud Run de **250 MiB** (`node_modules` de dev dépasse la limite).
+  - Le déploiement automatique au push sur `main` (GitHub Actions + WIF/IAM ou Cloud Build) n’est **pas** disponible sur Starter Tier : il nécessite la mise à niveau vers un projet GCP standard (facturation liée).
+- **Firestore** :
+  - Sur `agentTokens`, utiliser des requêtes mono-champ (`where('ownerEmail', '==', ...)` ou `where('tokenHash', '==', ...)`) et filtrer `active === true` en JavaScript pour ne dépendre d’aucun index composite.
+  - Tout changement de `firestore.rules` doit être audité indépendamment (score ≥ 4/5) avant déploiement.
+- **Sécurité & dépôt public** :
+  - Ne jamais commiter `seed-data.json`, `.env*`, ni aucun jeton `cb_...` (même en exemple long — toujours écrire `cb_...`).
+  - `.gcloudignore` exclut `/.github/`, `/deploy.sh`, `/src/`, `/apps-script/`, `/SUIVI.md`, `/AGENTS.md`, et les fichiers racine hérités.
+
+---
+
+## 5. Workflow GitHub obligatoire
+
+1. Créer une **Issue** GitHub (étiquette `enhancement`, `bug`, `documentation` ou `question`).
+2. Créer une **branche dédiée** depuis `main` (ex. `feat/<n>-<slug>`, `fix/<n>-<slug>`, `docs/<n>-<slug>`).
+3. Vérifier la syntaxe, le build, l’hygiène et (si applicable) les règles Firestore.
+4. Pousser la branche et ouvrir une **Pull Request** vers `main` (`Closes #<n>`).
+5. Attendre le passage au vert de la **CI GitHub Actions**, puis **merger** la PR dans `main` (suppression de la branche).
+6. Si le code applicatif a changé : déployer via `./deploy.sh` et vérifier les endpoints en ligne (`/api/health`, routes protégées `401`, marqueurs HTML). Si `firestore.rules` a changé : déployer après audit ≥ 4/5.
+7. **Mettre à jour ce fichier `SUIVI.md`** (révision Cloud Run, routes/contraintes, changelog).
+
+---
+
+## 6. Historique des évolutions
+
+| Date | Issue / PR | Résumé |
+| --- | --- | --- |
+| 2026-12-29 | `#83` / PR `#84` | Migration complète Cloud Run + Firestore Enterprise (`courses-buenos-db`), migration des données Google Sheet, gestion des accès (admin & par événement), passerelle Agents IA (REST, OpenAPI 3.1, MCP), règles Firestore auditées (`4/5`). |
+| 2026-12-29 | `#85` / PR `#86` | Mise en place de la CI GitHub Actions (`.github/workflows/ci.yml`) et du script de déploiement Starter Tier (`deploy.sh`). |
+| 2026-12-29 | `#87` / PR `#88` | Déplacement de la gestion des jetons IA dans **👤 Mon compte** (`/api/account/agent-tokens`, isolation par compte, requêtes mono-champ) avec prompt IA intégré (Meta Muse/REST & Gemini/MCP). Déployé sur `courses-buenos-00006-b6t`. |
+| 2026-12-29 | `#90` | Ajout de `SUIVI.md`, `AGENTS.md` (instructions auto-détectées) et mise à jour de `README.md` / `.gcloudignore`. |
