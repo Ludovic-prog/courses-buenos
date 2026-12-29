@@ -21,15 +21,16 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 
 ---
 
-## 2. Infrastructure Google Cloud & Firebase (Starter Tier)
+## 2. Infrastructure Google Cloud & Firebase
 
 | Ressource | Valeur |
 | --- | --- |
 | Projet GCP / Firebase | `reflected-processor-r3zd3` (**Blaze**, facturation activée le 2026-12-29) |
 | Région canonique | `europe-west1` |
 | Service Cloud Run | `courses-buenos` (`nodejs22`, `--no-build --run-upload --max=1 --no-cpu-boost`) |
-| Révision Cloud Run active | `courses-buenos-00006-b6t` (100 % du trafic) |
+| Révision Cloud Run active | `courses-buenos-00008-gjq` (100 % du trafic, déployée automatiquement au merge de la PR `#94`) |
 | Base Firestore Enterprise | `courses-buenos-db` (`--free-tier-limited`, `europe-west1`) |
+| Aperçu PR (CI/CD `#89`) | Service Cloud Run `courses-buenos-preview` + base Firestore `courses-buenos-test` (`europe-west1`), déployés par GitHub Actions à chaque PR |
 | Règles Firestore | `firestore.rules` (audit `4/5`, ruleset actif `7dbeeed3-0e70-4fe2-896c-fb7c2c7eb964`) + `firebase-blueprint.json` |
 | Authentification | Firebase Auth (Google Sign-In), domaines autorisés incluant `courses-buenos.cloud.run`, les URLs `.run.app` et `localhost` |
 | Firebase Web App | Config dans `firebase-applet-config.json` (`firestoreDatabaseId: "courses-buenos-db"`) |
@@ -67,7 +68,7 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
   - Validation JSON (`package.json`, `firebase-applet-config.json`, `firebase-blueprint.json`, `public/manifest.webmanifest`)
   - Contrôles d’hygiène du dépôt public (absence de `seed-data.json`, `.env*`, jetons `cb_...`)
   - Build frontend (`esbuild`), installation production (`bun install --production --frozen-lockfile`), test des `require()` serveur et contrôle de taille (`node_modules + public/dist` < 240 MiB, actuellement **~80 MiB**)
-- `deploy.sh` : déploiement Cloud Run Starter Tier en une commande (build, pruning production, `gcloud alpha run deploy` avec les drapeaux requis, vérification `Ready: True`).
+- `deploy.sh` : déploiement Cloud Run manuel de secours en une commande (build, pruning production, `gcloud alpha run deploy` avec les drapeaux requis, vérification `Ready: True`). Le déploiement normal est automatique (voir §4).
 
 ### Héritage conservé intact
 - `index.html`, `manifest.webmanifest`, `sw.js`, `apps-script/` : ancienne coquille GitHub Pages / Google Apps Script laissée intacte.
@@ -97,7 +98,7 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 3. Vérifier la syntaxe, le build, l’hygiène et (si applicable) les règles Firestore.
 4. Pousser la branche et ouvrir une **Pull Request** vers `main` (`Closes #<n>`).
 5. Attendre le passage au vert de la **CI GitHub Actions**, puis **merger** la PR dans `main` (suppression de la branche).
-6. Si le code applicatif a changé : déployer via `./deploy.sh` et vérifier les endpoints en ligne (`/api/health`, routes protégées `401`, marqueurs HTML). Si `firestore.rules` a changé : déployer après audit ≥ 4/5.
+6. Si le code applicatif a changé : le merge déclenche le **déploiement automatique** (workflow « Déploiement production ») ; vérifier son passage au vert et les endpoints en ligne (`/api/health`, routes protégées `401`, marqueurs HTML). `./deploy.sh` reste le secours manuel. Si `firestore.rules` a changé : déployer en production après audit ≥ 4/5, et sur la base de test via `scripts/deployer-regles-test.sh`.
 7. **Mettre à jour ce fichier `SUIVI.md`** (révision Cloud Run, routes/contraintes, changelog).
 
 ---
@@ -111,4 +112,4 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 | 2026-12-29 | `#87` / PR `#88` | Déplacement de la gestion des jetons IA dans **👤 Mon compte** (`/api/account/agent-tokens`, isolation par compte, requêtes mono-champ) avec prompt IA intégré (Meta Muse/REST & Gemini/MCP). Déployé sur `courses-buenos-00006-b6t`. |
 | 2026-12-29 | `#90` | Ajout de `SUIVI.md`, `AGENTS.md` (instructions auto-détectées) et mise à jour de `README.md` / `.gcloudignore`. |
 | 2026-12-29 | `#89` / PR `#92` | Pipeline CI/CD Cloud Run **activé et prouvé** : facturation Blaze activée par Ludovic, budget d'alerte 5 €, base `courses-buenos-test`, compte de service `github-deployer` + WIF, variables GitHub ; aperçu vert sur la PR #92 (service `courses-buenos-preview`, isolation base de test vérifiée par `/api/health`), foyer de test initialisé par un seed minimal généré en CI, règles Firestore déployées sur la base de test (`scripts/deployer-regles-test.sh`, API Firebase Rules) ; PR mergée le 2026-12-29 → **premier déploiement production automatique réussi**, santé vérifiée. Détail : `docs/ci-cloud-run.md`. |
-| 2026-12-29 | `#93` | Correctif recherche temps réel : `render` ajouté à la liste `Object.assign(window, …)` de `src/app.js` — les champs de recherche (`oninput`) l'appelaient sans qu'il soit exposé comme globale (module ES), d'où un `ReferenceError` à chaque frappe et une liste non filtrée pendant la saisie. Concerne les recherches articles, recettes et événements. Au passage, toutes ces recherches (et celle de l'overlay « chercher un article ») partagent la normalisation `findNorm`, étendue aux ligatures œ→oe et æ→ae : recherche insensible aux accents et au « e dans l'o », espaces de début/fin ignorés. |
+| 2026-12-29 | `#93` | Correctif recherche temps réel : `render` ajouté à la liste `Object.assign(window, …)` de `src/app.js` — les champs de recherche (`oninput`) l'appelaient sans qu'il soit exposé comme globale (module ES), d'où un `ReferenceError` à chaque frappe et une liste non filtrée pendant la saisie. Concerne les recherches articles, recettes et événements. Au passage, toutes ces recherches (et celle de l'overlay « chercher un article ») partagent la normalisation `findNorm`, étendue aux ligatures œ→oe et æ→ae : recherche insensible aux accents et au « e dans l'o », espaces de début/fin ignorés. PR `#94` mergée le 2026-12-29, déployée automatiquement sur `courses-buenos-00008-gjq`, vérifiée en production (bundle contrôlé, données intactes). |
