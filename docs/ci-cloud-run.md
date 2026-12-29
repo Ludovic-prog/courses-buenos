@@ -24,8 +24,11 @@ restent inactifs tant que l'étape « Mise en service » ci-dessous n'a pas ét�
   (étape 0 du script — sans `iamcredentials`, le déploiement CI échouait
   au rafraîchissement des jetons).
 - [x] Variables GitHub `WIF_PROVIDER` et `WIF_SERVICE_ACCOUNT` créées.
-- [ ] Test d'aperçu concluant sur une PR (déploiement de
-  `courses-buenos-preview` + URL en commentaire).
+- [x] Test d'aperçu concluant sur la PR #92 (2026-12-29) : workflow vert,
+  service `courses-buenos-preview` déployé, URL postée en commentaire de PR
+  (https://courses-buenos-preview-kgeen4rx5q-ew.a.run.app), `/api/health`
+  répond 200 avec `seeded:false` (base de test) contre `seeded:true` en
+  production — l'isolation est prouvée.
 - [ ] Domaine de l'aperçu ajouté aux domaines autorisés Firebase Auth.
 - [ ] Premier déploiement production automatique (au merge de la PR #92).
 
