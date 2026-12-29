@@ -24,3 +24,5 @@ __pycache__/
 /.gitignore
 /.github/
 /deploy.sh
+/SUIVI.md
+/AGENTS.md
