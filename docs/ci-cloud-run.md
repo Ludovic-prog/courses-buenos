@@ -3,15 +3,13 @@
 Ticket #89. Préparé par Lia, **rien n'est activé côté Google** : les deux workflows
 restent inactifs tant que l'étape « Mise en service » ci-dessous n'a pas été faite.
 
-> **Bloquant actuel (constaté le 2026-12-29 dans `SUIVI.md` §4)** : le projet
-> `reflected-processor-r3zd3` est en **Starter Tier gratuit, sans facturation**.
-> Sur ce niveau, ni Workload Identity Federation ni les comptes de service IAM
-> nécessaires ne sont disponibles : **le déploiement automatique (GitHub Actions
-> ou Cloud Build) est impossible tant que le projet n'est pas passé en projet
-> GCP standard avec facturation liée**. En attendant, le déploiement reste
-> manuel via `./deploy.sh` après chaque merge, comme le prévoit `AGENTS.md`.
-> Les workflows ci-dessous sont donc prêts mais dormants ; la « Mise en service »
-> ne s'applique qu'après la mise à niveau du projet.
+> **Bloquant levé le 2026-12-29** : le projet `reflected-processor-r3zd3` était
+> en Starter Tier gratuit, sans facturation — niveau sur lequel ni Workload
+> Identity Federation ni les comptes de service IAM ne sont disponibles.
+> Ludovic a activé la facturation (passage en Blaze) le 2026-12-29 : la
+> « Mise en service » ci-dessous est désormais applicable. Tant qu'elle n'est
+> pas terminée, les workflows restent inactifs et le déploiement reste manuel
+> via `./deploy.sh` après chaque merge, comme le prévoit `AGENTS.md`.
 
 ## Ce qui est en place
 
@@ -54,9 +52,10 @@ deuxième PR ouverte écrase l'aperçu de la première. Pour le rythme de ce pro
 
 ## Mise en service (une fois, côté Google — à faire par Ludovic)
 
-**Prérequis : projet passé en GCP standard avec facturation liée**
-(voir le bloquant Starter Tier en tête de document). Sans cela, les étapes 2 à 4
-échoueront et les workflows resteront inactifs.
+**Prérequis : facturation activée sur le projet** — fait le 2026-12-29
+(passage en Blaze). Penser aussi à créer un budget d'alerte (par exemple 5 €)
+dans Facturation → Budgets et alertes : Blaze facture les dépassements de
+quotas au lieu de les bloquer, et aucun plafond dur n'existe.
 
 ### 1. Créer la base Firestore de test
 

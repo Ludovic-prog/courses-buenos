@@ -25,7 +25,7 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 
 | Ressource | Valeur |
 | --- | --- |
-| Projet GCP / Firebase | `reflected-processor-r3zd3` (**Starter Tier gratuit**, sans facturation) |
+| Projet GCP / Firebase | `reflected-processor-r3zd3` (**Blaze**, facturation activée le 2026-12-29) |
 | Région canonique | `europe-west1` |
 | Service Cloud Run | `courses-buenos` (`nodejs22`, `--no-build --run-upload --max=1 --no-cpu-boost`) |
 | Révision Cloud Run active | `courses-buenos-00006-b6t` (100 % du trafic) |
@@ -80,7 +80,7 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
   - Ne **jamais** exécuter `gcloud services enable`.
   - Toujours déployer avec `--no-build --base-image=nodejs22 --run-upload --max=1 --no-cpu-boost` (via `./deploy.sh`).
   - Pruner les `devDependencies` après `bun run build` pour rester sous la limite Cloud Run de **250 MiB** (`node_modules` de dev dépasse la limite).
-  - Le déploiement automatique au push sur `main` (GitHub Actions + WIF/IAM ou Cloud Build) n’est **pas** disponible sur Starter Tier : il nécessite la mise à niveau vers un projet GCP standard (facturation liée).
+  - Le déploiement automatique au push sur `main` (GitHub Actions + WIF/IAM) est devenu possible depuis l’activation de la facturation le 2026-12-29 ; pipeline préparé au #89 / PR #92 (`docs/ci-cloud-run.md`), activation en cours. Le déploiement manuel via `deploy.sh` reste la voie en vigueur tant que le pipeline n’est pas activé.
 - **Firestore** :
   - Sur `agentTokens`, utiliser des requêtes mono-champ (`where('ownerEmail', '==', ...)` ou `where('tokenHash', '==', ...)`) et filtrer `active === true` en JavaScript pour ne dépendre d’aucun index composite.
   - Tout changement de `firestore.rules` doit être audité indépendamment (score ≥ 4/5) avant déploiement.
@@ -110,4 +110,4 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 | 2026-12-29 | `#85` / PR `#86` | Mise en place de la CI GitHub Actions (`.github/workflows/ci.yml`) et du script de déploiement Starter Tier (`deploy.sh`). |
 | 2026-12-29 | `#87` / PR `#88` | Déplacement de la gestion des jetons IA dans **👤 Mon compte** (`/api/account/agent-tokens`, isolation par compte, requêtes mono-champ) avec prompt IA intégré (Meta Muse/REST & Gemini/MCP). Déployé sur `courses-buenos-00006-b6t`. |
 | 2026-12-29 | `#90` | Ajout de `SUIVI.md`, `AGENTS.md` (instructions auto-détectées) et mise à jour de `README.md` / `.gcloudignore`. |
-| 2026-12-29 | `#89` / PR `#92` | Préparation du pipeline CI/CD Cloud Run (aperçu par PR sur service dédié + base Firestore de test, déploiement auto sur merge) : workflows écrits mais **inactifs sur Starter Tier** (facturation requise, voir `docs/ci-cloud-run.md`) ; déploiement manuel via `deploy.sh` inchangé. |
+| 2026-12-29 | `#89` / PR `#92` | Préparation du pipeline CI/CD Cloud Run (aperçu par PR sur service dédié + base Firestore de test, déploiement auto sur merge) : workflows dormants tant que la mise en service n’est pas terminée ; **facturation activée le 2026-12-29** (passage en Blaze), activation en cours (voir `docs/ci-cloud-run.md`) ; déploiement manuel via `deploy.sh` inchangé en attendant. |
