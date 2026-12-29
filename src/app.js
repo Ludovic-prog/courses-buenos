@@ -188,6 +188,11 @@ async function handleGoogleSignIn() {
 
 async function signOutFamily() {
   cleanupListeners();
+  accountTokensCache = [];
+  lastCreatedAccountBundle = null;
+  const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
+  const val = $('accountTokenValue'); if (val) val.value = '';
+  closeAccount();
   await signOutUser().catch(() => {});
   setAuthUi('signed-out');
 }
@@ -2288,18 +2293,6 @@ function openAdmin() {
       renderAdminMembers();
     }
   }
-  const agSec = $('adminAgentsSection');
-  if (agSec) {
-    agSec.style.display = userRole === 'admin' ? 'block' : 'none';
-    if (userRole === 'admin') {
-      $('agentNewLabel').value = '';
-      $('agentTokenReveal').style.display = 'none';
-      lastCreatedAgentBundle = null;
-      setMemberMsg('adminAgentsMsg', '', false);
-      populateAgentSelects();
-      loadAgentTokens();
-    }
-  }
   renderAdmin(); $('adminOverlay').style.display = 'flex';
 }
 function setMemberMsg(id, text, isErr) {
@@ -2339,7 +2332,6 @@ async function addFamilyMember() {
     emailInp.value = ''; nameInp.value = '';
     renderAdminMembers();
     setMemberMsg('adminMembersMsg', `${email} ajouté avec accès complet.`, false);
-    if (userRole === 'admin') populateAgentSelects();
   } catch (err) {
     setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de l’ajout.', true);
   }
@@ -2353,50 +2345,76 @@ async function removeFamilyMember(email) {
     DATA.memberNames = res.memberNames && typeof res.memberNames === 'object' ? res.memberNames : DATA.memberNames;
     renderAdminMembers();
     setMemberMsg('adminMembersMsg', `${email} retiré.`, false);
-    if (userRole === 'admin') populateAgentSelects();
   } catch (err) {
     setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de la suppression.', true);
   }
 }
 
-// ---------- Admin AI Agent Tokens (API REST & MCP) ----------
-let agentTokensCache = [];
-let lastCreatedAgentBundle = null;
+// ---------- Per-Account AI Agent Tokens & Prompt (API REST & MCP) ----------
+let accountTokensCache = [];
+let lastCreatedAccountBundle = null;
+let accountPromptTarget = 'muse';
+let accountEndpoints = null;
 
-function populateAgentSelects() {
-  const ownerSel = $('agentNewOwner');
-  if (ownerSel) {
-    const emails = Array.isArray(DATA.invitedEmails) && DATA.invitedEmails.length ? DATA.invitedEmails : [ADMIN_EMAIL];
-    const names = DATA.memberNames || {};
-    const prev = ownerSel.value;
-    ownerSel.innerHTML = emails.map((em) => {
-      const low = String(em).toLowerCase();
-      const label = names[low] || NAME_MAP[low] || '';
-      return `<option value="${esc(low)}">${label ? esc(label) + ' — ' : ''}${esc(low)}</option>`;
-    }).join('');
-    if (prev && emails.includes(prev)) ownerSel.value = prev;
-  }
-  const scopeSel = $('agentNewScope');
-  if (scopeSel) {
-    const prev = scopeSel.value;
-    const evOpts = (DATA.events || []).map((ev) => (
-      `<option value="event:${esc(ev.id)}">Événement uniquement : ${esc(ev.name)}</option>`
-    )).join('');
+function populateAccountScopeSelect() {
+  const scopeSel = $('accountAgentScope');
+  if (!scopeSel) return;
+  const prev = scopeSel.value;
+  const evOpts = (DATA.events || []).map((ev) => (
+    `<option value="event:${esc(ev.id)}">Événement uniquement : ${esc(ev.name)}</option>`
+  )).join('');
+  if (userRole === 'event_guest') {
+    scopeSel.innerHTML = evOpts || '<option value="">Aucun événement partagé</option>';
+  } else {
     scopeSel.innerHTML = `<option value="full">Accès complet (courses, recettes, événements)</option>${evOpts}`;
-    if (prev) scopeSel.value = prev;
+  }
+  if (prev && Array.from(scopeSel.options).some((o) => o.value === prev)) {
+    scopeSel.value = prev;
   }
 }
 
-async function loadAgentTokens() {
-  const box = $('adminAgentsList');
+function openAccount() {
+  if (!currentUser) return;
+  const roleLabel = userRole === 'admin' ? 'Administrateur' : userRole === 'event_guest' ? 'Invité événement' : 'Famille';
+  const nameEl = $('accountUserName'); if (nameEl) nameEl.textContent = currentUserName || '';
+  const emailEl = $('accountUserEmail'); if (emailEl) emailEl.textContent = currentUser.email || '';
+  const roleEl = $('accountUserRole'); if (roleEl) roleEl.textContent = roleLabel;
+  const labelInp = $('accountAgentLabel'); if (labelInp) labelInp.value = '';
+  const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
+  const val = $('accountTokenValue'); if (val) val.value = '';
+  lastCreatedAccountBundle = null;
+  setMemberMsg('accountTokensMsg', '', false);
+  setMemberMsg('accountPromptMsg', '', false);
+  populateAccountScopeSelect();
+  setAccountPromptTarget(accountPromptTarget);
+  $('accountOverlay').style.display = 'flex';
+  loadAccountTokens();
+}
+
+function closeAccount() {
+  const ov = $('accountOverlay');
+  if (ov) ov.style.display = 'none';
+  lastCreatedAccountBundle = null;
+  const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
+  const val = $('accountTokenValue'); if (val) val.value = '';
+}
+
+async function loadAccountTokens() {
+  const box = $('accountTokensList');
   if (box) box.innerHTML = '<div class="sub">Chargement…</div>';
   try {
-    const res = await authFetch('/api/admin/agent-tokens');
-    agentTokensCache = Array.isArray(res.tokens) ? res.tokens : [];
-    renderAgentTokens();
+    const res = await authFetch('/api/account/agent-tokens');
+    accountTokensCache = Array.isArray(res.tokens) ? res.tokens : [];
+    accountEndpoints = {
+      mcpUrl: res.mcpUrl || `${window.location.origin}/mcp`,
+      restBaseUrl: res.restBaseUrl || `${window.location.origin}/api/agent`,
+      openApiUrl: res.openApiUrl || `${window.location.origin}/api/agent/openapi.json`,
+    };
+    renderAccountTokens();
+    updateAccountPrompt();
   } catch (err) {
     if (box) box.innerHTML = '';
-    setMemberMsg('adminAgentsMsg', err && err.message ? err.message : 'Erreur lors du chargement des jetons.', true);
+    setMemberMsg('accountTokensMsg', err && err.message ? err.message : 'Erreur lors du chargement des jetons.', true);
   }
 }
 
@@ -2409,122 +2427,301 @@ function formatShortDate(iso) {
   }
 }
 
-function renderAgentTokens() {
-  const box = $('adminAgentsList'); if (!box) return;
-  if (!agentTokensCache.length) {
-    box.innerHTML = '<div class="sub">Aucun jeton actif. Crée un jeton pour Lia, Cyrius, Marcy ou Scilly.</div>';
+function renderAccountTokens() {
+  const box = $('accountTokensList'); if (!box) return;
+  if (!accountTokensCache.length) {
+    box.innerHTML = '<div class="sub">Aucun jeton actif pour ton compte. Génère-en un ci-dessous pour connecter ton IA.</div>';
     return;
   }
-  box.innerHTML = agentTokensCache.map((t) => {
+  box.innerHTML = accountTokensCache.map((t) => {
     const scopeLabel = t.scope === 'event'
       ? `Événement : ${((DATA.events || []).find((e) => e.id === t.eventId) || {}).name || t.eventId || ''}`
       : 'Accès complet';
-    return `<div class="member-row"><div class="member-info"><div class="member-name">${esc(t.label)} <span class="member-badge">${esc(t.scope === 'event' ? 'événement' : 'complet')}</span></div><div class="member-email">${esc(t.ownerEmail)} · ${esc(t.tokenPrefix)}… · ${esc(formatShortDate(t.lastUsedAtIso))}</div>${t.scope === 'event' ? `<div class="member-email">${esc(scopeLabel)}</div>` : ''}</div><button type="button" class="member-del" title="Révoquer ce jeton" aria-label="Révoquer ${esc(t.label)}" onclick="revokeAgentToken('${jsStr(t.id)}','${jsStr(t.label)}')">✕</button></div>`;
+    return `<div class="member-row"><div class="member-info"><div class="member-name">${esc(t.label)} <span class="member-badge">${esc(t.scope === 'event' ? 'événement' : 'complet')}</span></div><div class="member-email">${esc(t.tokenPrefix)}… · ${esc(formatShortDate(t.lastUsedAtIso))}</div>${t.scope === 'event' ? `<div class="member-email">${esc(scopeLabel)}</div>` : ''}</div><button type="button" class="member-del" title="Révoquer ce jeton" aria-label="Révoquer ${esc(t.label)}" onclick="revokeAccountToken('${jsStr(t.id)}','${jsStr(t.label)}')">✕</button></div>`;
   }).join('');
 }
 
-async function createAgentToken() {
-  const labelInp = $('agentNewLabel');
+async function createAccountToken() {
+  const labelInp = $('accountAgentLabel');
   const label = labelInp.value.trim();
-  if (!label) { setMemberMsg('adminAgentsMsg', 'Nom de l’agent manquant.', true); labelInp.focus(); return; }
-  const ownerEmail = $('agentNewOwner').value;
-  const rawScope = $('agentNewScope').value || 'full';
+  if (!label) { setMemberMsg('accountTokensMsg', 'Nom de l’agent manquant.', true); labelInp.focus(); return; }
+  const rawScope = $('accountAgentScope').value || '';
+  if (userRole === 'event_guest' && !rawScope.startsWith('event:')) {
+    setMemberMsg('accountTokensMsg', 'Aucun événement accessible pour ce compte.', true);
+    return;
+  }
   const isEvent = rawScope.startsWith('event:');
   const body = {
     label,
     authorName: label,
-    ownerEmail,
     scope: isEvent ? 'event' : 'full',
     eventId: isEvent ? rawScope.slice(6) : undefined,
   };
-  setMemberMsg('adminAgentsMsg', 'Création du jeton…', false);
+  setMemberMsg('accountTokensMsg', 'Génération du jeton…', false);
   try {
-    const res = await authFetch('/api/admin/agent-tokens', {
+    const res = await authFetch('/api/account/agent-tokens', {
       method: 'POST',
       body: JSON.stringify(body),
     });
-    lastCreatedAgentBundle = res;
-    $('agentTokenValue').value = res.token;
-    $('agentTokenReveal').style.display = 'block';
+    lastCreatedAccountBundle = res;
+    accountEndpoints = {
+      mcpUrl: res.mcpUrl || `${window.location.origin}/mcp`,
+      restBaseUrl: res.restBaseUrl || `${window.location.origin}/api/agent`,
+      openApiUrl: res.openApiUrl || `${window.location.origin}/api/agent/openapi.json`,
+    };
+    $('accountTokenValue').value = res.token;
+    $('accountTokenReveal').style.display = 'block';
     labelInp.value = '';
-    agentTokensCache.push(res.meta);
-    renderAgentTokens();
-    setMemberMsg('adminAgentsMsg', `Jeton créé pour « ${label} ». Copie-le maintenant.`, false);
+    accountTokensCache.push(res.meta);
+    renderAccountTokens();
+    updateAccountPrompt();
+    setMemberMsg('accountTokensMsg', `Jeton créé pour « ${label} ». Il est déjà inséré dans le prompt ci-dessous.`, false);
   } catch (err) {
-    setMemberMsg('adminAgentsMsg', err && err.message ? err.message : 'Erreur lors de la création.', true);
+    setMemberMsg('accountTokensMsg', err && err.message ? err.message : 'Erreur lors de la création.', true);
   }
 }
 
-async function revokeAgentToken(id, label) {
+async function revokeAccountToken(id, label) {
   if (!window.confirm(`Révoquer immédiatement le jeton de « ${label} » ?`)) return;
-  setMemberMsg('adminAgentsMsg', 'Révocation…', false);
+  setMemberMsg('accountTokensMsg', 'Révocation…', false);
   try {
-    await authFetch(`/api/admin/agent-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    agentTokensCache = agentTokensCache.filter((t) => t.id !== id);
-    renderAgentTokens();
-    setMemberMsg('adminAgentsMsg', `Jeton « ${label} » révoqué.`, false);
+    await authFetch(`/api/account/agent-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    accountTokensCache = accountTokensCache.filter((t) => t.id !== id);
+    if (lastCreatedAccountBundle && lastCreatedAccountBundle.meta && lastCreatedAccountBundle.meta.id === id) {
+      lastCreatedAccountBundle = null;
+      const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
+      const val = $('accountTokenValue'); if (val) val.value = '';
+    }
+    renderAccountTokens();
+    updateAccountPrompt();
+    setMemberMsg('accountTokensMsg', `Jeton « ${label} » révoqué.`, false);
   } catch (err) {
-    setMemberMsg('adminAgentsMsg', err && err.message ? err.message : 'Erreur lors de la révocation.', true);
+    setMemberMsg('accountTokensMsg', err && err.message ? err.message : 'Erreur lors de la révocation.', true);
   }
 }
 
-function copyTextFallback(text, okMsg) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(
-      () => setMemberMsg('adminAgentsMsg', okMsg, false),
-      () => {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        setMemberMsg('adminAgentsMsg', okMsg, false);
-      }
-    );
-  } else {
+function getAccountPromptContext() {
+  const origin = window.location.origin;
+  const mcpUrl = (accountEndpoints && accountEndpoints.mcpUrl) || `${origin}/mcp`;
+  const restBase = (accountEndpoints && accountEndpoints.restBaseUrl) || `${origin}/api/agent`;
+  const openApiUrl = (accountEndpoints && accountEndpoints.openApiUrl) || `${origin}/api/agent/openapi.json`;
+  const tokenValue = (lastCreatedAccountBundle && lastCreatedAccountBundle.token) || '<TON_JETON_CB>';
+  const typedLabel = ($('accountAgentLabel') && $('accountAgentLabel').value.trim()) || '';
+  const agentName = (lastCreatedAccountBundle && lastCreatedAccountBundle.meta && lastCreatedAccountBundle.meta.label)
+    || typedLabel
+    || (accountTokensCache[0] && accountTokensCache[0].label)
+    || '<NOM_AGENT>';
+  const rawScope = ($('accountAgentScope') && $('accountAgentScope').value) || '';
+  let scope = userRole === 'event_guest' ? 'event' : 'full';
+  let eventId = '';
+  if (lastCreatedAccountBundle && lastCreatedAccountBundle.meta) {
+    scope = lastCreatedAccountBundle.meta.scope === 'event' ? 'event' : 'full';
+    eventId = lastCreatedAccountBundle.meta.eventId || '';
+  } else if (rawScope.startsWith('event:')) {
+    scope = 'event';
+    eventId = rawScope.slice(6);
+  }
+  const evObj = eventId ? (DATA.events || []).find((e) => e.id === eventId) : null;
+  const eventName = evObj ? evObj.name : eventId;
+  return { origin, mcpUrl, restBase, openApiUrl, tokenValue, agentName, scope, eventId, eventName };
+}
+
+function buildAccountAiPrompt(target) {
+  const ctx = getAccountPromptContext();
+  const who = currentUserName || 'l’utilisateur';
+
+  if (ctx.scope === 'event') {
+    const evLine = ctx.eventId ? `« ${ctx.eventName} » (eventId: ${ctx.eventId})` : 'l’événement partagé avec ce jeton';
+    if (target === 'gemini') {
+      return [
+        `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’événement ${evLine} dans « Courses — Famille Bueno » (${ctx.origin}).`,
+        ``,
+        `=== ACCÈS TECHNIQUE ===`,
+        `- Mode prioritaire (MCP distant) : ${ctx.mcpUrl}`,
+        `- Mode alternatif (API REST JSON) : ${ctx.restBase} (OpenAPI 3.1 : ${ctx.openApiUrl})`,
+        `- En-tête d’authentification obligatoire : Authorization: Bearer ${ctx.tokenValue}`,
+        `- Portée de ce jeton : uniquement cet événement.`,
+        ``,
+        `=== OUTILS DISPONIBLES ===`,
+        `- get_context (référentiels rayons, catégories, repas, parties)`,
+        `- list_events, get_event (eventId: "${ctx.eventId || '<EVENT_ID>'}")`,
+        `- add_event_item, update_event_item, delete_event_item, set_meal_title`,
+        ``,
+        `=== RÈGLES ===`,
+        `1. Appelle get_context puis get_event pour connaître les articles existants et les dates valides.`,
+        `2. Un article peut être lié à un repas ("Midi" / "Soir" + jour "YYYY-MM-DD" + partie "Entrée" | "Plat" | "Dessert") ou à une catégorie hors repas (ex. "Apéro", "Petit déjeuner", "Boissons", "À classer").`,
+        `3. Demande confirmation avant toute suppression définitive (delete_event_item).`,
+        `4. Ne répète et n’affiche JAMAIS le jeton cb_... dans tes réponses.`,
+        `5. Réponds en français, de façon claire et concise.`,
+      ].join('\n');
+    }
+    return [
+      `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} pour gérer l’événement ${evLine} dans « Courses — Famille Bueno » (${ctx.origin}).`,
+      ``,
+      `=== CONNEXION À L’API ===`,
+      `- URL de base REST : ${ctx.restBase}`,
+      `- Schéma OpenAPI 3.1 : ${ctx.openApiUrl}`,
+      `- Endpoint MCP (optionnel) : POST ${ctx.mcpUrl}`,
+      `- Authentification obligatoire :`,
+      `  Authorization: Bearer ${ctx.tokenValue}`,
+      `  Content-Type: application/json`,
+      `- Portée : uniquement cet événement.`,
+      ``,
+      `=== ENDPOINTS ===`,
+      `- GET /me → référentiels valides (themes, eventCats, meals, parts)`,
+      `- GET /events → événements accessibles`,
+      `- GET /events/${ctx.eventId || '{eventId}'} → articles et menus de l’événement`,
+      `- POST /events/${ctx.eventId || '{eventId}'}/items → { "name": "...", "rayon": "...", "quantite": 1, "jour": "YYYY-MM-DD", "repas": "Midi|Soir|Apéro|À classer", "partie": "Entrée|Plat|Dessert", "commentaire": "" }`,
+      `- PATCH /events/${ctx.eventId || '{eventId}'}/items/{itemId} → modifier quantité, achete, repas, commentaire`,
+      `- DELETE /events/${ctx.eventId || '{eventId}'}/items/{itemId}`,
+      `- PUT /events/${ctx.eventId || '{eventId}'}/meal-title → { "jour": "YYYY-MM-DD", "repas": "Midi|Soir", "partie": "Plat", "titre": "...", "preparation": "..." }`,
+      ``,
+      `=== RÈGLES ===`,
+      `- Demande confirmation avant toute suppression (DELETE).`,
+      `- Ne révèle, n’affiche et ne logue JAMAIS le jeton cb_... dans tes messages.`,
+      `- Réponds en français, de façon brève et structurée.`,
+    ].join('\n');
+  }
+
+  if (target === 'gemini') {
+    return [
+      `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’application de courses de la famille Bueno : « Courses — Famille Bueno » (${ctx.origin}).`,
+      `N’utilise PLUS l’ancien Google Sheet ni Apps Script : toutes les données sont en temps réel sur cette nouvelle application.`,
+      ``,
+      `=== ACCÈS TECHNIQUE ===`,
+      `- Mode prioritaire (MCP) : utilise les outils du serveur MCP \`courses-buenos\` (${ctx.mcpUrl}).`,
+      `- Mode alternatif (API REST JSON si MCP indisponible) :`,
+      `  - Base URL : ${ctx.restBase}`,
+      `  - Schéma OpenAPI 3.1 : ${ctx.openApiUrl}`,
+      `  - En-tête obligatoire : Authorization: Bearer ${ctx.tokenValue}`,
+      ``,
+      `=== OUTILS DISPONIBLES ===`,
+      `- Référentiels : get_context (ou GET /me) → rayons (themes), catégories (eventCats), paniers, fréquences et unités.`,
+      `- Courses : list_courses, upsert_courses, update_course, delete_course, get_recap.`,
+      `- Recettes : list_recettes, create_recette, update_recette.`,
+      `- Événements : list_events, get_event, add_event_item, update_event_item, delete_event_item, set_meal_title.`,
+      ``,
+      `=== RÈGLES DE FONCTIONNEMENT ===`,
+      `1. En début de session, appelle get_context pour connaître les valeurs valides.`,
+      `2. Pour ajouter des courses : cherche d’abord avec list_courses (q) pour réutiliser les fiches existantes, puis utilise upsert_courses avec mode: "add" (déduplication automatique sans accents).`,
+      `   Valeurs valides : panier ∈ ["Vide", "Panier Auchan", "Panier Leclerc"], frequence ∈ ["Non définie", "Récurrent", "Rare"].`,
+      `3. Pour rayer un article acheté : mets nb à 0 via update_course (remet panier à "Vide"). N’utilise PAS delete_course sauf demande explicite.`,
+      `4. Pour la liste complète à acheter : appelle get_recap (articles nb > 0 + ingrédients des recettes cochées aAcheter: true).`,
+      `5. Pour les recettes : base = quantité par personne. Cocher aAcheter: true ajoute automatiquement les ingrédients au récap.`,
+      `6. Pour les événements : appelle list_events puis get_event. Un article va soit sur un repas ("Midi" / "Soir" + jour "YYYY-MM-DD" + partie "Entrée" | "Plat" | "Dessert"), soit dans une catégorie hors repas (ex. "Apéro", "À classer").`,
+      `7. Sécurité : ne répète JAMAIS le jeton cb_... dans tes réponses et demande confirmation avant toute suppression définitive.`,
+      `8. Réponds en français, de façon claire et concise.`,
+    ].join('\n');
+  }
+
+  return [
+    `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} dans la famille Bueno.`,
+    `Tu gères les courses, recettes et événements familiaux via « Courses — Famille Bueno » (${ctx.origin}).`,
+    `IMPORTANT : n’utilise PLUS l’ancien Google Sheet ni Google Apps Script.`,
+    ``,
+    `=== CONNEXION À L’API ===`,
+    `- URL de base REST : ${ctx.restBase}`,
+    `- Schéma OpenAPI 3.1 : ${ctx.openApiUrl}`,
+    `- Endpoint MCP (optionnel) : POST ${ctx.mcpUrl}`,
+    `- Authentification obligatoire sur chaque requête :`,
+    `  Authorization: Bearer ${ctx.tokenValue}`,
+    `  Content-Type: application/json`,
+    `  (Alternativement accepté : X-API-Key: ${ctx.tokenValue})`,
+    ``,
+    `=== ENDPOINTS PRINCIPAUX ===`,
+    `1. Contexte & valeurs valides : GET /me`,
+    `2. Courses :`,
+    `   - GET /courses?q=lait&aAcheter=true&rayon=...&panier=...`,
+    `   - POST /courses/bulk  { "items": [{ "article": "Lait demi-écrémé", "nb": 2, "mode": "add", "quantite": "1 L", "theme": "Produits laitiers", "panier": "Panier Auchan", "frequence": "Récurrent" }] }`,
+    `   - PATCH /courses/{id}  (mettre "nb": 0 pour rayer un article acheté)`,
+    `   - DELETE /courses/{id} (uniquement sur demande explicite)`,
+    `3. Récapitulatif par rayon : GET /recap`,
+    `4. Recettes :`,
+    `   - GET /recettes?q=...&categorie=...&aAcheter=true`,
+    `   - POST /recettes  (base = quantité par personne)`,
+    `   - PATCH /recettes/{id}  (ex. { "aAcheter": true })`,
+    `   - POST/PATCH/DELETE /recettes/{id}/ingredients`,
+    `5. Événements :`,
+    `   - GET /events  |  GET /events/{eventId}`,
+    `   - POST /events/{eventId}/items  { "name": "...", "rayon": "...", "quantite": 1, "jour": "YYYY-MM-DD", "repas": "Midi|Soir|Apéro|À classer", "partie": "Entrée|Plat|Dessert" }`,
+    `   - PATCH /events/{eventId}/items/{itemId}  |  DELETE /events/{eventId}/items/{itemId}`,
+    `   - PUT /events/{eventId}/meal-title`,
+    ``,
+    `=== VALEURS ENUM STRICTES ===`,
+    `- panier : "Vide" | "Panier Auchan" | "Panier Leclerc"`,
+    `- frequence : "Non définie" | "Récurrent" | "Rare"`,
+    `- categorie (recettes) : "Apéro" | "Entrée" | "Plat" | "Dessert" | "Boisson"`,
+    `- repas : "Midi" | "Soir" | catégorie de eventCats`,
+    `- partie : "Entrée" | "Plat" | "Dessert"`,
+    ``,
+    `=== BONNES PRATIQUES ===`,
+    `- Vérifie GET /courses?q=... avant d’ajouter pour éviter les doublons.`,
+    `- Regroupe les ajouts dans un seul POST /courses/bulk avec "mode": "add".`,
+    `- Pour rayer un article acheté, fais un PATCH avec "nb": 0 (pas de DELETE).`,
+    `- Demande confirmation avant toute suppression définitive (DELETE).`,
+    `- Ne révèle, n’affiche et ne logue JAMAIS le jeton cb_... dans tes messages.`,
+    `- Réponds en français, de manière brève et structurée.`,
+  ].join('\n');
+}
+
+function setAccountPromptTarget(target) {
+  accountPromptTarget = target === 'gemini' ? 'gemini' : 'muse';
+  const museBtn = $('promptTabMuse'); if (museBtn) museBtn.className = accountPromptTarget === 'muse' ? 'on' : '';
+  const gemBtn = $('promptTabGemini'); if (gemBtn) gemBtn.className = accountPromptTarget === 'gemini' ? 'on' : '';
+  const mcpBtn = $('copyMcpConfigBtn'); if (mcpBtn) mcpBtn.style.display = accountPromptTarget === 'gemini' ? '' : 'none';
+  updateAccountPrompt();
+}
+
+function updateAccountPrompt() {
+  const area = $('accountAiPrompt');
+  if (area) area.value = buildAccountAiPrompt(accountPromptTarget);
+  const hint = $('accountPromptHint');
+  if (hint) {
+    hint.textContent = lastCreatedAccountBundle && lastCreatedAccountBundle.token
+      ? '✅ Ton nouveau jeton est déjà inséré dans le prompt ci-dessous — copie-le maintenant (il ne sera plus affiché après fermeture).'
+      : 'Remplace <TON_JETON_CB> par ton jeton, ou génère un nouveau jeton ci-dessus pour le pré-remplir automatiquement.';
+  }
+}
+
+function copyTextToClipboard(text, msgTargetId, okMsg) {
+  const done = () => setMemberMsg(msgTargetId, okMsg, false);
+  const fallback = () => {
     const ta = document.createElement('textarea');
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
     document.execCommand('copy');
     document.body.removeChild(ta);
-    setMemberMsg('adminAgentsMsg', okMsg, false);
+    done();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else {
+    fallback();
   }
 }
 
-function copyAgentToken() {
-  if (!lastCreatedAgentBundle || !lastCreatedAgentBundle.token) return;
-  copyTextFallback(lastCreatedAgentBundle.token, 'Jeton copié !');
+function copyAccountToken() {
+  if (!lastCreatedAccountBundle || !lastCreatedAccountBundle.token) return;
+  copyTextToClipboard(lastCreatedAccountBundle.token, 'accountTokensMsg', 'Jeton copié !');
 }
 
-function copyAgentGuide() {
-  if (!lastCreatedAgentBundle) return;
-  const b = lastCreatedAgentBundle;
-  const scopeText = b.meta.scope === 'event' ? `événement uniquement (${b.meta.eventId})` : 'accès complet (courses, recettes, récap, événements)';
-  const text = [
-    `Configuration Courses — Famille Bueno pour l’agent « ${b.meta.label} » (${b.meta.ownerEmail})`,
-    `Portée : ${scopeText}`,
-    ``,
-    `Jeton Bearer (à garder secret) :`,
-    b.token,
-    ``,
-    `Option 1 — Serveur MCP distant (Streamable HTTP) :`,
-    `URL : ${b.mcpUrl}`,
-    `En-tête : Authorization: Bearer ${b.token}`,
-    ``,
-    `Option 2 — API REST JSON (Gemini / Meta Muse / Raccourcis) :`,
-    `Base URL : ${b.restBaseUrl}`,
-    `Schéma OpenAPI 3.1 : ${b.openApiUrl}`,
-    `En-tête : Authorization: Bearer ${b.token}`,
-    ``,
-    `Exemples rapides :`,
-    `- GET ${b.restBaseUrl}/me`,
-    `- GET ${b.restBaseUrl}/courses?aAcheter=true`,
-    `- POST ${b.restBaseUrl}/courses/bulk  {"items":[{"article":"Lait demi-écrémé","nb":2,"mode":"add"}]}`,
-    `- GET ${b.restBaseUrl}/recap`,
-  ].join('\n');
-  copyTextFallback(text, 'Configuration complète copiée !');
+function copyAccountPrompt() {
+  const text = buildAccountAiPrompt(accountPromptTarget);
+  copyTextToClipboard(text, 'accountPromptMsg', 'Prompt copié !');
+}
+
+function copyAccountMcpConfig() {
+  const ctx = getAccountPromptContext();
+  const cfg = JSON.stringify({
+    mcpServers: {
+      'courses-buenos': {
+        url: ctx.mcpUrl,
+        headers: { Authorization: `Bearer ${ctx.tokenValue}` },
+      },
+    },
+  }, null, 2);
+  copyTextToClipboard(cfg, 'accountPromptMsg', 'Config MCP JSON copiée !');
 }
 
 // ---------- Per-Event Access Modal (Family & Admin) ----------
@@ -2730,7 +2927,8 @@ Object.assign(window, {
   toggleSelectCourses, toggleCourseSel, allCoursesSel, putInEvent,
   openAdmin, closeAdmin, cancelAdmin, cancelAdminConfirm, toggleAdminItem, addAdminItem, saveAdmin, confirmSaveAdmin,
   addFamilyMember, removeFamilyMember,
-  createAgentToken, revokeAgentToken, copyAgentToken, copyAgentGuide,
+  openAccount, closeAccount, createAccountToken, revokeAccountToken, copyAccountToken,
+  setAccountPromptTarget, updateAccountPrompt, copyAccountPrompt, copyAccountMcpConfig,
   openEventAccess, closeEventAccess, addEventMember, removeEventMember,
   onVersionBannerTap,
 });
