@@ -3,6 +3,16 @@
 Ticket #89. Préparé par Lia, **rien n'est activé côté Google** : les deux workflows
 restent inactifs tant que l'étape « Mise en service » ci-dessous n'a pas été faite.
 
+> **Bloquant actuel (constaté le 2026-12-29 dans `SUIVI.md` §4)** : le projet
+> `reflected-processor-r3zd3` est en **Starter Tier gratuit, sans facturation**.
+> Sur ce niveau, ni Workload Identity Federation ni les comptes de service IAM
+> nécessaires ne sont disponibles : **le déploiement automatique (GitHub Actions
+> ou Cloud Build) est impossible tant que le projet n'est pas passé en projet
+> GCP standard avec facturation liée**. En attendant, le déploiement reste
+> manuel via `./deploy.sh` après chaque merge, comme le prévoit `AGENTS.md`.
+> Les workflows ci-dessous sont donc prêts mais dormants ; la « Mise en service »
+> ne s'applique qu'après la mise à niveau du projet.
+
 ## Ce qui est en place
 
 | Fichier | Rôle |
@@ -43,6 +53,10 @@ deuxième PR ouverte écrase l'aperçu de la première. Pour le rythme de ce pro
   le service `courses-buenos`.
 
 ## Mise en service (une fois, côté Google — à faire par Ludovic)
+
+**Prérequis : projet passé en GCP standard avec facturation liée**
+(voir le bloquant Starter Tier en tête de document). Sans cela, les étapes 2 à 4
+échoueront et les workflows resteront inactifs.
 
 ### 1. Créer la base Firestore de test
 

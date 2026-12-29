@@ -1,0 +1,124 @@
+# Aperçu d'une pull request : même build que la production, mais déployé
+# sur un service Cloud Run dédié (courses-buenos-preview) branché sur la
+# base Firestore de test (courses-buenos-test). La production et ses
+# données ne sont jamais touchées.
+# Inactif tant que les variables WIF_PROVIDER / WIF_SERVICE_ACCOUNT
+# ne sont pas définies (voir docs/ci-cloud-run.md).
+name: Aperçu PR (Cloud Run)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: cloud-run-preview
+  cancel-in-progress: true
+
+env:
+  GCP_PROJECT_ID: reflected-processor-r3zd3
+  GCP_REGION: europe-west1
+  SERVICE_NAME: courses-buenos-preview
+  FIRESTORE_TEST_DATABASE: courses-buenos-test
+
+jobs:
+  preview:
+    name: Build et déploiement de l'aperçu
+    runs-on: ubuntu-latest
+    if: vars.WIF_PROVIDER != '' && github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
+
+      - name: Garde-fou seed-data.json
+        run: |
+          if [ -f seed-data.json ]; then
+            echo "seed-data.json est présent : aperçu refusé (comme deploy.sh)." >&2
+            exit 1
+          fi
+
+      - name: Bascule sur la base Firestore de test (workspace CI uniquement)
+        run: |
+          node -e "const fs=require('fs');const p='firebase-applet-config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.firestoreDatabaseId='${FIRESTORE_TEST_DATABASE}';fs.writeFileSync(p, JSON.stringify(c, null, 2) + '\n');console.log('firestoreDatabaseId =', c.firestoreDatabaseId);"
+
+      - name: Installation de Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Vérification syntaxe
+        run: |
+          node --check server.js
+          node --check agent-api.js
+
+      - name: Build du frontend et packaging production
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          rm -rf node_modules
+          bun install --production --frozen-lockfile
+          test -s public/dist/app.bundle.js
+          test -d node_modules
+
+      - name: Authentification Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+
+      - name: Installation de gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Déploiement Cloud Run (service d'aperçu)
+        run: |
+          gcloud alpha run deploy "${SERVICE_NAME}" \
+            --project="${GCP_PROJECT_ID}" \
+            --source . \
+            --no-build \
+            --base-image=nodejs22 \
+            --run-upload \
+            --region="${GCP_REGION}" \
+            --allow-unauthenticated \
+            --max-instances=1 \
+            --no-cpu-boost \
+            --labels=managed-by=github-actions-preview \
+            --quiet
+
+      - name: Récupération de l'URL d'aperçu
+        id: url
+        run: |
+          URL=$(gcloud run services describe "${SERVICE_NAME}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format='value(status.url)')
+          echo "url=${URL}" >> "${GITHUB_OUTPUT}"
+          echo "Aperçu : ${URL}"
+
+      - name: Commentaire sur la PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- courses-preview -->';
+            const body = marker + '\n' +
+              'Aperçu de cette PR déployé : ' + '${{ steps.url.outputs.url }}' + '\n\n' +
+              '- Service Cloud Run dédié `courses-buenos-preview` (écrasé à chaque PR mise à jour).\n' +
+              '- Données : base Firestore de test `courses-buenos-test`, la production n\'est pas touchée.\n' +
+              '- Connexion Google : le domaine de l\'aperçu doit être autorisé dans Firebase Auth (fait une fois, voir docs/ci-cloud-run.md).';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner, repo: context.repo.repo,
+              issue_number: context.issue.number, per_page: 100
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                comment_id: existing.id, body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: context.issue.number, body
+              });
+            }
