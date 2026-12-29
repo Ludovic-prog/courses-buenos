@@ -45,6 +45,13 @@ jobs:
         run: |
           node -e "const fs=require('fs');const p='firebase-applet-config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.firestoreDatabaseId='${FIRESTORE_TEST_DATABASE}';fs.writeFileSync(p, JSON.stringify(c, null, 2) + '\n');console.log('firestoreDatabaseId =', c.firestoreDatabaseId);"
 
+      - name: Génération du seed minimal de test (workspace CI uniquement)
+        run: |
+          cat > seed-data.json << 'EOF'
+          { "household": { "name": "Famille Bueno — TEST", "invitedEmails": ["ludovicbueno@gmail.com", "marjoriechapuy@gmail.com", "mathis.bueno@gmail.com", "bueno.milo@gmail.com"] } }
+          EOF
+          echo "Seed minimal généré : sans lui, la base de test ne contient aucun foyer et même l'admin est refusé (accès révoqué). Fichier jamais commité ; le déploiement production refuse toujours sa présence."
+
       - name: Installation de Bun
         uses: oven-sh/setup-bun@v2
 
