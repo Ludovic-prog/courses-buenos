@@ -24,15 +24,11 @@ echo "== Téléchargement des règles (branche main du dépôt) =="
 curl -sL -o /tmp/firestore.rules https://raw.githubusercontent.com/Ludovic-prog/courses-buenos/main/firestore.rules
 wc -l /tmp/firestore.rules
 
-echo "== Création du ruleset (avec attachmentPoint sur la base de test) =="
-python3 - "$PROJECT" "$DB" << 'PYEOF' > /tmp/ruleset.json
-import json, sys
-project, db = sys.argv[1], sys.argv[2]
+echo "== Création du ruleset =="
+python3 - << 'PYEOF' > /tmp/ruleset.json
+import json
 content = open('/tmp/firestore.rules', encoding='utf-8').read()
-print(json.dumps({
-    "source": {"files": [{"name": "firestore.rules", "content": content}]},
-    "attachmentPoint": f"firestore.googleapis.com/projects/{project}/databases/{db}",
-}))
+print(json.dumps({"source": {"files": [{"name": "firestore.rules", "content": content}]}}))
 PYEOF
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d @/tmp/ruleset.json "$API/rulesets" > /tmp/ruleset-resp.json
