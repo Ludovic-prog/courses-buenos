@@ -63,6 +63,17 @@ rules_version = '2';
 //   dédoublonnée, 0..200 éléments non vides, longueur totale bornée par
 //   isValidStringList — borne 128 nominale par élément, appliquée en
 //   moyenne via la longueur jointe, réserve de l'audit de la 6e série),
+//   ingredientsAjustes (optionnel, 7e série : carte { identifiant
+//   d'ingrédient -> quantité TOTALE à acheter pour ce placement, dans
+//   l'unité de l'ingrédient } ; remplace la quantité calculée dans le
+//   récap. Validation structurelle par isValidQtyMap : nombre d'entrées
+//   borné (200), clé vide refusée, longueur des clés bornée en moyenne
+//   via la longueur jointe ; chaque valeur ne peut pas être bornée par
+//   les règles (pas d'itération sur une carte) — les valeurs sont
+//   assainies à la lecture, client et API agent ne retenant que des
+//   nombres finis dans [0, 1000000], sans coercition. Effacement :
+//   carte vide {} ou suppression du champ, jamais null — une clé
+//   présente doit être une carte),
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /eventRecipeBlocks/{blockId} (événements #122)
 //   fields: householdId ('famille-bueno'), eventId (string 1..128 single-segment, immutable FK -> /events),
@@ -175,6 +186,27 @@ service cloud.firestore {
         && lst.size() == lst.toSet().size()
         && !('' in lst)
         && lst.join('|').size() <= maxItems * (maxItemLen + 1);
+    }
+
+    // Carte d'ajustements de quantités (7e série, ingredientsAjustes des
+    // placements) : { identifiant d'ingrédient -> quantité totale }.
+    // Validation structurelle : le langage de règles ne permet pas
+    // d'itérer sur les entrées d'une carte — le nombre d'entrées est
+    // borné, la clé vide refusée, et la longueur des clés est bornée
+    // EN MOYENNE via leur longueur jointe (même tour que
+    // isValidStringList : 128 caractères par clé en moyenne). En
+    // revanche, chaque VALEUR ne peut pas être bornée ici : les valeurs
+    // sont assainies à la lecture (client : sanitizeQtyMap_ ; API
+    // agent : cleanQtyMap à l'écriture, sanitizeQtyMap à la lecture,
+    // et les deux calculs de récap) — seuls des nombres (jamais de
+    // coercition) finis dans [0, 1000000] sont exploités. La taille
+    // totale reste de toute façon plafonnée par la limite Firestore
+    // d'1 Mio par document.
+    function isValidQtyMap(m) {
+      return m is map
+        && m.size() <= 200
+        && !('' in m)
+        && m.keys().join('|').size() <= 200 * 129;
     }
 
     function isValidHousehold(data) {
@@ -328,7 +360,7 @@ service cloud.firestore {
 
     function isValidPlanningPlacement(data) {
       return hasRequiredFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'ingredientsExclus', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'ingredientsExclus', 'ingredientsAjustes', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && isSingleSegmentId(data.repasId)
         && isValidDateRequired(data.date)
@@ -337,6 +369,7 @@ service cloud.firestore {
         && data.aAcheter is bool
         && data.ordre is number && data.ordre >= 0 && data.ordre <= 100000
         && (!('ingredientsExclus' in data) || isValidStringList(data.ingredientsExclus, 0, 200, 128))
+        && (!('ingredientsAjustes' in data) || isValidQtyMap(data.ingredientsAjustes))
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

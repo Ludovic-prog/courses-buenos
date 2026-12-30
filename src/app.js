@@ -554,9 +554,36 @@ function mapPlanningPlacement(docSnap) {
     ingredientsExclus: Array.isArray(d.ingredientsExclus)
       ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x)
       : [],
+    // 7e série : quantités AJUSTÉES pour CE placement — carte
+    // { identifiant d'ingrédient : quantité TOTALE à acheter, dans
+    // l'unité de l'ingrédient }. Assainie à la lecture : seules les
+    // entrées à valeur numérique finie dans [0, 1000000] survivent
+    // (les règles Firestore bornent le nombre d'entrées mais ne peuvent
+    // pas valider chaque valeur d'une carte).
+    ingredientsAjustes: sanitizeQtyMap_(d.ingredientsAjustes),
     ordre: Number(d.ordre) || 0,
     createdByUid: d.createdByUid || '',
   };
+}
+
+// Carte d'ajustements de quantités { idIngrédient : quantité totale } :
+// ne retient que les entrées valides (clé chaîne 1..128, valeur NOMBRE
+// fini 0..1000000 arrondi à 3 décimales — aucune coercition : une
+// chaîne, un booléen ou null sont écartés, pas convertis), 200 entrées
+// max. Utilisée pour les placements du semainier (ingredientsAjustes).
+function sanitizeQtyMap_(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  let n = 0;
+  for (const k of Object.keys(v)) {
+    if (n >= 200) break;
+    if (typeof k !== 'string' || k.length < 1 || k.length > 128) continue;
+    const num = v[k];
+    if (typeof num !== 'number' || !Number.isFinite(num) || num < 0 || num > 1000000) continue;
+    out[k] = Math.round(num * 1000) / 1000;
+    n++;
+  }
+  return out;
 }
 
 async function authFetch(url, options = {}) {
@@ -942,6 +969,7 @@ function applyFiltersUi() {
   const et = $('eventTop'); if (et) et.style.display = filtersOpen ? '' : 'none';
   const ce = $('chipsEvents'); if (ce) ce.style.display = filtersOpen ? '' : 'none';
   const es = $('eventSummary'); if (es) es.style.display = filtersOpen ? 'none' : 'block';
+  syncPlanFiltersUi_();
   updateSummary();
 }
 
@@ -1067,6 +1095,9 @@ function resetFilters() {
     F.rayon = 'Tous'; F.acheter = 'Toutes'; F.panier = 'Tous'; F.freq = 'Toutes';
   } else if (currentView === 'recettes') {
     F.cat = 'Toutes'; F.racherter = 'Toutes';
+    // 7e série : en mode calendrier, « Réinitialiser » réinitialise
+    // aussi le filtre propre au calendrier (panneau #planFilters).
+    if (recettesMode === 'calendrier') planBuyFilter = 'Toutes';
   }
   buildChips();
   render();
@@ -1076,7 +1107,14 @@ function resetFilters() {
 
 function updateSummary() {
   const hideToggle = currentView === 'recap' || openRecetteId !== null;
-  const active = hideToggle ? [] : activeFiltersFor(currentView);
+  // 7e série : en mode calendrier, les filtres « actifs » sont ceux du
+  // calendrier (le filtre « à acheter » du panneau #planFilters), pas
+  // ceux de la vue liste — le compteur du bouton « Filtres » et le
+  // résumé doivent refléter ce que l'utilisateur voit.
+  const inCal = currentView === 'recettes' && recettesMode === 'calendrier';
+  const active = hideToggle ? [] : (inCal
+    ? (planBuyFilter !== 'Toutes' ? [`À acheter : ${planBuyFilter}`] : [])
+    : activeFiltersFor(currentView));
   const toggleBtn = $('toggleFilters');
   if (toggleBtn) {
     toggleBtn.style.display = hideToggle ? 'none' : '';
@@ -1756,6 +1794,7 @@ function openRecette(id) {
   recetteReturnTo = 'list'; _recapHistPushed = false;
   planCtx = null;
   openRecetteId = id;
+  syncPlanFiltersUi_();
   $('viewRecettes').style.display = 'none';
   $('viewRecettesBody').style.display = 'none';
   renderRecetteDetail();
@@ -2645,6 +2684,27 @@ function setPlanBuyFilter(v) {
   planBuyFilter = ['Toutes', 'Oui', 'Non'].includes(v) ? v : 'Toutes';
   render();
 }
+
+// 7e série : en vue calendrier, le panneau de filtres vit dans l'en-tête
+// épinglé (#planFilters, sous le basculeur Liste/Calendrier et le résumé
+// des filtres) — le calendrier défile à l'infini dans les deux sens, un
+// panneau rendu en haut du contenu défilant serait inatteignable (retour
+// de Ludovic : « je ne peux jamais aller en haut vu que c'est infini »).
+// Le panneau ne contient que le filtre propre au calendrier (« à
+// acheter », trois états) ; il s'affiche quand les filtres sont dépliés
+// (bouton « Filtres »), en mode calendrier, hors fiche recette. La vue
+// liste garde son panneau (#filtersRecettes) et son comportement.
+function syncPlanFiltersUi_() {
+  const el = $('planFilters');
+  if (!el) return;
+  const showPanel = currentView === 'recettes' && recettesMode === 'calendrier' && filtersOpen && !openRecetteId;
+  el.style.display = showPanel ? '' : 'none';
+  if (!showPanel) return;
+  el.innerHTML = '<div class="flabel">À acheter</div><div class="chips" role="group" aria-label="Filtre à acheter">' +
+    [['Toutes', 'Toutes'], ['Oui', 'À acheter'], ['Non', 'Pas à acheter']].map(([v, l]) =>
+      `<button type="button" class="chip${planBuyFilter === v ? ' on' : ''}" onclick="setPlanBuyFilter('${v}')">${l}</button>`).join('') +
+    '</div>';
+}
 function planIsBuy_(p, iso, today) { return p.aAcheter === true && iso >= today; }
 function planVisiblePlacements_(mealId, iso, today) {
   const pls = planPlacementsOfMeal(mealId);
@@ -2731,14 +2791,18 @@ function planDayHtml_(iso, today) {
         // 6e série : placement au panier → bouton 🧾 en bout de ligne
         // pour choisir LES ingrédients à mettre dans le panier (popup
         // openPlanIngs) ; un compteur n/m signale une sélection partielle.
+        // 7e série : la popup permet aussi d'ajuster les quantités — un
+        // « ✎ » signale des ajustements sans exclusion.
         // C'est un <button> : le moteur de glisser ignore les boutons.
         const pIngs = ingsOf(r.id);
         const pExcl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
         const pSel = pIngs.filter((i) => !pExcl.includes(i.id)).length;
+        const pHasAj = p.ingredientsAjustes && typeof p.ingredientsAjustes === 'object' && Object.keys(p.ingredientsAjustes).length > 0;
+        const pBadge = pExcl.length ? `<span class="plan-ings-n">${pSel}/${pIngs.length}</span>` : (pHasAj ? '<span class="plan-ings-n">✎</span>' : '');
         html += `<div class="item plan-row" data-dragkey="placement:${esc(p.id)}" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
           basketBtnHtml_(p.aAcheter, `togglePlacementBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du récap' : 'À acheter (récap)') +
           `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
-          (p.aAcheter ? `<button type="button" class="plan-ings-btn" title="Choisir les ingrédients à mettre dans le panier" aria-label="Choisir les ingrédients à mettre dans le panier" onclick="openPlanIngs('${jsStr(p.id)}')">🧾${pExcl.length ? `<span class="plan-ings-n">${pSel}/${pIngs.length}</span>` : ''}</button>` : '') +
+          (p.aAcheter ? `<button type="button" class="plan-ings-btn" title="Choisir les ingrédients et leurs quantités pour le panier" aria-label="Choisir les ingrédients et leurs quantités pour le panier" onclick="openPlanIngs('${jsStr(p.id)}')">🧾${pBadge}</button>` : '') +
         `</div>`;
       });
       html += '</div>';
@@ -2780,6 +2844,9 @@ function renderPlanning() {
   if (filters && currentView === 'recettes') filters.style.display = (isCal || ficheOpen) ? 'none' : '';
   const todayBtn = $('planTodayBtn');
   if (todayBtn) todayBtn.style.display = isCal ? '' : 'none';
+  // 7e série : le panneau de filtres du calendrier (#planFilters, en-tête
+  // épinglé) suit le même cycle de visibilité que le reste de la chrome.
+  syncPlanFiltersUi_();
   if (!isCal) {
     _planWasHidden = true;
     if (_planObserver) { _planObserver.disconnect(); _planObserver = null; }
@@ -2804,15 +2871,14 @@ function renderPlanning() {
       planTo = shiftIso_(target, 15);
     }
   }
-  // 6e série : rangée du filtre « à acheter » en tête du calendrier
-  // (trois états, comme la vue liste). Quand le filtre est actif et
+  // 6e série : filtre « à acheter » trois états, comme la vue liste.
+  // 7e série : sa rangée de puces a quitté le haut du contenu défilant —
+  // inatteignable en défilement infini — pour le panneau #planFilters de
+  // l'en-tête épinglé (syncPlanFiltersUi_). Quand le filtre est actif et
   // qu'aucun jour ne contient rien sur la fenêtre chargée, on n'arme
   // PAS les sentinelles : la liste vide les rendrait toutes visibles et
   // l'observateur étendrait la fenêtre en boucle.
-  let html = '<div class="chips plan-buy-chips" role="group" aria-label="Filtre à acheter">' +
-    [['Toutes', 'Toutes'], ['Oui', 'À acheter'], ['Non', 'Pas à acheter']].map(([v, l]) =>
-      `<button type="button" class="chip${planBuyFilter === v ? ' on' : ''}" onclick="setPlanBuyFilter('${v}')">${l}</button>`).join('') +
-    '</div><div class="plan-sentinel" id="planSentinelTop"></div>';
+  let html = '<div class="plan-sentinel" id="planSentinelTop"></div>';
   let renderedDays = 0;
   planDays_().forEach((iso) => { const h = planDayHtml_(iso, today); if (h) renderedDays++; html += h; });
   html += '<div class="plan-sentinel" id="planSentinelBottom"></div>';
@@ -3096,16 +3162,43 @@ async function togglePlanDayBuy(iso, v) {
   catch (err) { handleFirestoreError(err, OperationType.UPDATE, 'planningPlacements'); errorToast('Erreur de mise à jour de la journée.'); }
 }
 
-// ---------- Sélection des ingrédients d'un placement (6e série) ----------
+// ---------- Sélection des ingrédients d'un placement (6e série, 7e série) ----------
 // Quand un placement est au panier, le bouton 🧾 en bout de ligne ouvre
-// cette popup : la liste des ingrédients de la recette (présentation
-// alignée sur la fiche : nom, quantité pour le nombre de personnes du
-// placement, rayon), chacun cochable. La sélection est propre au
-// placement et stockée en EXCLUSIONS (champ `ingredientsExclus` : les
-// identifiants des ingrédients à NE PAS mettre dans le panier) — défaut :
-// aucun exclu = tous pris, et un ingrédient ajouté plus tard à la recette
-// est inclus par défaut. Le récap (buildRecapData et API agents) ne
-// retient que les ingrédients non exclus.
+// cette popup. 6e série : liste d'ingrédients cochables, sélection
+// propre au placement stockée en EXCLUSIONS (champ `ingredientsExclus` :
+// les identifiants des ingrédients à NE PAS mettre dans le panier) —
+// défaut : aucun exclu = tous pris, et un ingrédient ajouté plus tard à
+// la recette est inclus par défaut.
+// 7e série (demande de Ludovic) : la popup reprend la VUE DE LA FICHE
+// RECETTE (lignes .ingline : quantité par personne, badge ×N ou
+// « ajusté », steppers 0 / − / total / ＋) pour AJUSTER LES QUANTITÉS
+// pour ce placement, en plus d'inclure/exclure. Les ajustements vivent
+// dans le champ `ingredientsAjustes` du placement : carte
+// { identifiant d'ingrédient : quantité TOTALE à acheter pour ce
+// placement, dans l'unité de l'ingrédient }. Priorité du récap
+// (buildRecapData et API agents, calcul partagé planIngQty_) :
+// exclu → ignoré ; ajusté → la quantité ajustée ; sinon la règle de la
+// recette (ingrédient « ajusté » → sa quantité absolue, sinon
+// quantité par personne × personnes du placement).
+// La poubelle de la fiche n'est PAS reprise : elle supprimerait
+// l'ingrédient de la recette ; ici l'exclusion passe par la case à cocher.
+function planIngQty_(p, ing) {
+  const aj = p.ingredientsAjustes;
+  if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
+    // Défense en profondeur (audit de la 7e série) : la borne est portée
+    // par le calcul lui-même, pas seulement par l'assainissement à la
+    // lecture — nombre strict (pas de coercition), fini, [0, 1000000].
+    const v = aj[ing.id];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000) return v;
+  }
+  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
+}
+// Quantité « naturelle » d'un ingrédient pour un placement (sans
+// ajustement propre au placement) : sert de référence au stepper —
+// revenir à cette valeur retire l'ajustement au lieu de le figer.
+function planIngNaturalQty_(p, ing) {
+  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
+}
 let planIngsId = null;
 function openPlanIngs(placementId) {
   planIngsId = placementId;
@@ -3128,28 +3221,54 @@ function renderPlanIngs() {
   const title = $('planIngsTitle');
   if (title) title.textContent = `Ingrédients — ${r.recette}`;
   const sub = $('planIngsSub');
-  if (sub) sub.textContent = `${fmtRecetteDate(p.date)}${meal ? ' · ' + meal.type : ''} · 👥 ${p.personnes} pers. — coche les ingrédients à mettre dans le panier.`;
+  if (sub) sub.textContent = `${fmtRecetteDate(p.date)}${meal ? ' · ' + meal.type : ''} · 👥 ${p.personnes} pers. — coche les ingrédients à mettre dans le panier et ajuste leurs quantités pour ce placement.`;
   const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
+  const aj = (p.ingredientsAjustes && typeof p.ingredientsAjustes === 'object') ? p.ingredientsAjustes : {};
   const ings = ingsOf(r.id);
   box.innerHTML = ings.length ? ings.map((ing) => {
     const inc = !excl.includes(ing.id);
-    const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
+    const hasAj = Object.prototype.hasOwnProperty.call(aj, ing.id) && typeof aj[ing.id] === 'number' && Number.isFinite(aj[ing.id]) && aj[ing.id] >= 0 && aj[ing.id] <= 1000000;
+    const q = planIngQty_(p, ing);
     const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
-    return `<label class="plan-ing-row"><input type="checkbox" ${inc ? 'checked' : ''} onchange="togglePlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',this.checked)"><span class="plan-ing-main"><span class="plan-ing-name">${esc(ing.name)}</span><span class="plan-ing-sub">${esc(ing.rayon)}</span></span><span class="plan-ing-qty">${fmtQty(q)}${unitStr}</span></label>`;
+    const chip = !inc
+      ? `<span class="ingchip excl">exclu</span>`
+      : hasAj
+        ? `<span class="ingchip adj">ajusté</span><button type="button" class="iconbtn" title="Revenir à la quantité calculée" aria-label="Revenir à la quantité calculée" onclick="resyncPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}')">↺</button>`
+        : ing.mode === 'ajusté'
+          ? `<span class="ingchip adj">ajusté</span>`
+          : `<span class="ingchip follow">×${p.personnes}</span>`;
+    const dis = inc ? '' : ' disabled';
+    return `<div class="plan-ing-wrap">` +
+      `<input type="checkbox" class="plan-ing-check" ${inc ? 'checked' : ''} title="${inc ? 'Retirer du panier pour ce placement' : 'Mettre dans le panier pour ce placement'}" aria-label="Ingrédient dans le panier pour ce placement" onchange="togglePlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',this.checked)">` +
+      `<div class="ingline${inc ? '' : ' excluded'}">` +
+        `<div class="ing-row-top">` +
+          `<div class="iname"><div class="inametxt">${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
+          `<div class="ing-row-badges">${chip}</div>` +
+        `</div>` +
+        `<div class="ing-row-bottom">` +
+          `<span class="istep"><button type="button" class="zero" title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}')"${dis}>0</button><button type="button" aria-label="Diminuer" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',-1)"${dis}>−</button><span class="iqty">${fmtQty(q)}${unitStr}</span><button type="button" aria-label="Augmenter" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',1)"${dis}>+</button></span>` +
+        `</div>` +
+      `</div>` +
+    `</div>`;
   }).join('') : '<div class="count">Aucun ingrédient dans cette recette.</div>';
 }
-async function savePlanIngsExclus_(p, excl) {
+// Écriture des champs de sélection du placement (exclusions et/ou
+// ajustements), avec mise à jour optimiste de la popup et de la ligne du
+// calendrier (le snapshot Firestore confirmera juste après).
+async function persistPlanIngs_(p, fields, errMsg) {
   try {
-    await updateDoc(doc(db, 'planningPlacements', p.id), { ingredientsExclus: excl, updatedAt: serverTimestamp() });
-    // Rafraîchissement optimiste de la popup (le snapshot Firestore
-    // remplacera DATA juste après ; la ligne du calendrier suit).
-    p.ingredientsExclus = excl;
+    await updateDoc(doc(db, 'planningPlacements', p.id), { ...fields, updatedAt: serverTimestamp() });
+    Object.assign(p, fields);
     if (planIngsId === p.id) renderPlanIngs();
+    render();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `planningPlacements/${p.id}`);
-    errorToast('Erreur : sélection des ingrédients non enregistrée.');
+    errorToast(errMsg);
     if (planIngsId === p.id) renderPlanIngs();
   }
+}
+async function savePlanIngsExclus_(p, excl) {
+  await persistPlanIngs_(p, { ingredientsExclus: excl }, 'Erreur : sélection des ingrédients non enregistrée.');
 }
 async function togglePlanIng(placementId, ingId, included) {
   const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
@@ -3160,6 +3279,34 @@ async function togglePlanIng(placementId, ingId, included) {
 async function setAllPlanIngs(included) {
   const p = DATA.planningPlacements.find((x) => x.id === planIngsId); if (!p) return;
   await savePlanIngsExclus_(p, included ? [] : ingsOf(p.recetteId).map((i) => i.id));
+}
+// Stepper de la popup : pas d'une part de personne (comme stepIng de la
+// fiche). La quantité écrite est le TOTAL pour ce placement ; retomber
+// sur la quantité naturelle retire l'ajustement (retour au « suivi »).
+async function stepPlanIng(placementId, ingId, dir) {
+  const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
+  const ing = DATA.recetteIngs.find((x) => x.id === ingId); if (!ing) return;
+  const step = Number(ing.base) > 0 ? Number(ing.base) : 1;
+  const q = Math.max(0, Math.min(1000000, Math.round((planIngQty_(p, ing) + dir * step) * 1000) / 1000));
+  await setPlanIngQty_(p, ing, q);
+}
+async function zeroPlanIng(placementId, ingId) {
+  const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
+  const ing = DATA.recetteIngs.find((x) => x.id === ingId); if (!ing) return;
+  await setPlanIngQty_(p, ing, 0);
+}
+async function resyncPlanIng(placementId, ingId) {
+  const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
+  const aj = { ...((p.ingredientsAjustes && typeof p.ingredientsAjustes === 'object') ? p.ingredientsAjustes : {}) };
+  if (!Object.prototype.hasOwnProperty.call(aj, ingId)) return;
+  delete aj[ingId];
+  await persistPlanIngs_(p, { ingredientsAjustes: aj }, 'Erreur : quantité non enregistrée.');
+}
+async function setPlanIngQty_(p, ing, q) {
+  const aj = { ...((p.ingredientsAjustes && typeof p.ingredientsAjustes === 'object') ? p.ingredientsAjustes : {}) };
+  if (Math.abs(q - planIngNaturalQty_(p, ing)) < 1e-9) delete aj[ing.id];
+  else aj[ing.id] = q;
+  await persistPlanIngs_(p, { ingredientsAjustes: aj }, 'Erreur : quantité non enregistrée.');
 }
 
 async function stepPlacementPers(id, d) {
@@ -3703,10 +3850,13 @@ function buildRecapData() {
     const label = `${r.recette} · ${fmtRecetteDate(p.date)} ${meal.type || ''}`.trim();
     // 6e série : sélection d'ingrédients propre au placement — seuls les
     // ingrédients NON exclus entrent dans le récap (défaut : tous).
+    // 7e série : une quantité AJUSTÉE pour ce placement (ingredientsAjustes)
+    // remplace la quantité calculée — calcul partagé planIngQty_, identique
+    // à celui de l'API agents.
     const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
     ingsOf(r.id).forEach((ing) => {
       if (excl.includes(ing.id)) return;
-      const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
+      const q = planIngQty_(p, ing);
       if (Math.round(q * 1e6) <= 0) return;
       const key = `${ing.name.trim().toLowerCase()}|${ing.unit}`;
       if (!merged[key]) {
@@ -6980,7 +7130,7 @@ function buildAccountAiPrompt(target) {
       `2. Pour ajouter des courses : cherche d’abord avec list_courses (q) pour réutiliser les fiches existantes, puis utilise upsert_courses avec mode: "add" (déduplication automatique sans accents).`,
       `   Valeurs valides : panier ∈ ["Vide", "Panier Auchan", "Panier Leclerc"], frequence ∈ ["Non définie", "Récurrent", "Rare"].`,
       `3. Pour rayer un article acheté : mets nb à 0 via update_course (remet panier à "Vide"). N’utilise PAS delete_course sauf demande explicite.`,
-      `4. Pour la liste complète à acheter : appelle get_recap (articles nb > 0 + ingrédients des recettes cochées aAcheter: true + ingrédients des placements du semainier cochés, cumulés sans dédoublonnage). Un placement peut exclure certains ingrédients (ingredientsExclus : identifiants d'ingrédients de la recette) : seuls les ingrédients non exclus entrent dans le récap pour ce placement.`,
+      `4. Pour la liste complète à acheter : appelle get_recap (articles nb > 0 + ingrédients des recettes cochées aAcheter: true + ingrédients des placements du semainier cochés, cumulés sans dédoublonnage). Un placement peut exclure certains ingrédients (ingredientsExclus : identifiants d'ingrédients de la recette) : seuls les ingrédients non exclus entrent dans le récap pour ce placement. Un placement peut aussi porter des quantités ajustées (ingredientsAjustes : carte identifiant d'ingrédient → quantité TOTALE à acheter pour ce placement, dans l'unité de l'ingrédient) : le récap utilise alors cette quantité telle quelle pour l'ingrédient concerné.`,
       `5. Pour les recettes : base = quantité par personne. Cocher aAcheter: true ajoute automatiquement les ingrédients au récap.`,
       `6. SEMAINIER : quand l’utilisateur parle des recettes de la semaine, des menus ou des repas à venir, PLACE les recettes dans le calendrier plutôt que de seulement cocher le catalogue : get_planning pour voir la semaine, create_planning_meal (date + type parmi mealTypes) si le repas n’existe pas, puis add_placement (repasId, recetteId, personnes, aAcheter). Chaque placement a son propre nombre de personnes et sa propre coche « à acheter », cumulée avec celle du catalogue dans le récap.`,
       `7. Pour les événements : appelle list_events puis get_event. Un article va soit sur un type de repas ("Petit déjeuner" | "Brunch" | "Midi" | "Goûter" | "Dîner" + jour "YYYY-MM-DD"), soit dans une catégorie hors repas (ex. "Apéro", "À classer"). L’ancien "Soir" se dit désormais "Dîner".`,
@@ -7042,7 +7192,7 @@ function buildAccountAiPrompt(target) {
     `- partie : "Entrée" | "Plat" | "Dessert"`,
     ``,
     `=== BONNES PRATIQUES ===`,
-    `- SEMAINIER : quand l’utilisateur parle des recettes de la semaine, des menus ou des repas à venir, PLACE les recettes dans le calendrier (POST /planning/meals puis POST /planning/placements) plutôt que de seulement cocher le catalogue. Chaque placement a son propre nombre de personnes et sa propre coche "aAcheter", cumulée avec la coche du catalogue dans GET /recap (aucun dédoublonnage entre les deux). Un placement peut aussi porter "ingredientsExclus" (identifiants d'ingrédients de la recette à NE PAS acheter pour ce placement) : GET /recap ne retient alors que les autres ingrédients du placement.`,
+    `- SEMAINIER : quand l’utilisateur parle des recettes de la semaine, des menus ou des repas à venir, PLACE les recettes dans le calendrier (POST /planning/meals puis POST /planning/placements) plutôt que de seulement cocher le catalogue. Chaque placement a son propre nombre de personnes et sa propre coche "aAcheter", cumulée avec la coche du catalogue dans GET /recap (aucun dédoublonnage entre les deux). Un placement peut aussi porter "ingredientsExclus" (identifiants d'ingrédients de la recette à NE PAS acheter pour ce placement) : GET /recap ne retient alors que les autres ingrédients du placement. Il peut aussi porter "ingredientsAjustes" (carte identifiant d'ingrédient → quantité TOTALE à acheter pour ce placement, dans l'unité de l'ingrédient) : GET /recap utilise alors cette quantité telle quelle pour l'ingrédient concerné.`,
     `- Vérifie GET /courses?q=... avant d’ajouter pour éviter les doublons.`,
     `- Regroupe les ajouts dans un seul POST /courses/bulk avec "mode": "add".`,
     `- Pour une quantité, utilise uniquement les unités (unitesArticles / unitesIngredients) renvoyées par GET /me. Si l’unité voulue n’existe pas (ex. « sachet »), ne force pas une unité approchante : mets le mot de l’unité dans le nom de l’article ou de l’ingrédient, sans unité (ex. article « Sachet de salade », ingrédient « Gousse d’ail »).`,
@@ -7479,7 +7629,7 @@ Object.assign(window, {
   openPlanMealChooser, closePlanMealChooser, choosePlanMealType, askDeletePlanMeal,
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,
   togglePlacementBuy, stepPlacementPers, movePlacementOrdre,
-  setPlanBuyFilter, openPlanIngs, closePlanIngs, togglePlanIng, setAllPlanIngs,
+  setPlanBuyFilter, openPlanIngs, closePlanIngs, togglePlanIng, setAllPlanIngs, stepPlanIng, zeroPlanIng, resyncPlanIng,
   openPlanMove, closePlanMove, doPlanMove, askDeletePlacement, openRecetteFromPlanning,
   dragPointerDown,
   toggleBlockCollapse, openBlockHead, openAddEventItemToBlock,

@@ -61,6 +61,7 @@
   <div class="searchwrap"><span class="searchfield"><input id="rSearch" placeholder="Rechercher une recette…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('rSearch')">✕</button></span></div>
 </div>
 <div id="filterSummary"></div>
+<div id="planFilters" class="plan-filters" style="display:none"></div>
 <div id="viewEvents" style="display:none">
   <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="chips" id="chipsEvents"></div><div id="eventSummary" class="eventsummary-inline" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div><button type="button" id="toggleFiltersEvents" class="ev-filter-btn" onclick="foldFilters()">Filtres ▾</button><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
   <div id="eventTop">

@@ -60,6 +60,65 @@ function cleanIdList(v) {
   return out.length <= 200 ? out : null;
 }
 
+// Carte d'ajustements de quantités (7e série : ingredientsAjustes des
+// placements) — { identifiant d'ingrédient : quantité TOTALE à acheter
+// pour le placement, dans l'unité de l'ingrédient }. Validation stricte
+// à l'écriture (objet simple, 200 entrées max, clés de 1..128 caractères,
+// valeurs NOMBRES finis dans [0, 1000000] — aucune coercition : une
+// chaîne ou un booléen sont rejetés —, arrondies à 3 décimales) :
+// renvoie null si la valeur fournie n'est pas une carte valide.
+function cleanQtyMap(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const keys = Object.keys(v);
+  if (keys.length > 200) return null;
+  const out = {};
+  for (const k of keys) {
+    if (k.length < 1 || k.length > 128) return null;
+    const n = v[k];
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 1000000) return null;
+    out[k] = Math.round(n * 1000) / 1000;
+  }
+  return out;
+}
+
+// Assainissement à la LECTURE d'une carte d'ajustements : ne retient que
+// les entrées valides (mêmes bornes que cleanQtyMap, nombres stricts
+// sans coercition), sans échouer — les règles Firestore ne bornent les
+// valeurs que structurellement.
+function sanitizeQtyMap(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  let n = 0;
+  for (const k of Object.keys(v)) {
+    if (n >= 200) break;
+    if (k.length < 1 || k.length > 128) continue;
+    const num = v[k];
+    if (typeof num !== 'number' || !Number.isFinite(num) || num < 0 || num > 1000000) continue;
+    out[k] = Math.round(num * 1000) / 1000;
+    n++;
+  }
+  return out;
+}
+
+// Quantité d'un ingrédient pour un placement du semainier — calcul
+// PARTAGÉ avec l'app cliente (planIngQty_ dans src/app.js), à garder
+// identique : un ajustement propre au placement (ingredientsAjustes)
+// remplace la quantité calculée ; sinon ingrédient « ajusté » de la
+// recette → sa quantité absolue ; sinon quantité par personne ×
+// personnes du placement. (L'exclusion, ingredientsExclus, est traitée
+// par l'appelant.)
+function planPlacementIngQty(p, ing, pers) {
+  const aj = p ? p.ingredientsAjustes : null;
+  if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
+    // Défense en profondeur (audit de la 7e série) : la borne est portée
+    // par le calcul lui-même — nombre strict (pas de coercition), fini,
+    // [0, 1000000] — même si l'appelant n'a pas assaini la carte.
+    const v = aj[ing.id];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000) return v;
+  }
+  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * pers;
+}
+
 function cleanQteNombre(v) {
   if (v === undefined) return undefined;
   if (v === null || v === '') return null;
@@ -474,6 +533,9 @@ function createAgentModule(deps) {
       ingredientsExclus: Array.isArray(d.ingredientsExclus)
         ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
         : [],
+      // 7e série : quantités ajustées pour ce placement
+      // ({ identifiant d'ingrédient : quantité totale }) — défaut : aucune.
+      ingredientsAjustes: sanitizeQtyMap(d.ingredientsAjustes),
       ordre: Number(d.ordre) || 0,
     };
   }
@@ -1044,10 +1106,18 @@ function createAgentModule(deps) {
         const label = `${rec.recette || ''} · ${meal.date || p.date || ''} ${meal.type || ''}`.trim();
         // 6e série : seuls les ingrédients NON exclus du placement
         // entrent dans le récap (même calcul que l'app cliente).
+        // 7e série : une quantité ajustée propre au placement
+        // (ingredientsAjustes) remplace la quantité calculée — calcul
+        // partagé planPlacementIngQty, identique à celui de l'app.
+        // Le document est lu BRUT : la carte d'ajustements est assainie
+        // ici avant exploitation (audit de la 7e série — les règles ne
+        // bornent pas les valeurs, l'assainissement à la lecture est la
+        // parade, il doit couvrir CE chemin comme les autres).
+        const pSan = { ...p, ingredientsAjustes: sanitizeQtyMap(p.ingredientsAjustes) };
         const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
         for (const ing of ingsByRecette.get(p.recetteId) || []) {
           if (excl.includes(ing.id)) continue;
-          const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * pers;
+          const q = planPlacementIngQty(pSan, ing, pers);
           if (Math.round(q * 1e6) <= 0) continue;
           addLine(ing, q, { type: 'planning', name: label, qty: Math.round(q * 100) / 100 });
         }
@@ -1564,6 +1634,11 @@ function createAgentModule(deps) {
         ingredientsExclus = cleanIdList(body.ingredientsExclus);
         if (ingredientsExclus === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
       }
+      let ingredientsAjustes;
+      if (body.ingredientsAjustes !== undefined) {
+        ingredientsAjustes = cleanQtyMap(body.ingredientsAjustes);
+        if (ingredientsAjustes === null) throw httpError(400, 'ingredientsAjustes invalide (carte identifiant → quantité totale, 200 entrées max, valeurs 0..1000000).');
+      }
       const [mealSnap, recSnap] = await Promise.all([
         db.collection('planningMeals').doc(repasId).get(),
         db.collection('recettes').doc(recetteId).get(),
@@ -1582,6 +1657,7 @@ function createAgentModule(deps) {
         personnes,
         aAcheter: body.aAcheter === true,
         ...(ingredientsExclus !== undefined ? { ingredientsExclus } : {}),
+        ...(ingredientsAjustes !== undefined ? { ingredientsAjustes } : {}),
         ordre,
         createdByUid: `agent:${agent.id}`.slice(0, 128),
         createdAt: now,
@@ -1611,6 +1687,11 @@ function createAgentModule(deps) {
         const list = cleanIdList(fields.ingredientsExclus);
         if (list === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
         upd.ingredientsExclus = list;
+      }
+      if (fields.ingredientsAjustes !== undefined) {
+        const map = cleanQtyMap(fields.ingredientsAjustes);
+        if (map === null) throw httpError(400, 'ingredientsAjustes invalide (carte identifiant → quantité totale, 200 entrées max, valeurs 0..1000000).');
+        upd.ingredientsAjustes = map;
       }
       if (fields.ordre !== undefined) {
         const o = Number(fields.ordre);
@@ -2024,7 +2105,7 @@ function createAgentModule(deps) {
         '/planning/placements': {
           post: {
             operationId: 'createPlacement',
-            summary: 'Placer une recette dans un repas du semainier (personnes, aAcheter, ingredientsExclus optionnel)',
+            summary: 'Placer une recette dans un repas du semainier (personnes, aAcheter, ingredientsExclus et ingredientsAjustes optionnels)',
             requestBody: {
               required: true,
               content: {
@@ -2038,6 +2119,7 @@ function createAgentModule(deps) {
                       personnes: { type: 'integer', minimum: 1, maximum: 99 },
                       aAcheter: { type: 'boolean' },
                       ingredientsExclus: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Identifiants des ingrédients de la recette à exclure du récap pour ce placement (défaut : aucun).' },
+                      ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 }, description: 'Carte identifiant d’ingrédient → quantité TOTALE à acheter pour ce placement, dans l’unité de l’ingrédient ; remplace la quantité calculée dans le récap (défaut : aucune).' },
                     },
                   },
                 },
@@ -2049,7 +2131,7 @@ function createAgentModule(deps) {
         '/planning/placements/{id}': {
           patch: {
             operationId: 'updatePlacement',
-            summary: 'Modifier un placement (personnes, aAcheter, ordre, ingredientsExclus)',
+            summary: 'Modifier un placement (personnes, aAcheter, ordre, ingredientsExclus, ingredientsAjustes)',
             parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
             responses: { '200': { description: 'OK' } },
           },
@@ -2362,7 +2444,7 @@ function createAgentModule(deps) {
     {
       name: 'get_recap',
       scope: 'full',
-      description: 'Calcule le récapitulatif de courses fusionné par rayon (articles nb > 0 + ingrédients des recettes cochées du catalogue + ingrédients des placements du semainier cochés, hors ingrédients exclus par placement via ingredientsExclus, cumulés sans dédoublonnage).',
+      description: 'Calcule le récapitulatif de courses fusionné par rayon (articles nb > 0 + ingrédients des recettes cochées du catalogue + ingrédients des placements du semainier cochés, hors ingrédients exclus par placement via ingredientsExclus, quantités ajustées par placement via ingredientsAjustes, cumulés sans dédoublonnage).',
       inputSchema: { type: 'object', properties: {} },
     },
     {
@@ -2399,7 +2481,7 @@ function createAgentModule(deps) {
     {
       name: 'add_placement',
       scope: 'full',
-      description: 'Place une recette dans un repas du semainier, avec un nombre de personnes propre au placement et une coche « à acheter » propre au placement (cumulée avec la coche du catalogue dans le récapitulatif). ingredientsExclus (optionnel) : identifiants des ingrédients de la recette à exclure du récap pour ce placement.',
+      description: 'Place une recette dans un repas du semainier, avec un nombre de personnes propre au placement et une coche « à acheter » propre au placement (cumulée avec la coche du catalogue dans le récapitulatif). ingredientsExclus (optionnel) : identifiants des ingrédients de la recette à exclure du récap pour ce placement. ingredientsAjustes (optionnel) : carte identifiant d’ingrédient → quantité TOTALE à acheter pour ce placement (dans l’unité de l’ingrédient), qui remplace la quantité calculée dans le récap.',
       inputSchema: {
         type: 'object',
         required: ['repasId', 'recetteId'],
@@ -2409,13 +2491,14 @@ function createAgentModule(deps) {
           personnes: { type: 'integer', minimum: 1, maximum: 99 },
           aAcheter: { type: 'boolean' },
           ingredientsExclus: { type: 'array', items: { type: 'string' } },
+          ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 } },
         },
       },
     },
     {
       name: 'update_placement',
       scope: 'full',
-      description: 'Modifie un placement du semainier (personnes, aAcheter, ordre, ingredientsExclus).',
+      description: 'Modifie un placement du semainier (personnes, aAcheter, ordre, ingredientsExclus, ingredientsAjustes).',
       inputSchema: {
         type: 'object',
         required: ['id'],
@@ -2425,6 +2508,7 @@ function createAgentModule(deps) {
           aAcheter: { type: 'boolean' },
           ordre: { type: 'number' },
           ingredientsExclus: { type: 'array', items: { type: 'string' } },
+          ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 } },
         },
       },
     },
