@@ -480,6 +480,10 @@ function mapEventItem(docSnap) {
     image: d.image || '',
     partie: d.partie || '',
     commentaire: d.commentaire || '',
+    // Quantité structurée (3e série, harmonisation avec les articles de
+    // courses) : nombre + unité de la liste contrôlée, en plus du compteur.
+    qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
+    qteUnite: d.qteUnite || '',
     blocId: d.blocId || '',
     createdByUid: d.createdByUid || '',
   };
@@ -1020,6 +1024,9 @@ function openAddRecetteFromSearch() {
 function show(v) {
   if (openRecetteId) releaseWakeLock(true);
   currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
+  recetteCatMenuOpen = false; ficheFieldEdit = '';
+  ficheEtapesEditing = false; ficheEtapesDraft = null;
+  blockFicheKey = '';
   $('viewCourses').style.display = v === 'courses' ? '' : 'none';
   $('viewRecettes').style.display = v === 'recettes' ? '' : 'none';
   const modeToggle = $('recettesModeToggle');
@@ -1220,13 +1227,16 @@ function render() {
       ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddRecetteFromSearch()">＋ Créer « ${esc(rawRSearch)} »</button></div>`
       : '';
     const recettesRowsHtml = rl.map((r) => (
-      `<div class="recrow"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span><button class="rarrow" title="Ingrédients" aria-label="Ingrédients" onclick="openRecette('${jsStr(r.id)}')">›</button></div>`
+      // 3e série : toute la ligne ouvre la fiche (plus de chevron à
+      // droite) ; la case garde son propre geste (stopPropagation).
+      `<div class="recrow" title="Ouvrir la fiche" onclick="openRecette('${jsStr(r.id)}')"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span></div>`
     )).join('');
     $('listRecettes').innerHTML = createRecetteHtml + (recettesRowsHtml || '<div class="count">Aucune recette</div>');
   }
 
   renderPlanning();
   renderRecetteDetail();
+  if (blockFicheKey) renderBlockFiche();
   renderRecap();
   renderEvents();
   updateSummary();
@@ -1735,6 +1745,8 @@ function openRecette(id) {
 }
 function closeRecette() {
   releaseWakeLock(true);
+  recetteCatMenuOpen = false; ficheFieldEdit = '';
+  ficheEtapesEditing = false; ficheEtapesDraft = null;
   if (recetteReturnTo === 'recap') {
     backToRecapFromPane();
     return;
@@ -2107,12 +2119,35 @@ function etapesCmd(textareaId, cmd) {
   else if (cmd === 'list') document.execCommand('insertUnorderedList', false, null);
 }
 
+// Édition en place de la fiche recette (3e série) : menu du type,
+// champ en cours d'édition (date / occasion) et éditeur d'étapes intégré
+// à la fiche — la pop-up d'édition globale n'est plus le passage obligé.
+let recetteCatMenuOpen = false;
+let ficheFieldEdit = ''; // '', 'jour', 'occasion'
+let ficheEtapesEditing = false;
+let ficheEtapesDraft = null;
+let ficheEtapesForId = '';
+
 function renderRecetteDetail() {
   const box = $('viewRecetteDetail');
   if (!box) return;
   if (!openRecetteId) { box.style.display = 'none'; box.innerHTML = ''; return; }
   const r = DATA.recettes.find((x) => x.id === openRecetteId);
   if (!r) { releaseWakeLock(true); openRecetteId = null; box.style.display = 'none'; box.innerHTML = ''; return; }
+  if (ficheEtapesForId !== r.id) {
+    ficheEtapesForId = r.id;
+    ficheEtapesEditing = false; ficheEtapesDraft = null;
+    recetteCatMenuOpen = false; ficheFieldEdit = '';
+  }
+  // Un instantané Firestore peut forcer un re-rendu pendant l'édition des
+  // étapes : on préserve le brouillon et le mode (visuel / texte) pour
+  // restaurer l'éditeur tel quel après la reconstruction du DOM.
+  let ficheEtapesWasVisual = false;
+  if (ficheEtapesEditing) {
+    ficheEtapesWasVisual = !!(etapesEditors_['ficheEtapes'] && etapesEditors_['ficheEtapes'].active);
+    const ta0 = $('ficheEtapes');
+    if (ta0) { syncEtapesEditor('ficheEtapes'); ficheEtapesDraft = ta0.value; }
+  }
   const pers = personsOf(r);
   const ings = ingsOf(r.id);
 
@@ -2120,13 +2155,26 @@ function renderRecetteDetail() {
   // Retours de test (2e série) : l'en-tête ne répète ni la catégorie (déjà
   // portée par l'icône du voletHead) ni les occurrences planifiées (elles
   // sont détaillées dans la section des placements, plus bas).
+  // 3e série : date et occasion s'éditent en place, dans la fiche — le
+  // badge devient un champ au toucher.
   const dayLabel = fmtRecetteDate(r.jour);
-  if (dayLabel) metaBadges.push(`<span class="rmeta-badge">📅 ${esc(dayLabel)}</span>`);
-  if (r.occasion && r.occasion.trim()) metaBadges.push(`<span class="rmeta-badge">✨ ${esc(r.occasion.trim())}</span>`);
+  if (ficheFieldEdit === 'jour') {
+    metaBadges.push(`<input type="date" class="rmeta-input" id="ficheJourInput" value="${esc(r.jour || '')}" aria-label="Date de la recette" onchange="saveRecetteJour('${jsStr(r.id)}',this.value)" onblur="ficheFieldDone()">`);
+  } else {
+    metaBadges.push(`<button type="button" class="rmeta-badge btnlike" title="Modifier la date" onclick="ficheEditField('jour')">📅 ${dayLabel ? esc(dayLabel) : 'Ajouter une date'}</button>`);
+  }
+  if (ficheFieldEdit === 'occasion') {
+    metaBadges.push(`<input type="text" class="rmeta-input" id="ficheOccasionInput" value="${esc(r.occasion || '')}" placeholder="Occasion…" aria-label="Occasion" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onblur="saveRecetteOccasion('${jsStr(r.id)}')">`);
+  } else if (r.occasion && r.occasion.trim()) {
+    metaBadges.push(`<button type="button" class="rmeta-badge btnlike" title="Modifier l’occasion" onclick="ficheEditField('occasion')">✨ ${esc(r.occasion.trim())}</button>`);
+  }
   const planMealByIdD = {};
   DATA.planningMeals.forEach((m) => { planMealByIdD[m.id] = m; });
+  // 3e série : seules les occurrences d'aujourd'hui et futures sont
+  // affichées (les passées n'ont plus d'intérêt dans la fiche).
+  const todayPlan = todayIso_();
   const mesPlacements = DATA.planningPlacements
-    .filter((p) => p.recetteId === r.id)
+    .filter((p) => p.recetteId === r.id && p.date >= todayPlan)
     .sort((a, b) => a.date.localeCompare(b.date));
   // Section des placements (retours de test, 2e série) : plus de titre
   // « Dans le semainier » — une ligne par placement de la recette, avec un
@@ -2182,24 +2230,154 @@ function renderRecetteDetail() {
     : '<div class="count" style="padding:6px 2px">Aucun ingrédient pour le moment.</div>';
 
   const etapesText = (r.etapes || '').trim();
-  const prepHtml =
-    `<div class="recette-prep-card">` +
-      `<div class="recette-prep-head"><h3>📝 Préparation</h3>${etapesText ? `<button type="button" class="recette-prep-edit" title="Modifier la préparation" aria-label="Modifier la préparation" onclick="editRecette('${jsStr(r.id)}','eEtapes')">✎</button>` : ''}</div>` +
-      (etapesText
-        ? `<div class="recette-prep-body">${renderEtapesHtml(etapesText)}</div>`
-        : `<button type="button" class="prep-add-btn" onclick="editRecette('${jsStr(r.id)}','eEtapes')">＋ Ajouter les étapes</button>`) +
-    `</div>`;
+  // 3e série : les étapes s'éditent directement dans la fiche (éditeur
+  // visuel intégré, même machinerie que la pop-up : initEtapesEditor sur
+  // le textarea de la fiche) — plus de détour par l'édition globale.
+  let prepHtml;
+  if (ficheEtapesEditing) {
+    const draft = ficheEtapesDraft != null ? ficheEtapesDraft : (r.etapes || '');
+    prepHtml =
+      `<div class="recette-prep-card">` +
+        `<div class="recette-prep-head"><h3>📝 Préparation</h3></div>` +
+        `<label class="wide fiche-etapes-label">Étapes<textarea id="ficheEtapes" rows="8" placeholder="Les étapes de la recette, dans l'ordre…">${esc(draft)}</textarea></label>` +
+        `<div class="fiche-etapes-actions"><button type="button" class="grey" onclick="cancelFicheEtapes()">Annuler</button><button type="button" onclick="saveFicheEtapes('${jsStr(r.id)}')">Enregistrer</button></div>` +
+      `</div>`;
+  } else {
+    prepHtml =
+      `<div class="recette-prep-card">` +
+        `<div class="recette-prep-head"><h3>📝 Préparation</h3>${etapesText ? `<button type="button" class="recette-prep-edit" title="Modifier la préparation" aria-label="Modifier la préparation" onclick="startFicheEtapesEdit()">✎</button>` : ''}</div>` +
+        (etapesText
+          ? `<div class="recette-prep-body">${renderEtapesHtml(etapesText)}</div>`
+          : `<button type="button" class="prep-add-btn" onclick="startFicheEtapesEdit()">＋ Ajouter les étapes</button>`) +
+      `</div>`;
+  }
 
+  // 3e série : fiche éditable en place — le titre est un champ, l'icône
+  // du type ouvre le menu des types, le crayon d'édition globale a
+  // disparu. Les occurrences (aujourd'hui + futur) passent AU-DESSUS de
+  // la ligne « personnes + Cuisiner ».
+  const catMenuHtml = recetteCatMenuOpen
+    ? `<div class="catmenu" role="menu" aria-label="Type de recette">${RECETTE_CATS.map((c) => `<button type="button" class="catmenu-item${c === r.categorie ? ' on' : ''}" onclick="setRecetteCategorie('${jsStr(r.id)}','${jsStr(c)}')"><span class="catmenu-ic">${iconRecette({ categorie: c })}</span>${esc(c)}</button>`).join('')}</div>`
+    : '';
   box.innerHTML =
-    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><span class="icon">${iconRecette(r)}</span><span class="vtitle">${esc(r.recette)}</span><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('${jsStr(r.id)}')">✎</button><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
+    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><button type="button" class="iconbtn cat-icon-btn" title="Type : ${esc(r.categorie || 'Plat')} — toucher pour changer" aria-label="Changer le type de recette" onclick="toggleRecetteCatMenu()">${iconRecette(r)}</button><input class="vtitle-input" id="recTitleInput" value="${esc(r.recette)}" aria-label="Nom de la recette" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onblur="saveRecetteTitle('${jsStr(r.id)}')"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
+    catMenuHtml +
     subbarHtml +
-    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" title="Nouvel ingrédient" aria-label="Nouvel ingrédient" onclick="openIngEdit(null)">＋</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button></div>` +
     planCardHtml +
+    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" title="Nouvel ingrédient" aria-label="Nouvel ingrédient" onclick="openIngEdit(null)">＋</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button></div>` +
     ingsHtml +
     prepHtml;
   box.style.display = '';
+  if (ficheEtapesEditing && $('ficheEtapes')) {
+    initEtapesEditor('ficheEtapes');
+    if (ficheEtapesWasVisual) toggleEtapesEditor('ficheEtapes');
+  }
   if (cookState) renderCook();
 }
+// ---------- Édition en place de la fiche recette (3e série) ----------
+function toggleRecetteCatMenu() {
+  recetteCatMenuOpen = !recetteCatMenuOpen;
+  render();
+}
+async function setRecetteCategorie(id, cat) {
+  recetteCatMenuOpen = false;
+  if (!RECETTE_CATS.includes(cat)) { render(); return; }
+  const r = DATA.recettes.find((x) => x.id === id);
+  if (!r || r.categorie === cat) { render(); return; }
+  try {
+    await updateDoc(doc(db, 'recettes', id), { categorie: cat, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+    errorToast('Erreur : type non enregistré.');
+    render();
+  }
+}
+async function saveRecetteTitle(id) {
+  const inp = $('recTitleInput'); if (!inp) return;
+  const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
+  const v = inp.value.trim().slice(0, 200);
+  if (!v) { inp.value = r.recette; return; }
+  if (v === r.recette) return;
+  try {
+    await updateDoc(doc(db, 'recettes', id), { recette: v, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+    errorToast('Erreur : titre non enregistré.');
+    render();
+  }
+}
+function ficheEditField(f) {
+  ficheFieldEdit = f;
+  render();
+  const inp = $(f === 'jour' ? 'ficheJourInput' : 'ficheOccasionInput');
+  if (inp) {
+    inp.focus();
+    if (f === 'jour' && inp.showPicker) { try { inp.showPicker(); } catch (_) {} }
+    if (f === 'occasion' && inp.select) inp.select();
+  }
+}
+function ficheFieldDone() {
+  if (!ficheFieldEdit) return;
+  ficheFieldEdit = '';
+  render();
+}
+async function saveRecetteJour(id, v) {
+  ficheFieldEdit = '';
+  const val = /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '';
+  const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
+  if ((r.jour || '') === val) { render(); return; }
+  try {
+    await updateDoc(doc(db, 'recettes', id), { jour: val, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+    errorToast('Erreur : date non enregistrée.');
+    render();
+  }
+}
+async function saveRecetteOccasion(id) {
+  const inp = $('ficheOccasionInput'); if (!inp) return;
+  ficheFieldEdit = '';
+  const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
+  const v = inp.value.trim().slice(0, 120);
+  if ((r.occasion || '') === v) { render(); return; }
+  try {
+    await updateDoc(doc(db, 'recettes', id), { occasion: v, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+    errorToast('Erreur : occasion non enregistrée.');
+    render();
+  }
+}
+function startFicheEtapesEdit() {
+  const r = DATA.recettes.find((x) => x.id === openRecetteId); if (!r) return;
+  ficheEtapesForId = r.id;
+  ficheEtapesEditing = true;
+  ficheEtapesDraft = r.etapes || '';
+  render();
+  const ta = $('ficheEtapes');
+  if (ta) ta.focus();
+}
+function cancelFicheEtapes() {
+  ficheEtapesEditing = false;
+  ficheEtapesDraft = null;
+  render();
+}
+async function saveFicheEtapes(id) {
+  syncEtapesEditor('ficheEtapes');
+  const ta = $('ficheEtapes');
+  const val = ta ? ta.value.slice(0, 10000) : '';
+  ficheEtapesEditing = false;
+  ficheEtapesDraft = null;
+  try {
+    await updateDoc(doc(db, 'recettes', id), { etapes: val, updatedAt: serverTimestamp() });
+    msg('Préparation enregistrée');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
+    errorToast('Erreur : préparation non enregistrée.');
+    render();
+  }
+}
+
 async function setPersons(id, n) {
   n = Math.max(1, Math.min(99, Math.round(Number(n) || 1)));
   try {
@@ -2394,6 +2572,14 @@ function planDaySummary_(iso) {
   }).join(' · ');
 }
 
+// Retour de test (3e série) : le « pris / pas pris » se lit d'un coup
+// d'œil sur un panier — barré de rouge quand ce n'est pas pris, coche
+// verte par-dessus quand c'est pris. Remplace les cases à cocher des
+// placements et de la journée entière.
+function basketBtnHtml_(taken, onclickJs, title, small) {
+  return `<button type="button" class="basketbtn${small ? ' sm' : ''} ${taken ? 'on' : 'off'}" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${taken ? 'true' : 'false'}" onclick="${onclickJs}">🧺</button>`;
+}
+
 function planDayHtml_(iso, today) {
   const meals = planMealsOfDay(iso);
   const open = planOpenDays[iso] !== undefined ? planOpenDays[iso] : iso === today;
@@ -2402,7 +2588,7 @@ function planDayHtml_(iso, today) {
   let html = `<div class="plan-day${iso === today ? ' today' : ''}" id="plan-day-${iso}" data-droptarget="day" data-date="${iso}">` +
     `<div class="plan-day-head">` +
       `<button type="button" class="plan-day-toggle" onclick="togglePlanDay('${iso}')"><span class="plan-day-title">${fmtDay(iso).j} ${fmtDay(iso).s}${iso === today ? ' · Aujourd’hui' : ''}</span><span class="plan-day-chev">${open ? '▾' : '▸'}</span></button>` +
-      (allPl.length ? `<label class="plan-day-buy" title="Cocher / décocher toute la journée dans le récap"><input type="checkbox" ${allChecked ? 'checked' : ''} onchange="togglePlanDayBuy('${iso}',this.checked)"> 🛒</label>` : '') +
+      (allPl.length ? basketBtnHtml_(allChecked, `togglePlanDayBuy('${iso}',${!allChecked})`, 'Prendre / retirer toute la journée dans le récap', true) : '') +
       `<button type="button" class="part-add-btn" title="Ajouter un repas" aria-label="Ajouter un repas" onclick="openPlanMealChooser('${iso}')">＋</button>` +
     `</div>`;
   if (!open) {
@@ -2420,12 +2606,14 @@ function planDayHtml_(iso, today) {
       pls.forEach((p) => {
         const r = DATA.recettes.find((x) => x.id === p.recetteId);
         if (!r) return;
-        // Ligne épurée (retour de test) : case « à acheter » tout à gauche,
-        // aucun bouton — le tap ouvre la fiche recette où vivent les actions
-        // du placement (personnes, déplacer, retirer). Appui long = glisser.
+        // Ligne épurée (retours de test) : panier « à acheter » tout à
+        // gauche, aucun autre bouton — le tap ouvre la fiche recette où
+        // vivent les actions du placement (personnes, déplacer, retirer).
+        // Appui long = glisser. 3e série : plus de type de plat affiché,
+        // nombre de personnes à la suite du nom, sans le mot « pers. ».
         html += `<div class="item plan-row" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
-          `<input type="checkbox" ${p.aAcheter ? 'checked' : ''} title="À acheter (récap)" onchange="togglePlacementBuy('${jsStr(p.id)}',this.checked)">` +
-          `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)}</div><div class="sub">${esc(r.categorie || '')} · 👥 ${p.personnes} pers.</div></div>` +
+          basketBtnHtml_(p.aAcheter, `togglePlacementBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du récap' : 'À acheter (récap)') +
+          `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
         `</div>`;
       });
       html += '</div>';
@@ -2437,6 +2625,10 @@ function planDayHtml_(iso, today) {
 function renderPlanning() {
   const body = $('viewPlanningBody');
   if (!body) return;
+  // Glisser actif : ne pas reconstruire le DOM sous le doigt (la source et
+  // les cibles de dépôt seraient remplacées) ; le rendu est rattrapé à la
+  // fin du geste (dragPointerUp_).
+  if (_drag && _drag.active) { _planRenderDeferred = true; return; }
   const isCal = recettesMode === 'calendrier' && currentView === 'recettes' && !openRecetteId;
   const listBox = $('listRecettes');
   const count = $('countRecettes');
@@ -2506,6 +2698,13 @@ function bindPlanSentinels_() {
 
 function extendPlan_(dir) {
   ensurePlanWindow_();
+  if (_drag && _drag.active) {
+    // Pendant un glisser, l'auto-défilement peut déclencher la sentinelle :
+    // on étend la fenêtre sans reconstruire (rendu différé à la fin du geste).
+    if (dir < 0) planFrom = shiftIso_(planFrom, -14); else planTo = shiftIso_(planTo, 14);
+    _planRenderDeferred = true;
+    return;
+  }
   if (dir < 0) {
     const prevH = document.documentElement ? document.documentElement.scrollHeight : 0;
     planFrom = shiftIso_(planFrom, -14);
@@ -2784,7 +2983,12 @@ function openRecetteFromPlanning(placementId) {
 // pointeur avec fantôme visuel, dépôt sur une cible [data-droptarget] ;
 // dépôt hors cible ou simple tap = annulation sans effet. Pointer events
 // uniquement (souris + tactile), pas d'HTML5 drag & drop.
-let _drag = null; // { kind, id, sx, sy, x, y, dx, dy, active, ghost, target, src, timer }
+let _drag = null; // { kind, id, sx, sy, x, y, dx, dy, active, ghost, target, src, timer, pointerId, prevTouchAction }
+// Renders différés pendant un glisser actif : reconstruire la liste
+// (innerHTML) détacherait la source et les cibles de dépôt en plein geste.
+let _planRenderDeferred = false;
+let _eventsRenderDeferred = false;
+function dragContextMenu_(e) { if (_drag) e.preventDefault(); }
 function dragPointerDown(e, kind, id) {
   if (e.button !== undefined && e.button > 0) return;
   if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, a')) return;
@@ -2792,11 +2996,15 @@ function dragPointerDown(e, kind, id) {
   _drag = {
     kind, id, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY,
     dx: 0, dy: 0, active: false, ghost: null, target: null, src: e.currentTarget, timer: null,
+    pointerId: e.pointerId != null ? e.pointerId : null, prevTouchAction: null,
   };
   _drag.timer = setTimeout(dragActivate_, 300);
   document.addEventListener('pointermove', dragPointerMove_, { passive: false });
   document.addEventListener('pointerup', dragPointerUp_, { passive: false });
   document.addEventListener('pointercancel', dragPointerUp_, { passive: false });
+  // L'appui long tactile peut ouvrir le menu contextuel (Android) ou la
+  // sélection de texte : les deux annulent le pointeur et tuaient le geste.
+  document.addEventListener('contextmenu', dragContextMenu_, true);
 }
 function dragActivate_() {
   if (!_drag || _drag.active) return;
@@ -2804,6 +3012,20 @@ function dragActivate_() {
   if (!src || !document.contains(src)) { dragCleanup_(); return; }
   const r = src.getBoundingClientRect();
   _drag.active = true;
+  // Correctif (retour de test, 3e série) : sans `touch-action:none`, le
+  // navigateur gardait la main sur le geste tactile dès le premier
+  // mouvement après l'appui long — il le convertissait en défilement et
+  // émettait `pointercancel`, donc le glisser « ne fonctionnait pas ».
+  // Le doigt n'a pas encore bougé au moment de l'activation (tout
+  // mouvement > 10 px avant la fin du timer annule la saisie) : poser
+  // `touch-action:none` ici, sur la source, suffit à garder le geste.
+  // La capture du pointeur garantit ensuite la réception des move/up
+  // même si le doigt quitte l'élément source.
+  _drag.prevTouchAction = src.style.touchAction || '';
+  src.style.touchAction = 'none';
+  if (_drag.pointerId != null && src.setPointerCapture) {
+    try { src.setPointerCapture(_drag.pointerId); } catch (_) {}
+  }
   _drag.dx = _drag.x - r.left;
   _drag.dy = _drag.y - r.top;
   const ghost = src.cloneNode(true);
@@ -2852,17 +3074,31 @@ function dragPointerUp_() {
     _lastDragEnd = Date.now();
     if (target) dragResolveDrop_(d, target);
   }
+  // Rattraper les rendus différés pendant le geste (fenêtre du calendrier
+  // étendue par l'auto-défilement, instantanés Firestore…).
+  if (_planRenderDeferred || _eventsRenderDeferred) {
+    _planRenderDeferred = false;
+    _eventsRenderDeferred = false;
+    render();
+  }
 }
 function dragCleanup_() {
   if (!_drag) return;
   if (_drag.timer) clearTimeout(_drag.timer);
   if (_drag.ghost) _drag.ghost.remove();
   if (_drag.target) _drag.target.classList.remove('drop-hover');
-  if (_drag.src) _drag.src.classList.remove('drag-src');
+  if (_drag.src) {
+    _drag.src.classList.remove('drag-src');
+    if (_drag.prevTouchAction != null) _drag.src.style.touchAction = _drag.prevTouchAction;
+    if (_drag.pointerId != null && _drag.src.releasePointerCapture) {
+      try { _drag.src.releasePointerCapture(_drag.pointerId); } catch (_) {}
+    }
+  }
   document.body.classList.remove('drag-on');
   document.removeEventListener('pointermove', dragPointerMove_);
   document.removeEventListener('pointerup', dragPointerUp_);
   document.removeEventListener('pointercancel', dragPointerUp_);
+  document.removeEventListener('contextmenu', dragContextMenu_, true);
   _drag = null;
 }
 function dragResolveDrop_(d, target) {
@@ -3483,8 +3719,9 @@ function evAddFreeItem(jour, repas) {
 
 // --- ＋ de la ligne de date : ajouter une recette en choisissant le repas
 // concerné (créé au besoin), puis l'éditeur de bloc s'ouvre sur ce repas. ---
-function openEvAddRecette() {
+function openEvAddRecette(jourOpt) {
   const ev = curEvent(); if (!ev) return;
+  if (jourOpt) curDay = jourOpt; // mode « Tous » : le ＋ d'un jour vise ce jour-là
   const days = eventDays(ev);
   $('evAddRecetteTitle').textContent = days.length
     ? `Ajouter une recette — ${fmtDay(curDay).j} ${fmtDay(curDay).s}`
@@ -3547,6 +3784,99 @@ function openAddEventItemToBlock(key) {
   const sub = $('addEventItemSub');
   const b = DATA.eventBlocks.find((x) => x.id === key);
   if (sub && b) sub.textContent = `🧱 ${b.titre || b.categorie} · ${slotLabel(b.jour, b.repas)}`;
+}
+
+// ---------- Fiche d'un bloc recette d'événement (3e série) ----------
+// Cliquer la ligne d'un bloc ouvre sa fiche, harmonisée avec la fiche
+// recette du catalogue (même conteneur, même en-tête). Le bloc est une
+// COPIE propre à l'événement : titre, personnes, ingrédients et
+// préparation vivent dans l'événement (eventRecipeBlocks / eventItems) ;
+// rien ici n'écrit dans la recette d'origine du catalogue — le lien
+// `recetteId` n'est qu'une mention informative.
+let blockFicheKey = '';
+
+function openBlockFiche(key) {
+  if (Date.now() - _lastDragEnd < 350) return; // fin d'un glisser : pas d'ouverture parasite
+  const b = resolveBlockKey_(key); if (!b) return;
+  blockFicheKey = key;
+  $('viewEvents').style.display = 'none';
+  $('viewEventsBody').style.display = 'none';
+  renderBlockFiche();
+  updateSummary();
+  updateFabVisibility();
+  syncModalHistory();
+  window.scrollTo(0, 0);
+}
+
+function closeBlockFiche() {
+  blockFicheKey = '';
+  const box = $('viewRecetteDetail');
+  if (box) { box.style.display = 'none'; box.innerHTML = ''; }
+  if (currentView === 'events') {
+    $('viewEvents').style.display = '';
+    $('viewEventsBody').style.display = '';
+  }
+  render();
+  syncModalHistory();
+}
+
+function blockFicheItemRowHtml_(it) {
+  const qteLabel = eventItemQtyLabel_(it);
+  const nameHtml = editingItemNameId === it.id
+    ? `<input class="nameInput" id="itemNameInput" value="${esc(it.name)}" onblur="saveItemName('${jsStr(it.id)}')" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){window.cancelItemName()}">`
+    : `<div class="name" title="Toucher pour renommer" style="${it.achete ? 'text-decoration:line-through;color:#8a9a8a' : ''}" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
+  return `<div class="item"><input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)"><div class="grow">${nameHtml}</div><span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('${jsStr(it.id)}',${it.quantite - 1})">−</button><span class="n">${it.quantite}</span><button aria-label="Augmenter" onclick="setEventQty('${jsStr(it.id)}',${it.quantite + 1})">+</button></span><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
+}
+
+function renderBlockFiche() {
+  const box = $('viewRecetteDetail');
+  if (!box || !blockFicheKey) return;
+  const b = resolveBlockKey_(blockFicheKey);
+  if (!b) { closeBlockFiche(); return; }
+  const bKey = blockKey_(b);
+  const items = blockItems_(b, slotItemsOf_(b.jour || '', b.repas));
+  const linked = b.recetteId ? DATA.recettes.find((x) => x.id === b.recetteId) : null;
+  const badges = [`<span class="rmeta-badge">📅 ${esc(slotLabel(b.jour || '', b.repas))}</span>`];
+  if (linked) {
+    badges.push(`<span class="rmeta-badge" title="La fiche ci-dessous est la copie propre à l’événement : la modifier ne change pas la recette du catalogue.">🧱 Copie de « ${esc(linked.recette)} » — l’originale n’est pas modifiée</span>`);
+  } else if (b.pseudo) {
+    badges.push('<span class="rmeta-badge">Ancien titre de repas — ✎ permet de le convertir en bloc recette</span>');
+  }
+  const pers = Number(b.personnes) || 0;
+  const persHtml = (!b.pseudo && pers)
+    ? `<div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="blockFicheStepPers('${jsStr(bKey)}',-1)">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="blockFicheStepPers('${jsStr(bKey)}',1)">+</button></div>`
+    : '<div></div>';
+  const itemsHtml = items.length
+    ? items.map(blockFicheItemRowHtml_).join('')
+    : '<div class="count" style="padding:6px 2px">Aucun ingrédient dans ce bloc pour le moment.</div>';
+  const prepHtml = b.preparation
+    ? `<div class="recette-prep-card"><div class="recette-prep-head"><h3>📝 Préparation</h3></div><div class="recette-prep-body">${renderEtapesHtml(b.preparation)}</div></div>`
+    : '';
+  box.innerHTML =
+    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeBlockFiche()">‹</button><span class="icon">${iconRecette({ categorie: b.categorie })}</span><span class="vtitle">${esc(b.titre || b.categorie || 'Bloc recette')}</span><button class="iconbtn" title="Modifier le bloc" aria-label="Modifier le bloc" onclick="openBlockHead('${jsStr(bKey)}')">✎</button>${b.pseudo ? '' : `<button class="iconbtn" title="Supprimer le bloc" aria-label="Supprimer le bloc" onclick="askDeleteBlock('${jsStr(bKey)}')">🗑</button>`}</div>` +
+    `<div class="recette-subbar"><div class="rmeta-list">${badges.join('')}</div></div>` +
+    `<div class="ingtoprow">${persHtml}<button class="newbtn" title="Ajouter un ingrédient au bloc" aria-label="Ajouter un ingrédient au bloc" onclick="openAddEventItemToBlock('${jsStr(bKey)}')">＋</button></div>` +
+    itemsHtml +
+    prepHtml;
+  box.style.display = '';
+  if (editingItemNameId !== null) {
+    const inp = $('itemNameInput'); if (inp) { inp.focus(); inp.select(); }
+  }
+}
+
+async function blockFicheStepPers(key, d) {
+  const b = resolveBlockKey_(key); if (!b || b.pseudo) return;
+  const n = Math.max(1, Math.min(99, (Number(b.personnes) || planPers_()) + d));
+  if (n === b.personnes) return;
+  setPlanPers_(n); // même défaut « dernier nombre utilisé » que le semainier
+  try {
+    // Personnes du bloc uniquement (comme l'éditeur de bloc) : les
+    // ingrédients déjà importés ne sont pas recalculés.
+    await updateDoc(doc(db, 'eventRecipeBlocks', b.id), { personnes: n, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventRecipeBlocks/${b.id}`);
+    errorToast('Erreur : nombre de personnes non enregistré.');
+  }
 }
 
 function openBlockHead(key) {
@@ -3895,10 +4225,38 @@ function togglePartCollapse(p) {
 }
 function setCurPart(p) { curPart = p; renderEvents(); }
 function quickFocusPart(p) { openAddEventItem(p); }
-function pickDay(iso) { curDay = iso; if (isCatMeal()) curMeal = 'Dîner'; render(); }
+function pickDay(iso) { evShowAllDays = false; curDay = iso; if (isCatMeal()) curMeal = 'Dîner'; render(); }
 function pickMeal(m) { curMeal = m; render(); }
 
+// Filtres d'affichage de la vue événement (3e série) : catégorie hors
+// repas sélectionnée (chips sous les jours, comme avant) et mode « Tous »
+// qui affiche tous les jours avec leurs repas, comme le calendrier.
+let evCatFilter = '';
+let evShowAllDays = false;
+
+function pickEvCat(cat) {
+  evCatFilter = evCatFilter === cat ? '' : cat;
+  render();
+}
+function pickAllDays() {
+  evShowAllDays = true;
+  render();
+}
+
+// Libellé de la quantité structurée d'un article d'événement (même
+// composition que les articles de courses : « 500 g », « 2 bouteilles »…).
+function eventItemQtyLabel_(it) {
+  if (!it) return '';
+  if (typeof it.qteNombre === 'number' || (it.qteUnite != null && it.qteUnite !== '')) {
+    return composeQuantite(it.qteNombre, it.qteUnite || '');
+  }
+  return '';
+}
+
 function renderEvents() {
+  // Glisser d'un bloc en cours : ne pas reconstruire la liste sous le
+  // doigt ; le rendu est rattrapé à la fin du geste (dragPointerUp_).
+  if (_drag && _drag.active && _drag.kind === 'block') { _eventsRenderDeferred = true; return; }
   if (!initialLoaded.events || !initialLoaded.eventItems) {
     $('listEventItems').innerHTML = skeletonHtml(4);
     if ($('printMealBtn')) $('printMealBtn').style.display = 'none';
@@ -3930,11 +4288,24 @@ function renderEvents() {
   if (days.length && !days.includes(curDay)) { curDay = defaultDay_(days); curMeal = defaultMeal_(); }
   if (!days.length && !isCatMeal() && !EVENT_CATS.includes(curMeal)) curMeal = 'À classer';
   $('chipsDays').innerHTML = days.length
-    ? days.map((iso) => {
-      const cnt = curItems().filter((it) => it.jour === iso && !it.achete).length;
-      return `<button class="daychip${curDay === iso ? ' on' : ''}" data-droptarget="evday" data-jour="${iso}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
-    }).join('')
+    ? `<button class="daychip${evShowAllDays ? ' on' : ''}" onclick="pickAllDays()"><span class="daydate">Tous</span><small>les jours</small></button>` +
+      days.map((iso) => {
+        const cnt = curItems().filter((it) => it.jour === iso && !it.achete).length;
+        return `<button class="daychip${!evShowAllDays && curDay === iso ? ' on' : ''}" data-droptarget="evday" data-jour="${iso}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
+      }).join('')
     : '<div class="sub" style="padding:4px 2px">Sans dates : catégories seulement.</div>';
+  // Catégories hors repas (3e série) : remises sous les jours, au niveau
+  // du filtre — un toucher filtre la vue sur la catégorie, un second
+  // toucher sur la même la réaffiche entièrement.
+  const catsBox = $('chipsEvCats');
+  if (catsBox) {
+    catsBox.innerHTML = ev
+      ? EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).map((c) => {
+        const cnt = curItems().filter((it) => (it.jour || '') === '' && it.repas === c).length;
+        return `<button class="chip${evCatFilter === c ? ' on' : ''}" onclick="pickEvCat('${jsStr(c)}')">${MEAL_ICONS[c] || '📦'} ${esc(c)}${cnt ? ` (${cnt})` : ''}</button>`;
+      }).join('')
+      : '';
+  }
   // Retour de test : les repas ne sont plus un filtre — tous les repas du
   // jour sélectionné s'affichent en sections rétractables (voir plus bas).
   $('printMealBtn').style.display = (ev && days.length) ? '' : 'none';
@@ -3944,6 +4315,12 @@ function renderEvents() {
   let html = '';
   if (!ev) html = '<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
   else if (q) html = `<div class="rayonhead">🔎 ${items.length} résultat(s) dans l'événement</div>`;
+  else if (evCatFilter) {
+    html = `<div class="rayonhead slothead"><span>${MEAL_ICONS[evCatFilter] || '📦'} ${esc(evCatFilter)}</span></div>`;
+  }
+  else if (evShowAllDays && days.length) {
+    html = ''; // mode « Tous » : chaque jour a sa propre ligne de date plus bas
+  }
   else {
     // Ligne de la date : le ＋ ajoute une recette (choix du repas, créé au
     // besoin) — il remplace l'ancien bouton « Nouveau bloc recette ».
@@ -3955,9 +4332,10 @@ function renderEvents() {
       ? `<span class="selcircle${eventSel[it.id] ? ' on' : ''}" onclick="toggleEventSel('${jsStr(it.id)}')">${eventSel[it.id] ? '✓' : ''}</span>`
       : `<input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)">`;
     const thumb = it.image ? `<img class="thumb" loading="lazy" src="${esc(it.image)}" alt="">` : '';
+    const qteLabel = eventItemQtyLabel_(it);
     const nameHtml = editingItemNameId === it.id
       ? `<input class="nameInput" id="itemNameInput" value="${esc(it.name)}" onblur="saveItemName('${jsStr(it.id)}')" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){window.cancelItemName()}">`
-      : `<div class="name" title="Toucher pour renommer" style="${it.achete && !selectingEvent ? 'text-decoration:line-through;color:#8a9a8a' : ''}" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${q ? `<div class="sub">${esc(slotLabel(it.jour, it.repas || 'À classer'))}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
+      : `<div class="name" title="Toucher pour renommer" style="${it.achete && !selectingEvent ? 'text-decoration:line-through;color:#8a9a8a' : ''}" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${q ? `<div class="sub">${esc(slotLabel(it.jour, it.repas || 'À classer'))}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
     return `<div class="item${_newKeys['e' + it.id] ? ' newitem' : ''}">${left}${thumb}<div class="grow">${nameHtml}</div><span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('${jsStr(it.id)}',${it.quantite - 1})">−</button><span class="n">${it.quantite}</span><button aria-label="Augmenter" onclick="setEventQty('${jsStr(it.id)}',${it.quantite + 1})">+</button></span><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
   }
 
@@ -3966,12 +4344,12 @@ function renderEvents() {
   // recettes visibles quand c'est fermé — puis les catégories sans jour.
   // Chaque section contient ses blocs recette (#122) puis ses articles
   // libres groupés par rayon.
-  function evSlotSectionHtml(jour, repas) {
+  function evSlotSectionHtml(jour, repas, forceOpen) {
     const sItems = slotItemsOf_(jour, repas);
     const blocks = blocksForSlot(jour, repas);
     if (!sItems.length && !blocks.length) return '';
     const key = evMealKey_(jour, repas);
-    const open = _evMealOpen[key] === true;
+    const open = forceOpen === true || _evMealOpen[key] === true;
     const names = blocks.map((b) => b.titre || b.categorie).filter(Boolean);
     const summary = names.length ? names.join(' · ') : `${sItems.length} article(s)`;
     let out = `<div class="evmeal${open ? '' : ' closed'}" data-droptarget="evmeal" data-jour="${esc(jour)}" data-repas="${esc(repas)}">` +
@@ -3991,8 +4369,8 @@ function renderEvents() {
         const bKey = blockKey_(b);
         out += `<div class="blockcard"><div class="blockhead" onpointerdown="dragPointerDown(event,'block','${jsStr(bKey)}')">` +
           `<button type="button" class="part-toggle-btn" title="${collapsed ? 'Déplier' : 'Replier'}" aria-label="${collapsed ? 'Déplier' : 'Replier'} le bloc" aria-expanded="${!collapsed}" onclick="event.stopPropagation();toggleBlockCollapse('${jsStr(cKey)}')">${collapsed ? '▸' : '▾'}</button>` +
-          `<span class="pn">${iconRecette({ categorie: b.categorie })} ${esc(b.categorie)}</span>` +
-          `<span class="pt${b.titre ? '' : ' empty'}">${b.titre ? esc(b.titre) : '— sans titre'}</span>` +
+          `<span class="pn block-open" title="Ouvrir la fiche de la recette" onclick="openBlockFiche('${jsStr(bKey)}')">${iconRecette({ categorie: b.categorie })} ${esc(b.categorie)}</span>` +
+          `<span class="pt block-open${b.titre ? '' : ' empty'}" title="Ouvrir la fiche de la recette" onclick="openBlockFiche('${jsStr(bKey)}')">${b.titre ? esc(b.titre) : '— sans titre'}</span>` +
           (b.personnes ? `<span class="part-cnt">👥 ${b.personnes}</span>` : '') +
           (bItems.length ? `<span class="part-cnt">${bItems.length}</span>` : '') +
           (b.pseudo ? '<span class="part-cnt" title="Ancien titre de repas : touche ✎ pour le convertir en bloc">titre</span>' : '') +
@@ -4001,7 +4379,10 @@ function renderEvents() {
           `<button type="button" class="editbtn" title="Déplacer le bloc" aria-label="Déplacer le bloc" onclick="event.stopPropagation();openBlockMove('${jsStr(bKey)}')">⇄</button>` +
           `<button type="button" class="delbtn" title="Supprimer le bloc et ses articles" aria-label="Supprimer le bloc" onclick="event.stopPropagation();askDeleteBlock('${jsStr(bKey)}')">🗑</button>` +
           `</div>` +
-          (collapsed ? '' : (b.preparation ? `<div class="blockprep">${esc(b.preparation)}</div>` : '') + bItems.map(eventItemRowHtml).join('')) +
+          // 3e série : déplié, le bloc ne montre que ses ingrédients
+          // (c'est pour faire les courses) — la préparation vit dans la
+          // fiche du bloc, ouverte en touchant la ligne de la recette.
+          (collapsed ? '' : bItems.map(eventItemRowHtml).join('')) +
         `</div>`;
       });
       const free = sItems.filter((it) => !claimed.has(it.id));
@@ -4017,7 +4398,23 @@ function renderEvents() {
 
   if (ev && !q) {
     let sectionsHtml = '';
-    if (days.length) {
+    if (evCatFilter) {
+      // Filtre catégorie : seule la catégorie choisie, dépliée d'office.
+      sectionsHtml = evSlotSectionHtml('', evCatFilter, true)
+        || `<div class="count">Rien dans « ${esc(evCatFilter)} » pour le moment.</div>`;
+    } else if (evShowAllDays && days.length) {
+      // Mode « Tous » (3e série) : tous les jours s'enchaînent avec leurs
+      // repas, comme dans la vue calendrier — mêmes sections rétractables,
+      // ingrédients visibles en dépliant (c'est la vue pour faire les
+      // courses). Les catégories sans jour ferment la marche, une fois.
+      days.forEach((iso) => {
+        sectionsHtml += `<div class="rayonhead slothead"><span>📅 ${fmtDay(iso).j} ${fmtDay(iso).s}</span><div class="slothead-actions">${userRole !== 'event_guest' ? `<button type="button" class="slot-add-btn" title="Ajouter une recette ce jour-là" aria-label="Ajouter une recette ce jour-là" onclick="openEvAddRecette('${jsStr(iso)}')">＋</button>` : ''}</div></div>`;
+        let dayHtml = '';
+        MEAL_TYPES.forEach((m) => { dayHtml += evSlotSectionHtml(iso, m); });
+        sectionsHtml += dayHtml || '<div class="count">Rien ce jour-là.</div>';
+      });
+      EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
+    } else if (days.length) {
       MEAL_TYPES.forEach((m) => { sectionsHtml += evSlotSectionHtml(curDay, m); });
       EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
     } else {
@@ -4039,7 +4436,7 @@ function renderEvents() {
   if ($('recapOverlay') && $('recapOverlay').style.display === 'flex') renderEventRecap();
 }
 
-function pickEvent(id) { curEventId = id; eventSel = {}; editingItemNameId = null; curDay = ''; curMeal = 'À classer'; render(); }
+function pickEvent(id) { curEventId = id; eventSel = {}; editingItemNameId = null; curDay = ''; curMeal = 'À classer'; evCatFilter = ''; evShowAllDays = false; render(); }
 function toggleEvMenu(ev) {
   if (ev) ev.stopPropagation();
   const dd = $('evDropdown');
@@ -4296,6 +4693,9 @@ function openAddEventItem(part) {
   const nameInp = $('aeName'); if (nameInp) nameInp.value = '';
   const qtyInp = $('aeQty'); if (qtyInp) qtyInp.value = '1';
   const cmtInp = $('aeComment'); if (cmtInp) cmtInp.value = '';
+  const aeQN = $('aeQteNombre'); if (aeQN) aeQN.value = '';
+  const aeQU = $('aeQteUnite');
+  if (aeQU) aeQU.innerHTML = COURSE_UNITS.map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('');
   $('addEventItemOverlay').style.display = 'flex';
   setTimeout(() => { if (nameInp) nameInp.focus(); }, 40);
 }
@@ -4317,6 +4717,8 @@ async function saveAddEventItem() {
   }
   const qtyInp = $('aeQty');
   const quantite = Math.max(1, Math.min(999, Math.round(Number(qtyInp ? qtyInp.value : 1) || 1)));
+  const qteNombre = parseQteInput_($('aeQteNombre') ? $('aeQteNombre').value : '');
+  const qteUnite = $('aeQteUnite') ? $('aeQteUnite').value : '';
   const rayon = validRayon($('aeRayon') ? $('aeRayon').value : 'Autre');
   _lastEventRayon = rayon;
   const commentaire = ($('aeComment') ? $('aeComment').value : '').trim().slice(0, 1000);
@@ -4340,7 +4742,7 @@ async function saveAddEventItem() {
   try {
     if (userRole === 'event_guest') {
       await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(curEventId)}/items`, {
-        name: v.slice(0, 200), rayon, jour, repas: curMeal, partie, quantite, commentaire,
+        name: v.slice(0, 200), rayon, jour, repas: curMeal, partie, quantite, commentaire, qteNombre, qteUnite,
       });
       msg('Article ajouté');
       return;
@@ -4359,6 +4761,8 @@ async function saveAddEventItem() {
       image: '',
       partie,
       commentaire,
+      qteNombre,
+      qteUnite,
       ...(blocId ? { blocId } : {}),
       createdByUid: currentUser.uid,
       createdAt: serverTimestamp(),
@@ -4437,6 +4841,15 @@ function openEditItem(id) {
   $('editItemTitle').textContent = "Modifier l'article" + (it.ajoutePar ? ' - ajouté par ' + it.ajoutePar : '');
   $('editItemName').value = it.name;
   $('editItemComment').value = it.commentaire || '';
+  // Quantité structurée, comme la fiche article des courses (3e série).
+  const eiQN = $('editItemQteNombre');
+  if (eiQN) eiQN.value = typeof it.qteNombre === 'number' ? fmtQty(it.qteNombre) : '';
+  const eiQU = $('editItemQteUnite');
+  if (eiQU) {
+    const curU = it.qteUnite || '';
+    const unitOptions = COURSE_UNITS.includes(curU) ? COURSE_UNITS : [curU, ...COURSE_UNITS];
+    eiQU.innerHTML = unitOptions.map((u) => `<option value="${esc(u)}"${u === curU ? ' selected' : ''}>${esc(u)}</option>`).join('');
+  }
   setEditPart(it.partie || 'Plat');
   const themes = DATA.themes.slice();
   if (it.rayon && !themes.includes(it.rayon)) themes.push(it.rayon);
@@ -4468,6 +4881,8 @@ async function saveEditItem() {
     repas,
     partie: isMeal ? (validPart(editItemPart) || 'Plat') : '',
     commentaire: $('editItemComment').value.trim().slice(0, 1000),
+    qteNombre: parseQteInput_($('editItemQteNombre') ? $('editItemQteNombre').value : ''),
+    qteUnite: $('editItemQteUnite') ? $('editItemQteUnite').value : '',
   };
   try {
     if (userRole === 'event_guest') {
@@ -6179,7 +6594,7 @@ function getOpenOverlays() {
 }
 
 function currentModalDepth() {
-  return getOpenOverlays().length + (openRecetteId ? 1 : 0);
+  return getOpenOverlays().length + ((openRecetteId || blockFicheKey) ? 1 : 0);
 }
 
 function syncModalHistory() {
@@ -6216,6 +6631,10 @@ if (typeof window !== 'undefined') {
     if (openRecetteId !== null) {
       if (recetteReturnTo === 'recap') backToRecapFromPane();
       else closeRecette();
+      return;
+    }
+    if (blockFicheKey) {
+      closeBlockFiche();
       return;
     }
     const dd = $('evDropdown');
@@ -6305,6 +6724,11 @@ Object.assign(window, {
   convertPartToBlock, openBlockMove, closeBlockMove, doBlockMove, askDeleteBlock,
   pickBlockMoveDay, toggleEvMeal, openEvAddRecette, closeEvAddRecette, chooseEvAddMeal,
   openFindItemTo, evAddFreeItem,
+  toggleRecetteCatMenu, setRecetteCategorie, saveRecetteTitle,
+  ficheEditField, ficheFieldDone, saveRecetteJour, saveRecetteOccasion,
+  startFicheEtapesEdit, cancelFicheEtapes, saveFicheEtapes,
+  openBlockFiche, closeBlockFiche, blockFicheStepPers,
+  pickEvCat, pickAllDays,
 });
 
 applyFiltersUi();
