@@ -4457,8 +4457,9 @@ function buildAccountAiPrompt(target) {
       `4. Pour la liste complète à acheter : appelle get_recap (articles nb > 0 + ingrédients des recettes cochées aAcheter: true).`,
       `5. Pour les recettes : base = quantité par personne. Cocher aAcheter: true ajoute automatiquement les ingrédients au récap.`,
       `6. Pour les événements : appelle list_events puis get_event. Un article va soit sur un repas ("Midi" / "Soir" + jour "YYYY-MM-DD" + partie "Entrée" | "Plat" | "Dessert"), soit dans une catégorie hors repas (ex. "Apéro", "À classer").`,
-      `7. Sécurité : ne répète JAMAIS le jeton cb_... dans tes réponses et demande confirmation avant toute suppression définitive.`,
-      `8. Réponds en français, de façon claire et concise.`,
+      `7. Quantités : n’utilise que les unités renvoyées par get_context. Si l’unité voulue n’existe pas (ex. « sachet »), ne force pas une unité approchante : mets le mot de l’unité dans le nom de l’article ou de l’ingrédient, sans unité (ex. article « Sachet de salade », ingrédient « Gousse d’ail »).`,
+      `8. Sécurité : ne répète JAMAIS le jeton cb_... dans tes réponses et demande confirmation avant toute suppression définitive.`,
+      `9. Réponds en français, de façon claire et concise.`,
     ].join('\n');
   }
 
@@ -4506,6 +4507,7 @@ function buildAccountAiPrompt(target) {
     `=== BONNES PRATIQUES ===`,
     `- Vérifie GET /courses?q=... avant d’ajouter pour éviter les doublons.`,
     `- Regroupe les ajouts dans un seul POST /courses/bulk avec "mode": "add".`,
+    `- Pour une quantité, utilise uniquement les unités (unitesArticles / unitesIngredients) renvoyées par GET /me. Si l’unité voulue n’existe pas (ex. « sachet »), ne force pas une unité approchante : mets le mot de l’unité dans le nom de l’article ou de l’ingrédient, sans unité (ex. article « Sachet de salade », ingrédient « Gousse d’ail »).`,
     `- Pour rayer un article acheté, fais un PATCH avec "nb": 0 (pas de DELETE).`,
     `- Demande confirmation avant toute suppression définitive (DELETE).`,
     `- Ne révèle, n’affiche et ne logue JAMAIS le jeton cb_... dans tes messages.`,
