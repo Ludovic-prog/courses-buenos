@@ -3,6 +3,7 @@ import {
   doc,
   addDoc,
   getDoc,
+  getDocsFromServer,
   updateDoc,
   deleteDoc,
   onSnapshot,
@@ -181,6 +182,8 @@ let _newKeysTimer = null;
 const ME_CACHE_KEY = 'courses-buenos-me-cache';
 let _bootedFromCachedMe = false;
 let _networkListenersBound = false;
+let _planHealFn = null; // réparation des données du semainier (8e série), posée par startFamilySession
+let _planHealBound = false;
 let _isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
 function skeletonHtml(count = 4) {
@@ -838,6 +841,65 @@ async function startFamilySession(user) {
 
   const qByHh = (colName) => query(collection(db, colName), where('householdId', '==', HOUSEHOLD_ID));
 
+  // 8e série — auto-réparation des données du semainier. Après un
+  // rechargement complet, les écouteurs peuvent livrer un état PARTIEL
+  // issu du cache local persistant (documents évincés du cache, flux
+  // d'écoute en reprise différée sur réseau mobile) puis ne plus rien
+  // livrer : des repas s'affichaient alors sans leur détail (résumé des
+  // jours repliés comme sections dépliées), jusqu'à ce qu'une écriture
+  // force la synchronisation. On détecte cet état via
+  // `snap.metadata.fromCache` : tant qu'une des collections qui
+  // composent le détail d'un jour (repas, placements, recettes) n'a été
+  // vue que depuis le cache, une lecture SERVEUR directe
+  // (getDocsFromServer — canal indépendant du flux d'écoute) complète
+  // DATA, sans aucune action de l'utilisateur. Nouvel essai au retour
+  // de la connexion ('online') et au retour au premier plan
+  // ('visibilitychange'). Une collection dont le dernier instantané
+  // signale des écritures locales en attente (hasPendingWrites) est
+  // laissée aux écouteurs : la lecture serveur ne verrait pas encore
+  // ces écritures et les ferait disparaître de l'écran.
+  const planSnapState = { planningMeals: null, planningPlacements: null, recettes: null };
+  let planHealTimer = null;
+  let planHealInFlight = false;
+  const planHealNeeded_ = () => Object.keys(planSnapState)
+    .some((k) => planSnapState[k] && planSnapState[k].fromCache && !planSnapState[k].pending);
+  const healPlanningFromServer_ = async () => {
+    if (planHealInFlight || !currentUser || !planHealNeeded_()) return;
+    planHealInFlight = true;
+    try {
+      const cols = Object.keys(planSnapState)
+        .filter((k) => planSnapState[k] && planSnapState[k].fromCache && !planSnapState[k].pending);
+      const snaps = await Promise.all(cols.map((k) => getDocsFromServer(qByHh(k))));
+      cols.forEach((k, i) => {
+        if (k === 'planningMeals') DATA.planningMeals = snaps[i].docs.map(mapPlanningMeal);
+        else if (k === 'planningPlacements') DATA.planningPlacements = snaps[i].docs.map(mapPlanningPlacement);
+        else if (k === 'recettes') DATA.recettes = snaps[i].docs.map(mapRecette);
+        initialLoaded[k] = true;
+        planSnapState[k] = { fromCache: false, pending: false };
+      });
+      render();
+    } catch (_) {
+      // Hors ligne ou serveur injoignable : les écouteurs restent la
+      // source de vérité ; nouvel essai au prochain signal.
+    } finally {
+      planHealInFlight = false;
+    }
+  };
+  const notePlanSnap_ = (k, snap) => {
+    const md = (snap && snap.metadata) || {};
+    planSnapState[k] = { fromCache: md.fromCache === true, pending: md.hasPendingWrites === true };
+    if (planHealTimer) { clearTimeout(planHealTimer); planHealTimer = null; }
+    if (planHealNeeded_()) planHealTimer = setTimeout(healPlanningFromServer_, 1500);
+  };
+  _planHealFn = healPlanningFromServer_;
+  if (!_planHealBound) {
+    _planHealBound = true;
+    window.addEventListener('online', () => { if (_planHealFn) _planHealFn(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && _planHealFn) _planHealFn();
+    });
+  }
+
   unsubs.push(onSnapshot(qByHh('courses'), (snap) => {
     const docs = snap.docs.map(mapCourse);
     maybeHighlightNew('courses', docs, 'article', 'ajoutePar');
@@ -849,6 +911,7 @@ async function startFamilySession(user) {
     const docs = snap.docs.map(mapRecette);
     maybeHighlightNew('recettes', docs, 'recette', 'ajoutePar');
     DATA.recettes = docs;
+    notePlanSnap_('recettes', snap);
     render();
   }, onErr(OperationType.LIST, 'recettes')));
 
@@ -886,12 +949,14 @@ async function startFamilySession(user) {
   unsubs.push(onSnapshot(qByHh('planningMeals'), (snap) => {
     DATA.planningMeals = snap.docs.map(mapPlanningMeal);
     initialLoaded.planningMeals = true;
+    notePlanSnap_('planningMeals', snap);
     render();
   }, onErr(OperationType.LIST, 'planningMeals')));
 
   unsubs.push(onSnapshot(qByHh('planningPlacements'), (snap) => {
     DATA.planningPlacements = snap.docs.map(mapPlanningPlacement);
     initialLoaded.planningPlacements = true;
+    notePlanSnap_('planningPlacements', snap);
     render();
   }, onErr(OperationType.LIST, 'planningPlacements')));
 }
@@ -1100,7 +1165,11 @@ function resetFilters() {
     if (recettesMode === 'calendrier') planBuyFilter = 'Toutes';
   }
   buildChips();
-  render();
+  // 8e série : en mode calendrier, la réinitialisation change le filtre
+  // du calendrier (remis à « Toutes » ci-dessus) — elle recentre donc la
+  // vue sur aujourd'hui, comme tout changement de ce filtre.
+  if (currentView === 'recettes' && recettesMode === 'calendrier') recenterPlanToday_();
+  else render();
   updateSummary();
   msg('Filtres réinitialisés');
 }
@@ -2603,6 +2672,7 @@ const PLAN_ANCHOR_KEY = 'courses-buenos-plan-anchor';
 let planAnchorDay = null;
 try { planAnchorDay = localStorage.getItem(PLAN_ANCHOR_KEY) || null; } catch (_) {}
 let _planWasHidden = true; // la vue calendrier était masquée au dernier rendu
+let _planRecenterGuardUntil = 0; // anti-extension parasite juste après un recentrage (8e série)
 let _planScrollTick = false;
 let _lastDragEnd = 0; // fin du dernier glisser-déposer (anti-clic parasite)
 function setPlanAnchor_(iso) {
@@ -2682,7 +2752,11 @@ function planMealById_(id) { return DATA.planningMeals.find((m) => m.id === id) 
 let planBuyFilter = 'Toutes';
 function setPlanBuyFilter(v) {
   planBuyFilter = ['Toutes', 'Oui', 'Non'].includes(v) ? v : 'Toutes';
-  render();
+  // 8e série : TOUT changement du filtre du calendrier recentre la vue
+  // sur aujourd'hui (recenterPlanToday_) — y compris le retour à
+  // « Toutes », qui laissait la fenêtre et le défilement sur des dates
+  // lointaines après un usage du filtre.
+  recenterPlanToday_();
 }
 
 // 7e série : en vue calendrier, le panneau de filtres vit dans l'en-tête
@@ -2915,6 +2989,7 @@ function bindPlanSentinels_() {
 
 function extendPlan_(dir) {
   ensurePlanWindow_();
+  if (!_drag && Date.now() < _planRecenterGuardUntil) return;
   if (_drag) {
     // Pendant un geste (en attente ou actif), l'auto-défilement peut
     // déclencher la sentinelle : on étend la fenêtre sans reconstruire
@@ -2935,19 +3010,38 @@ function extendPlan_(dir) {
   }
 }
 
-function planToday() {
+// Recentrage déterministe du calendrier sur aujourd'hui : fenêtre
+// −7 j / +15 j recréée, jour courant déplié et ancré, défilement sur le
+// jour courant (même cible que la restauration d'ancre : décalage =
+// hauteur de l'en-tête épinglé — scrollIntoView collait le haut du jour
+// sous l'en-tête, « on arrive une ligne trop bas », 2e série).
+// Utilisé par le bouton « Aujourd'hui », par tout changement du filtre
+// « à acheter » et par « Réinitialiser » en mode calendrier (8e série) :
+// en mode filtré, les jours sans rien ne sont pas rendus, la page est
+// courte et les sentinelles restent dans la zone d'observation — la
+// fenêtre s'étendait alors en boucle (mesuré au banc : 849 jours après
+// un aller-retour de filtre) ; sans recentrage, le retour à « Toutes »
+// affichait des dates lointaines, passées ou futures.
+function recenterPlanToday_() {
   const t = todayIso_();
-  ensurePlanWindow_();
-  if (t < planFrom || t > planTo) { planFrom = shiftIso_(t, -7); planTo = shiftIso_(t, 15); }
+  // Pendant le recentrage, la position de défilement héritée (parfois
+  // très loin dans la fenêtre dérivée) dépasse la hauteur de la
+  // nouvelle page : le navigateur la rabat en bas, la sentinelle basse
+  // devient visible et étendrait la fenêtre fraîche de +14 j. On
+  // désarme les extensions un court instant, le temps que le
+  // défilement sur le jour courant soit appliqué.
+  _planRecenterGuardUntil = Date.now() + 500;
+  planFrom = shiftIso_(t, -7);
+  planTo = shiftIso_(t, 15);
   planOpenDays[t] = true;
   planDidScroll = true;
   setPlanAnchor_(t);
   render();
-  // Même cible que la restauration d'ancre (décalage = hauteur de l'en-tête
-  // épinglé) : scrollIntoView collait le haut du jour sous l'en-tête et la
-  // ligne de date restait masquée — « on arrive une ligne trop bas »
-  // (retour de test, 2e série).
   scrollToPlanDay_(t);
+}
+
+function planToday() {
+  recenterPlanToday_();
 }
 
 function togglePlanDay(iso) {
