@@ -283,7 +283,7 @@
     function itemRowHtml(it) {
       var nameHtml = editingNameId === it.id
         ? '<input class="nameInput" id="nameInput" value="' + esc(it.name) + '" onblur="saveName(\'' + jsStr(it.id) + '\')" onkeydown="if(event.key===\'Enter\')this.blur();if(event.key===\'Escape\'){cancelName()}">'
-        : '<div class="name" title="Toucher pour renommer" style="' + (it.achete ? 'text-decoration:line-through;color:#8a9a8a' : '') + '" onclick="editName(\'' + jsStr(it.id) + '\')">' + esc(it.name) + '</div>' +
+        : '<div class="name" title="Toucher pour renommer" onclick="editName(\'' + jsStr(it.id) + '\')">' + esc(it.name) + '</div>' +
           (q ? '<div class="sub">' + esc(slotLabel(it.jour, it.repas || 'À classer')) + '</div>' : '') +
           (it.commentaire ? '<div class="cmt">' + esc(it.commentaire) + '</div>' : '');
       return '<div class="item' + (_newKeys[it.id] ? ' newitem' : '') + '"><input type="checkbox" ' + (it.achete ? 'checked' : '') + ' onchange="toggleItem(\'' + jsStr(it.id) + '\',this.checked)">' +

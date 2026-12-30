@@ -104,7 +104,7 @@
   </div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
   <div id="listEventItems"></div>
-  <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap/orga des repas</button>
+  <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap des repas</button>
   <button class="extractbtn" onclick="openExtractChoice()">Extraire les courses</button>
   <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
 </div>
@@ -192,8 +192,10 @@
   <select id="editItemQteUnite"></select>
   <div class="flabel" style="padding-left:0">Rayon</div>
   <select id="editItemRayon"></select>
+  <div class="flabel" style="padding-left:0">Jour</div>
+  <select id="editItemDay" onchange="onEditItemDayChange()"></select>
   <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
-  <select id="editItemSlot" onchange="onEditItemSlotChange()"></select>
+  <select id="editItemMeal" onchange="onEditItemMealChange()"></select>
   <div id="editItemPartWrap">
     <div class="flabel" style="padding-left:0">Partie du repas</div>
     <div class="seg">
@@ -332,7 +334,7 @@
   <button class="grey" onclick="closeShare()">Fermer</button>
 </div></div>
 <div class="overlay" id="recapOverlay" onclick="if(event.target===this)closeRecap()"><div class="sheet">
-  <h2>Récap/orga des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
+  <h2>Récap des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
   <button class="grey" onclick="closeRecap()">Fermer</button>
 </div></div>
 <div class="overlay center" id="evAddRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeEvAddRecette()"><div class="sheet">
