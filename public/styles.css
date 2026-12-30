@@ -14,6 +14,9 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
   .item input[type=checkbox]{width:26px;height:26px;flex:none}
   .grow{flex:1;min-width:0}
   .item .grow.course-tap{cursor:pointer}
+  /* 11e série : lignes d'articles d'événement et d'ingrédients de la
+     fiche bloc — le texte de la ligne ouvre l'édition (plus de crayon). */
+  #listEventItems .item .grow, #viewRecetteDetail .item .grow{cursor:pointer}
   .name{font-weight:600}
   .icon{flex:none;font-size:24px;width:34px;text-align:center}
   .thumb{flex:none;width:46px;height:46px;border-radius:11px;object-fit:cover;background:#eef4ee}

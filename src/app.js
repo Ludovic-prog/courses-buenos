@@ -1146,6 +1146,10 @@ function show(v) {
   $('tabEvents').className = v === 'events' ? 'on' : '';
   $('tabRecap').className = v === 'recap' ? 'on' : '';
   render();
+  // 11e série : à l'entrée dans la vue Événements, la puce du jour
+  // sélectionné doit être visible dans sa rangée (voir
+  // scrollEvChipsIntoView_).
+  if (v === 'events') scrollEvChipsIntoView_(true);
   syncModalHistory();
 }
 
@@ -1153,6 +1157,10 @@ function foldFilters() {
   filtersOpen = !filtersOpen;
   try { localStorage.setItem(FILTERS_STORAGE_KEY, filtersOpen ? '1' : '0'); } catch (_) {}
   applyFiltersUi();
+  // 11e série : déplier les filtres en vue Événements révèle les rangées
+  // de puces — la puce sélectionnée y est ramenée dans le champ (le
+  // repliage rend l'appel inopérant, rangées masquées).
+  if (currentView === 'events') scrollEvChipsIntoView_(true);
 }
 
 function resetFilters() {
@@ -4324,7 +4332,7 @@ function backToRecapFromPane() { recetteReturnTo = 'list'; _recapHistPushed = fa
 
 // ---------- Events ----------
 let curEventId = null, selectingCourses = false, courseSel = {}, lastCourseIds = [];
-let selectingEvent = false, eventSel = {}, editingItemId = null, editingItemNameId = null;
+let selectingEvent = false, eventSel = {}, editingItemId = null;
 let curDay = '', curMeal = 'À classer', curPart = 'Plat', editingPart = null, editItemPart = 'Plat';
 let _recapOpen = {}, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null;
 let _findOpen = {}, _findPending = {}, _collapsedParts = {}, _addEventItemPart = '', _lastEventRayon = '';
@@ -4534,12 +4542,14 @@ function closeBlockFiche() {
 
 function blockFicheItemRowHtml_(it) {
   const qteLabel = eventItemQtyLabel_(it);
-  const nameHtml = editingItemNameId === it.id
-    ? `<input class="nameInput" id="itemNameInput" value="${esc(it.name)}" onblur="saveItemName('${jsStr(it.id)}')" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){window.cancelItemName()}">`
-    // 5e série : pas de texte barré quand l'article est coché (même
-    // règle que les listes de la vue événement — lisibilité en courses).
-    : `<div class="name" title="Toucher pour renommer" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
-  return `<div class="item"><input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)"><div class="grow">${nameHtml}</div><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
+  // 11e série : même règle que les lignes des sections d'événement —
+  // plus de bouton crayon, plus de renommage au toucher du nom ; le
+  // clic sur le texte de la ligne (.grow) ouvre la fenêtre d'édition
+  // de l'ingrédient. La case à cocher et la poubelle, hors .grow,
+  // gardent leur geste propre. (5e série : pas de texte barré quand
+  // l'article est coché — lisibilité en courses.)
+  const nameHtml = `<div class="name">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
+  return `<div class="item"><input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)"><div class="grow" title="Modifier l'article" onclick="openEditItem('${jsStr(it.id)}')">${nameHtml}</div><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
 }
 
 // État d'édition en place de la fiche bloc (4e série), calqué sur celui
@@ -4639,9 +4649,6 @@ function renderBlockFiche() {
   if (blockPrepEditing && $('blockFicheEtapes')) {
     initEtapesEditor('blockFicheEtapes');
     if (blockPrepWasVisual) toggleEtapesEditor('blockFicheEtapes');
-  }
-  if (editingItemNameId !== null) {
-    const inp = $('itemNameInput'); if (inp) { inp.focus(); inp.select(); }
   }
   if (cookState && cookState.blocKey) renderCook();
 }
@@ -5121,6 +5128,38 @@ function eventItemQtyLabel_(it) {
   return '';
 }
 
+// 11e série : la puce sélectionnée doit être VISIBLE dans sa rangée
+// défilante. À l'ouverture d'un événement, le jour courant est bien
+// sélectionné (le contenu affiché est le sien) mais la rangée des jours
+// restait défilée tout à gauche : la puce du jour, souvent tout à
+// droite, était hors champ et il fallait la chercher à la main. Même
+// traitement pour la rangée des événements et celle des catégories
+// (« Tout » ou catégorie filtrée). Le défilement n'a lieu que lorsque
+// la sélection change (clé mémorisée) ou sur demande explicite (entrée
+// dans la vue, dépliage des filtres) : un instantané Firestore qui
+// re-rend ne recentre pas la rangée sous le doigt de l'utilisateur.
+// Rangée masquée (vue inactive, filtres repliés) : rien n'est fait et
+// la clé n'est pas mémorisée — le prochain rendu visible s'en chargera.
+let _evChipsKey = '';
+function scrollEvChipsIntoView_(force) {
+  const key = [curEventId || '', evShowAllDays ? 'tous' : '', evShowAllCats ? 'tout' : '', evCatFilter || '', curDay || ''].join('|');
+  if (!force && key === _evChipsKey) return;
+  const centerChip = (box, chip) => {
+    if (!box || !chip || !box.clientWidth) return false;
+    const br = box.getBoundingClientRect(), cr = chip.getBoundingClientRect();
+    box.scrollLeft += (cr.left - br.left) - (box.clientWidth - chip.clientWidth) / 2;
+    return true;
+  };
+  let done = false;
+  const evBox = $('chipsEvents');
+  if (evBox) done = centerChip(evBox, evBox.querySelector('.chip.on')) || done;
+  const daysBox = $('chipsDays');
+  if (daysBox) done = centerChip(daysBox, daysBox.querySelector('.daychip.on')) || done;
+  const catsBox = $('chipsEvCats');
+  if (catsBox) done = centerChip(catsBox, catsBox.querySelector('.chip.on')) || done;
+  if (done) _evChipsKey = key;
+}
+
 function renderEvents() {
   // Geste de glisser d'un bloc en attente ou en cours : ne pas
   // reconstruire la liste sous le doigt ; le rendu est rattrapé à la fin
@@ -5214,12 +5253,15 @@ function renderEvents() {
       : `<input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)">`;
     const thumb = it.image ? `<img class="thumb" loading="lazy" src="${esc(it.image)}" alt="">` : '';
     const qteLabel = eventItemQtyLabel_(it);
-    const nameHtml = editingItemNameId === it.id
-      ? `<input class="nameInput" id="itemNameInput" value="${esc(it.name)}" onblur="saveItemName('${jsStr(it.id)}')" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){window.cancelItemName()}">`
-      // 5e série : un article coché n'est PLUS barré — ces listes servent
-      // à faire les courses, l'article pris doit rester lisible.
-      : `<div class="name" title="Toucher pour renommer" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${q ? `<div class="sub">${esc(slotLabel(it.jour, it.repas || 'À classer'))}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
-    return `<div class="item${_newKeys['e' + it.id] ? ' newitem' : ''}">${left}${thumb}<div class="grow">${nameHtml}</div><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
+    // 11e série : plus de bouton crayon sur la ligne, et plus de
+    // renommage au toucher du nom — le clic sur le texte de la ligne
+    // (.grow) ouvre la fenêtre d'édition complète de l'article. La case
+    // à cocher (ou le cercle en mode sélection) et la poubelle, hors
+    // .grow, gardent leur geste propre. (5e série : un article coché
+    // n'est PLUS barré — ces listes servent à faire les courses,
+    // l'article pris doit rester lisible.)
+    const nameHtml = `<div class="name">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${q ? `<div class="sub">${esc(slotLabel(it.jour, it.repas || 'À classer'))}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
+    return `<div class="item${_newKeys['e' + it.id] ? ' newitem' : ''}">${left}${thumb}<div class="grow" title="Modifier l'article" onclick="openEditItem('${jsStr(it.id)}')">${nameHtml}</div><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
   }
 
   // Retour de test : tous les repas du jour sélectionné sont affichés en
@@ -5323,8 +5365,15 @@ function renderEvents() {
       });
       EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
     } else if (days.length) {
+      // 11e série : une date précise est sélectionnée → SEULES les
+      // sections de ce jour s'affichent. Les catégories sans jour ne
+      // sont plus enchaînées à la suite (capture de Ludovic : toutes les
+      // catégories sous les repas du jour sélectionné) ; elles restent
+      // accessibles par leurs modes propres — « Tout » (toutes les
+      // catégories), filtre catégorie (la catégorie choisie) et « Tous
+      // les jours » (qui les enchaîne une fois à la fin) — ainsi que
+      // pour un événement sans dates (branche else ci-dessous).
       MEAL_TYPES.forEach((m) => { sectionsHtml += evSlotSectionHtml(curDay, m); });
-      EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
     } else {
       EVENT_CATS.forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
     }
@@ -5338,13 +5387,13 @@ function renderEvents() {
     if (!items.length) html += '<div class="count">Aucun article trouvé.</div>';
   }
   $('listEventItems').innerHTML = html;
-  if (editingItemNameId !== null) {
-    const inp = $('itemNameInput'); if (inp) { inp.focus(); inp.select(); }
-  }
+  // 11e série : ramener la puce sélectionnée dans le champ si la
+  // sélection a changé (ouverture, changement de jour/catégorie/mode).
+  scrollEvChipsIntoView_(false);
   if ($('recapOverlay') && $('recapOverlay').style.display === 'flex') renderEventRecap();
 }
 
-function pickEvent(id) { curEventId = id; eventSel = {}; editingItemNameId = null; curDay = ''; curMeal = 'À classer'; evCatFilter = ''; evShowAllDays = false; evShowAllCats = false; render(); }
+function pickEvent(id) { curEventId = id; eventSel = {}; curDay = ''; curMeal = 'À classer'; evCatFilter = ''; evShowAllDays = false; evShowAllCats = false; render(); }
 function toggleEvMenu(ev) {
   if (ev) ev.stopPropagation();
   const dd = $('evDropdown');
@@ -5730,27 +5779,6 @@ async function setEventQty(id, v) {
     errorToast('Erreur de mise à jour.');
   }
 }
-function editItemName(id) { editingItemNameId = id; render(); }
-function cancelItemName() { editingItemNameId = null; render(); }
-async function saveItemName(id) {
-  const inp = $('itemNameInput');
-  const v = inp ? inp.value.trim() : '';
-  editingItemNameId = null;
-  const it = DATA.eventItems.find((x) => x.id === id);
-  if (v && it && v !== it.name) {
-    try {
-      if (userRole === 'event_guest') {
-        await invitedGuestAction('PATCH', `/api/invited-events/${encodeURIComponent(it.eventId)}/items/${encodeURIComponent(id)}`, { name: v.slice(0, 200) });
-        return;
-      }
-      await updateDoc(doc(db, 'eventItems', id), { name: v.slice(0, 200), modifiePar: currentUserName, updatedAt: serverTimestamp() });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `eventItems/${id}`);
-      errorToast('Renommage impossible.');
-    }
-  } else render();
-}
-
 function setEditPart(p) {
   editItemPart = p;
   PARTS.forEach((x) => { const b = $(PART_SEG_IDS[x]); if (b) b.className = x === p ? 'on' : ''; });
@@ -7731,7 +7759,7 @@ Object.assign(window, {
   dupEvent, closeDupEvent, confirmDupEvent, askDeleteEvent,
   toggleSelectEvent, toggleEventSel, allEventSel, copyEventSel,
   openAddEventItem, closeAddEventItem, saveAddEventItem, togglePartCollapse,
-  toggleEventItem, setEventQty, editItemName, cancelItemName, saveItemName,
+  toggleEventItem, setEventQty,
   setCurPart, quickFocusPart, setEditPart, setAddItemPart, onEditItemDayChange, onEditItemMealChange, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
   pickDay, pickMeal, openPart, closePart, savePart,
   openImportRecetteFromPart, closeImportRecette, clearImportRecetteSearch, renderImportRecetteModal,
