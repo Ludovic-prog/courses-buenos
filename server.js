@@ -299,7 +299,9 @@ function validRayon(r, themes) {
 }
 
 function validSlot(slot, eventCats) {
-  const s = String(slot || '').trim();
+  // #122 : l'interface famille écrit « Dîner » ; les flux invités restent sur
+  // l'ancien vocabulaire Midi/Soir — on normalise à la frontière serveur.
+  const s = String(slot || '').trim() === 'Dîner' ? 'Soir' : String(slot || '').trim();
   return MEALS.concat(eventCats).includes(s) ? s : 'À classer';
 }
 
