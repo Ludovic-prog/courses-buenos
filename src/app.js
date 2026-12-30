@@ -1176,18 +1176,19 @@ function resetFilters() {
 
 function updateSummary() {
   const hideToggle = currentView === 'recap' || openRecetteId !== null;
-  // 7e série : en mode calendrier, les filtres « actifs » sont ceux du
-  // calendrier (le filtre « à acheter » du panneau #planFilters), pas
-  // ceux de la vue liste — le compteur du bouton « Filtres » et le
-  // résumé doivent refléter ce que l'utilisateur voit.
-  // 9e série : en mode calendrier, le bouton « Filtres » n'est plus
-  // rendu dans le résumé (la ligne « à acheter » est toujours visible,
-  // rien à déplier) ; sans filtre actif, le résumé n'a rien à montrer
-  // en mode calendrier et sa ligne est masquée.
+  // 7e série : en mode calendrier, les filtres « actifs » étaient ceux
+  // du calendrier (le filtre « à acheter » du panneau #planFilters).
+  // 9e série : en mode calendrier, le bouton « Filtres » n'était plus
+  // rendu dans le résumé (la ligne « à acheter » est toujours visible).
+  // 10e série : en mode calendrier, la ligne de résumé (#filterSummary)
+  // n'est plus affichée DU TOUT, quel que soit l'état du filtre — ni
+  // le texte « À acheter : Oui », ni le bouton « Réinitialiser » : les
+  // puces toujours visibles de #planFilters montrent l'état, et
+  // « Toutes » fait office de réinitialisation (retour de Ludovic,
+  // capture à l'appui). Le résumé ne sert plus qu'aux vues courses et
+  // liste des recettes, dont le comportement est inchangé.
   const inCal = currentView === 'recettes' && recettesMode === 'calendrier';
-  const active = hideToggle ? [] : (inCal
-    ? (planBuyFilter !== 'Toutes' ? [`À acheter : ${planBuyFilter}`] : [])
-    : activeFiltersFor(currentView));
+  const active = hideToggle ? [] : activeFiltersFor(currentView);
   const toggleBtn = $('toggleFilters');
   if (toggleBtn) {
     toggleBtn.style.display = hideToggle ? 'none' : '';
@@ -1209,16 +1210,16 @@ function updateSummary() {
 
   const el = $('filterSummary');
   if (!el) return;
-  if (hideToggle || currentView === 'events') {
+  if (hideToggle || currentView === 'events' || inCal) {
     el.style.display = 'none';
     el.innerHTML = '';
     return;
   }
   const textHtml = `<span class="fs-text">${active.length ? esc(active.join(' · ')) : ''}</span>`;
   const resetHtml = active.length ? '<button type="button" class="fs-reset" onclick="resetFilters()">Réinitialiser</button>' : '';
-  const filtersBtnHtml = inCal ? '' : `<button type="button" class="fs-toggle${active.length ? ' has-active' : ''}" onclick="foldFilters()">Filtres${active.length ? ` (${active.length})` : ''} ${filtersOpen ? '▴' : '▾'}</button>`;
+  const filtersBtnHtml = `<button type="button" class="fs-toggle${active.length ? ' has-active' : ''}" onclick="foldFilters()">Filtres${active.length ? ` (${active.length})` : ''} ${filtersOpen ? '▴' : '▾'}</button>`;
   el.innerHTML = textHtml + resetHtml + filtersBtnHtml;
-  el.style.display = inCal && !active.length ? 'none' : 'flex';
+  el.style.display = 'flex';
 }
 
 function chipRow(id, key, values, labels) {
@@ -2778,6 +2779,9 @@ function setPlanBuyFilter(v) {
 // ligne qui contient le bouton filtre »). Le bouton « Filtres » ne
 // pilote plus cette ligne, et le résumé des filtres (#filterSummary)
 // ne le rend plus en mode calendrier (cf. updateSummary).
+// 10e série : le résumé des filtres n'est même plus affiché en mode
+// calendrier (cf. updateSummary) — cette ligne de puces est la seule
+// chrome de filtre du calendrier.
 function syncPlanFiltersUi_() {
   const el = $('planFilters');
   if (!el) return;
