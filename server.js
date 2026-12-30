@@ -824,6 +824,153 @@ app.get('/api/invited-events', requireVerifiedUser, async (req, res) => {
   }
 });
 
+async function applyEventItemMovesBatch({ eventId, ev, cfg, actorName, actorUid, moves, destJour, destRepas, destPartie }) {
+  if (!Array.isArray(moves) || !moves.length) {
+    const err = new Error('Aucun article sélectionné');
+    err.status = 400;
+    throw err;
+  }
+  if (moves.length > 100) {
+    const err = new Error('Trop d’articles sélectionnés (maximum 100)');
+    err.status = 400;
+    throw err;
+  }
+  let targetRepas = validSlot(destRepas, cfg.eventCats);
+  let targetJour = validDay(destJour);
+  if (MEALS.includes(targetRepas)) {
+    if (!ev.dateDebut || !targetJour || targetJour < ev.dateDebut || targetJour > ev.dateFin) {
+      targetRepas = 'À classer';
+      targetJour = '';
+    }
+  } else {
+    targetJour = '';
+  }
+  const fallbackPartie = MEALS.includes(targetRepas) ? (validPart(destPartie) || 'Plat') : '';
+
+  const snap = await db.collection('eventItems').where('eventId', '==', eventId).get();
+  const docsById = new Map();
+  snap.docs.forEach((d) => docsById.set(d.id, { ref: d.ref, data: { ...(d.data() || {}) } }));
+
+  const destSlotKey = (it) => {
+    const r = validSlot(it.repas, cfg.eventCats);
+    const j = MEALS.includes(r) ? (it.jour || '') : '';
+    const p = MEALS.includes(r) ? (validPart(it.partie) || 'Plat') : '';
+    return `${j}|${r}|${p}|${validRayon(it.rayon, cfg.themes)}|${norm(it.name)}`;
+  };
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  let movedCount = 0;
+
+  for (const mv of moves) {
+    const id = cleanStr(mv && mv.id, 128);
+    if (!id) continue;
+    const entry = docsById.get(id);
+    if (!entry) continue;
+    const cur = entry.data;
+    const curQty = Math.max(1, Math.min(999, Math.round(Number(cur.quantite) || 1)));
+    const moveQty = Math.max(1, Math.min(curQty, Math.round(Number(mv.qty) || curQty)));
+    const targetPartie = MEALS.includes(targetRepas) ? (validPart(cur.partie) || fallbackPartie || 'Plat') : '';
+
+    // Skip no-op moves (already in destination slot)
+    const curRepas = validSlot(cur.repas, cfg.eventCats);
+    const curJour = MEALS.includes(curRepas) ? (cur.jour || '') : '';
+    if (curRepas === targetRepas && curJour === targetJour) continue;
+
+    if (moveQty >= curQty) {
+      cur.jour = targetJour;
+      cur.repas = targetRepas;
+      cur.partie = targetPartie;
+      cur.modifiePar = actorName;
+      batch.update(entry.ref, {
+        jour: targetJour,
+        repas: targetRepas,
+        partie: targetPartie,
+        modifiePar: actorName,
+        updatedAt: now,
+      });
+    } else {
+      const remQty = curQty - moveQty;
+      cur.quantite = remQty;
+      cur.modifiePar = actorName;
+      batch.update(entry.ref, {
+        quantite: remQty,
+        modifiePar: actorName,
+        updatedAt: now,
+      });
+
+      const wantedKey = `${targetJour}|${targetRepas}|${targetPartie}|${validRayon(cur.rayon, cfg.themes)}|${norm(cur.name)}`;
+      let existingDest = null;
+      for (const [otherId, otherEntry] of docsById.entries()) {
+        if (otherId === id) continue;
+        if (destSlotKey(otherEntry.data) === wantedKey) {
+          existingDest = otherEntry;
+          break;
+        }
+      }
+      if (existingDest) {
+        const nextQty = Math.min(999, Math.max(1, Math.round(Number(existingDest.data.quantite) || 1)) + moveQty);
+        existingDest.data.quantite = nextQty;
+        existingDest.data.modifiePar = actorName;
+        batch.update(existingDest.ref, {
+          quantite: nextQty,
+          modifiePar: actorName,
+          updatedAt: now,
+        });
+      } else {
+        const newRef = db.collection('eventItems').doc();
+        const newData = {
+          householdId: HOUSEHOLD_ID,
+          eventId,
+          name: cleanStr(cur.name, 200) || 'Article',
+          rayon: validRayon(cur.rayon, cfg.themes),
+          quantite: moveQty,
+          achete: cur.achete === true,
+          ajoutePar: actorName,
+          modifiePar: '',
+          jour: targetJour,
+          repas: targetRepas,
+          image: (typeof cur.image === 'string' && cur.image.length <= 2048 && /^https:\/\/[^/\s]+\S*$/.test(cur.image)) ? cur.image : '',
+          partie: targetPartie,
+          commentaire: cleanStr(cur.commentaire, 1000),
+          createdByUid: cleanStr(actorUid, 128) || 'guest',
+          createdAt: now,
+          updatedAt: now,
+        };
+        docsById.set(newRef.id, { ref: newRef, data: { ...newData } });
+        batch.set(newRef, newData);
+      }
+    }
+    movedCount++;
+  }
+
+  if (movedCount > 0) {
+    await batch.commit();
+  }
+  return movedCount;
+}
+
+app.post('/api/invited-events/:eventId/items/move-batch', requireVerifiedUser, async (req, res) => {
+  try {
+    const { event: ev, cfg, displayName } = await resolveInvitedEvent(req, req.params.eventId);
+    const body = req.body || {};
+    await applyEventItemMovesBatch({
+      eventId: ev.id,
+      ev,
+      cfg,
+      actorName: displayName,
+      actorUid: req.authUser.uid,
+      moves: body.moves,
+      destJour: body.jour,
+      destRepas: body.repas,
+      destPartie: body.partie,
+    });
+    return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
 app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, res) => {
   try {
     const { event: ev, cfg, displayName } = await resolveInvitedEvent(req, req.params.eventId);
@@ -831,6 +978,8 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
     const name = cleanStr(body.name, 200);
     if (!name) return res.status(400).json({ error: 'Nom de l’article manquant' });
     const rayon = validRayon(body.rayon, cfg.themes);
+    const quantite = Math.max(1, Math.min(999, Math.round(Number(body.quantite) || 1)));
+    const commentaire = cleanStr(body.commentaire, 1000);
     let repas = validSlot(body.repas, cfg.eventCats);
     let jour = validDay(body.jour);
     if (MEALS.includes(repas)) {
@@ -861,7 +1010,7 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
         eventId: ev.id,
         name,
         rayon,
-        quantite: 1,
+        quantite,
         achete: false,
         ajoutePar: displayName,
         modifiePar: '',
@@ -869,7 +1018,7 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
         repas,
         image: '',
         partie,
-        commentaire: '',
+        commentaire,
         createdByUid: req.authUser.uid,
         createdAt: now,
         updatedAt: now,
@@ -1156,6 +1305,29 @@ app.post('/api/guest/event', async (req, res) => {
   }
 });
 
+app.post('/api/guest/items/move-batch', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const prenom = requirePrenom(body.prenom);
+    const ev = await resolveGuestEvent(body.code);
+    const cfg = await getConfig();
+    await applyEventItemMovesBatch({
+      eventId: ev.id,
+      ev,
+      cfg,
+      actorName: prenom,
+      actorUid: `guest:${prenom}`.slice(0, 128),
+      moves: body.moves,
+      destJour: body.jour,
+      destRepas: body.repas,
+      destPartie: body.partie,
+    });
+    return res.json(await buildGuestData(ev));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
 app.post('/api/guest/items', async (req, res) => {
   try {
     const body = req.body || {};
@@ -1166,6 +1338,8 @@ app.post('/api/guest/items', async (req, res) => {
     const name = cleanStr(body.name, 200);
     if (!name) return res.status(400).json({ error: 'Nom de l’article manquant' });
     const rayon = validRayon(body.rayon, cfg.themes);
+    const quantite = Math.max(1, Math.min(999, Math.round(Number(body.quantite) || 1)));
+    const commentaire = cleanStr(body.commentaire, 1000);
     let repas = validSlot(body.repas, cfg.eventCats);
     let jour = validDay(body.jour);
     if (MEALS.includes(repas)) {
@@ -1196,7 +1370,7 @@ app.post('/api/guest/items', async (req, res) => {
         eventId: ev.id,
         name,
         rayon,
-        quantite: 1,
+        quantite,
         achete: false,
         ajoutePar: prenom,
         modifiePar: '',
@@ -1204,7 +1378,7 @@ app.post('/api/guest/items', async (req, res) => {
         repas,
         image: '',
         partie,
-        commentaire: '',
+        commentaire,
         createdByUid: `guest:${prenom}`.slice(0, 128),
         createdAt: now,
         updatedAt: now,

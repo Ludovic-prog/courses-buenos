@@ -1,4 +1,4 @@
-const CACHE_NAME = 'courses-buenos-shell-v1';
+const CACHE_NAME = 'courses-buenos-shell-v2';
 const APP_SHELL = [
   '/',
   '/styles.css',

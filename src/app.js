@@ -858,6 +858,7 @@ function show(v) {
   $('tabEvents').className = v === 'events' ? 'on' : '';
   $('tabRecap').className = v === 'recap' ? 'on' : '';
   render();
+  syncModalHistory();
 }
 
 function foldFilters() {
@@ -879,13 +880,17 @@ function resetFilters() {
 }
 
 function updateSummary() {
-  const toggleBtn = $('toggleFilters');
   const hideToggle = currentView === 'recap' || openRecetteId !== null;
   const active = hideToggle ? [] : activeFiltersFor(currentView);
+  const toggleBtn = $('toggleFilters');
   if (toggleBtn) {
     toggleBtn.style.display = hideToggle ? 'none' : '';
     toggleBtn.textContent = `Filtres${active.length ? ` (${active.length})` : ''} ${filtersOpen ? '▴' : '▾'}`;
     toggleBtn.classList.toggle('has-active', active.length > 0);
+  }
+  const evToggleBtn = $('toggleFiltersEvents');
+  if (evToggleBtn) {
+    evToggleBtn.textContent = `Filtres ${filtersOpen ? '▴' : '▾'}`;
   }
 
   const evSummary = $('eventSummary');
@@ -898,12 +903,15 @@ function updateSummary() {
 
   const el = $('filterSummary');
   if (!el) return;
-  if (hideToggle || currentView === 'events' || !active.length) {
+  if (hideToggle || currentView === 'events') {
     el.style.display = 'none';
     el.innerHTML = '';
     return;
   }
-  el.innerHTML = `<span class="fs-text">${esc(active.join(' · '))}</span><button type="button" class="fs-reset" onclick="resetFilters()">Réinitialiser</button>`;
+  const textHtml = `<span class="fs-text">${active.length ? esc(active.join(' · ')) : ''}</span>`;
+  const resetHtml = active.length ? '<button type="button" class="fs-reset" onclick="resetFilters()">Réinitialiser</button>' : '';
+  const filtersBtnHtml = `<button type="button" class="fs-toggle${active.length ? ' has-active' : ''}" onclick="foldFilters()">Filtres${active.length ? ` (${active.length})` : ''} ${filtersOpen ? '▴' : '▾'}</button>`;
+  el.innerHTML = textHtml + resetHtml + filtersBtnHtml;
   el.style.display = 'flex';
 }
 
@@ -1471,16 +1479,13 @@ function openRecette(id) {
   renderRecetteDetail();
   updateSummary();
   updateFabVisibility();
+  syncModalHistory();
   window.scrollTo(0, 0);
 }
 function closeRecette() {
   releaseWakeLock(true);
   if (recetteReturnTo === 'recap') {
-    if (_recapHistPushed) {
-      _recapHistPushed = false;
-      try { history.back(); } catch (_) { backToRecapFromPane(); }
-      setTimeout(() => { if (recetteReturnTo === 'recap') backToRecapFromPane(); }, 400);
-    } else backToRecapFromPane();
+    backToRecapFromPane();
     return;
   }
   openRecetteId = null;
@@ -1491,6 +1496,7 @@ function closeRecette() {
   }
   applyFiltersUi();
   render();
+  syncModalHistory();
 }
 function renderRecetteDetail() {
   const box = $('viewRecetteDetail');
@@ -2090,17 +2096,17 @@ function openRecetteFromRecap(rid) {
   $('viewRecapBody').style.display = 'none';
   $('tabCourses').className = ''; $('tabRecettes').className = 'on';
   $('tabEvents').className = ''; $('tabRecap').className = '';
-  try { history.pushState({ cbRecetteFromRecap: rid }, ''); _recapHistPushed = true; } catch (_) { _recapHistPushed = false; }
+  syncModalHistory();
 }
 function backToRecapFromPane() { recetteReturnTo = 'list'; _recapHistPushed = false; show('recap'); }
-window.addEventListener('popstate', () => { if (recetteReturnTo === 'recap') backToRecapFromPane(); });
 
 // ---------- Events ----------
 let curEventId = null, selectingCourses = false, courseSel = {}, lastCourseIds = [];
 let selectingEvent = false, eventSel = {}, editingItemId = null, editingItemNameId = null;
 let curDay = '', curMeal = 'À classer', curPart = 'Plat', editingPart = null, editItemPart = 'Plat';
 let _recapOpen = {}, _swapFrom = null, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null;
-let _findOpen = {}, dupTargetId = null, _evMenuDocBound = false;
+let _findOpen = {}, _findPending = {}, _collapsedParts = {}, _addEventItemPart = '', _lastEventRayon = '';
+let dupTargetId = null, _evMenuDocBound = false;
 
 function curEvent() { return DATA.events.find((e) => e.id === curEventId) || null; }
 function curItems() { return DATA.eventItems.filter((it) => it.eventId === curEventId); }
@@ -2124,16 +2130,15 @@ function mealPart(day, meal, part) {
   return t ? { id: t.id, titre: t.titre || '', preparation: t.preparation || '' } : { id: null, titre: '', preparation: '' };
 }
 function mealTitle(day, meal) { return mealPart(day, meal, 'Plat').titre; }
-function setCurPart(p) { curPart = p; renderEvents(); }
-function quickFocusPart(p) {
-  curPart = p;
+const MOVE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/></svg>';
+function partCollapseKey(p) { return `${curEventId || ''}|${curDay || ''}|${curMeal || ''}|${p}`; }
+function togglePartCollapse(p) {
+  const k = partCollapseKey(p);
+  _collapsedParts[k] = !_collapsedParts[k];
   renderEvents();
-  const inp = $('qEventName');
-  if (inp) {
-    if (typeof inp.scrollIntoView === 'function') inp.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    inp.focus();
-  }
 }
+function setCurPart(p) { curPart = p; renderEvents(); }
+function quickFocusPart(p) { openAddEventItem(p); }
 function pickDay(iso) { curDay = iso; if (isCatMeal()) curMeal = 'Soir'; render(); }
 function pickMeal(m) { curMeal = m; render(); }
 
@@ -2158,11 +2163,10 @@ function renderEvents() {
   if ($('eventAccessOverlay') && $('eventAccessOverlay').style.display === 'flex') {
     renderEventAccess();
   }
-  const qr = $('qEventRayon'), qrv = qr.value;
-  qr.innerHTML = DATA.themes.map((t) => `<option value="${esc(t)}">${RAYON_ICONS[t] || ''} ${esc(t)}</option>`).join('');
-  if (qrv && DATA.themes.includes(qrv)) qr.value = qrv;
-  $('toEventDest').innerHTML = evs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
-  $('copyEventDest').innerHTML = evs.filter((e) => e.id !== curEventId).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+  const td = $('toEventDest');
+  if (td) td.innerHTML = evs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+  const cd = $('copyEventDest');
+  if (cd) cd.innerHTML = evs.filter((e) => e.id !== curEventId).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
   const n = Object.keys(eventSel).filter((k) => eventSel[k]).length;
   $('copyEventCount').textContent = `${n} article${n > 1 ? 's' : ''}`;
 
@@ -2180,14 +2184,7 @@ function renderEvents() {
     return `<button class="chip${curMeal === m ? ' on' : ''}${m === 'À classer' ? ' inbox' : ''}" onclick="pickMeal('${jsStr(m)}')">${MEAL_ICONS[m] || '📦'} ${esc(m)}${cnt ? ' (' + cnt + ')' : ''}</button>`;
   }).join('');
   $('printMealBtn').style.display = (ev && !isCatMeal()) ? '' : 'none';
-  const qp = $('qEventPart');
-  if (qp) {
-    qp.style.display = isCatMeal() ? 'none' : '';
-    qp.value = curPart;
-  }
-  $('qEventName').placeholder = isCatMeal()
-    ? `Ajouter dans ${slotLabel(curDay, curMeal)}…`
-    : `Ajouter dans ${curPart} (${slotLabel(curDay, curMeal)})…`;
+
   const q = findNorm(($('evSearch').value || '').trim());
   const items = q
     ? curItems().filter((it) => findNorm(it.name).includes(q))
@@ -2195,7 +2192,12 @@ function renderEvents() {
   let html = '';
   if (!ev) html = '<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
   else if (q) html = `<div class="rayonhead">🔎 ${items.length} résultat(s) dans l'événement</div>`;
-  else html = `<div class="rayonhead slothead"><span>${MEAL_ICONS[curMeal] || '📦'} ${esc(slotLabel(curDay, curMeal))}</span><button class="findbtn" title="Importer un article d'un autre repas ou d'une autre catégorie" aria-label="Importer un article d'un autre repas ou d'une autre catégorie" onclick="openFindItem()">📥</button></div>`;
+  else {
+    const catAddBtn = isCatMeal()
+      ? `<button type="button" class="slot-add-btn" title="Ajouter un article dans ${esc(curMeal)}" aria-label="Ajouter un article dans ${esc(curMeal)}" onclick="openAddEventItem('')">＋</button>`
+      : '';
+    html = `<div class="rayonhead slothead"><span>${MEAL_ICONS[curMeal] || '📦'} ${esc(slotLabel(curDay, curMeal))}</span><div class="slothead-actions"><button type="button" class="findbtn" title="Déplacer des articles vers ce créneau" aria-label="Déplacer des articles vers ce créneau" onclick="openFindItem()">${MOVE_ICON_SVG}</button>${catAddBtn}</div></div>`;
+  }
 
   function eventItemRowHtml(it) {
     const left = selectingEvent
@@ -2213,7 +2215,16 @@ function renderEvents() {
       const t = mealPart(curDay, curMeal, p);
       const sub = items.filter((it) => (it.partie || 'Plat') === p)
         .sort((a, b) => a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name));
-      html += `<div class="parthead${curPart === p ? ' active-part' : ''}" onclick="openPart('${p}')"><span class="pn">${PART_ICONS[p]} ${p}</span><span class="pt${t.titre ? '' : ' empty'}">${t.titre ? esc(t.titre) : '— toucher pour nommer'}</span><span class="pe">✎</span><button type="button" class="part-add-btn" title="Ajouter dans ${p}" aria-label="Ajouter dans ${p}" onclick="event.stopPropagation();quickFocusPart('${p}')">＋</button></div>` + sub.map(eventItemRowHtml).join('');
+      const collapsed = !!_collapsedParts[partCollapseKey(p)];
+      html += `<div class="parthead" onclick="openPart('${p}')">` +
+        `<button type="button" class="part-toggle-btn" title="${collapsed ? 'Déplier' : 'Replier'}" aria-label="${collapsed ? 'Déplier' : 'Replier'} ${p}" aria-expanded="${!collapsed}" onclick="event.stopPropagation();togglePartCollapse('${p}')">${collapsed ? '▸' : '▾'}</button>` +
+        `<span class="pn">${PART_ICONS[p]} ${p}</span>` +
+        `<span class="pt${t.titre ? '' : ' empty'}">${t.titre ? esc(t.titre) : '— toucher pour nommer'}</span>` +
+        (sub.length ? `<span class="part-cnt">${sub.length}</span>` : '') +
+        `<span class="pe">✎</span>` +
+        `<button type="button" class="part-add-btn" title="Ajouter dans ${p}" aria-label="Ajouter dans ${p}" onclick="event.stopPropagation();openAddEventItem('${p}')">＋</button>` +
+        `</div>` +
+        (collapsed ? '' : sub.map(eventItemRowHtml).join(''));
     });
   } else {
     DATA.themes.forEach((rayon) => {
@@ -2222,7 +2233,7 @@ function renderEvents() {
       html += `<div class="rayonhead">${RAYON_ICONS[rayon] || ''} ${esc(rayon)}</div>` + sub.map(eventItemRowHtml).join('');
     });
   }
-  if (ev && !items.length) html += `<div class="count">${q ? 'Aucun article trouvé.' : 'Rien ici : ajoute un article ci-dessus, ou copie depuis les courses.'}</div>`;
+  if (ev && !items.length) html += `<div class="count">${q ? 'Aucun article trouvé.' : 'Rien ici : touche ＋ pour ajouter un article ou ⇄ pour déplacer.'}</div>`;
   $('listEventItems').innerHTML = html;
   if (editingItemNameId !== null) {
     const inp = $('itemNameInput'); if (inp) { inp.focus(); inp.select(); }
@@ -2435,19 +2446,68 @@ async function copyEventSel() {
   }
 }
 
-async function quickAddEventItem() {
-  const inp = $('qEventName'), v = inp.value.trim();
-  if (!v || !curEventId) return;
-  const rayon = validRayon($('qEventRayon').value);
-  inp.value = ''; inp.focus();
-  const partie = isCatMeal() ? '' : curPart;
-  const jour = isCatMeal() ? '' : curDay;
-  if (curItems().some((it) => norm(it.name) === norm(v) && it.rayon === rayon && it.repas === curMeal && (isCatMeal() || it.jour === jour) && (isCatMeal() || (it.partie || 'Plat') === partie))) return;
+function openAddEventItem(part) {
+  if (!curEventId) return;
+  const isMeal = !isCatMeal();
+  _addEventItemPart = isMeal ? (validPart(part) || curPart || 'Plat') : '';
+  if (isMeal) curPart = _addEventItemPart;
+  const sel = $('aeRayon');
+  if (sel) {
+    sel.innerHTML = DATA.themes.map((t) => `<option value="${esc(t)}">${RAYON_ICONS[t] || ''} ${esc(t)}</option>`).join('');
+    const def = _lastEventRayon && DATA.themes.includes(_lastEventRayon)
+      ? _lastEventRayon
+      : (DATA.themes.includes('Autre') ? 'Autre' : (DATA.themes[0] || 'Autre'));
+    sel.value = def;
+  }
+  const sub = $('addEventItemSub');
+  if (sub) {
+    sub.textContent = isMeal
+      ? `${PART_ICONS[_addEventItemPart]} ${_addEventItemPart} · ${slotLabel(curDay, curMeal)}`
+      : `${MEAL_ICONS[curMeal] || '📦'} ${slotLabel(curDay, curMeal)}`;
+  }
+  const nameInp = $('aeName'); if (nameInp) nameInp.value = '';
+  const qtyInp = $('aeQty'); if (qtyInp) qtyInp.value = '1';
+  const cmtInp = $('aeComment'); if (cmtInp) cmtInp.value = '';
+  $('addEventItemOverlay').style.display = 'flex';
+  setTimeout(() => { if (nameInp) nameInp.focus(); }, 40);
+}
+
+function closeAddEventItem() {
+  const ov = $('addEventItemOverlay');
+  if (ov) ov.style.display = 'none';
+}
+
+async function saveAddEventItem() {
+  if (!curEventId) return;
+  const nameInp = $('aeName');
+  const v = nameInp ? nameInp.value.trim() : '';
+  if (!v) {
+    msg('Nom de l’article manquant');
+    if (nameInp) nameInp.focus();
+    return;
+  }
+  const qtyInp = $('aeQty');
+  const quantite = Math.max(1, Math.min(999, Math.round(Number(qtyInp ? qtyInp.value : 1) || 1)));
+  const rayon = validRayon($('aeRayon') ? $('aeRayon').value : 'Autre');
+  _lastEventRayon = rayon;
+  const commentaire = ($('aeComment') ? $('aeComment').value : '').trim().slice(0, 1000);
+  const isMeal = !isCatMeal();
+  const partie = isMeal ? (validPart(_addEventItemPart) || curPart || 'Plat') : '';
+  const jour = isMeal ? curDay : '';
+  if (curItems().some((it) => norm(it.name) === norm(v) && it.rayon === rayon && it.repas === curMeal && (!isMeal || (it.jour === jour && (it.partie || 'Plat') === partie)))) {
+    msg('Cet article est déjà dans ce créneau');
+    return;
+  }
+  if (isMeal) {
+    _collapsedParts[partCollapseKey(partie)] = false;
+  }
+  closeAddEventItem();
   try {
     if (userRole === 'event_guest') {
       await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(curEventId)}/items`, {
-        name: v.slice(0, 200), rayon, jour, repas: curMeal, partie,
+        name: v.slice(0, 200), rayon, jour, repas: curMeal, partie, quantite, commentaire,
       });
+      msg('Article ajouté');
       return;
     }
     await addDoc(collection(db, 'eventItems'), {
@@ -2455,7 +2515,7 @@ async function quickAddEventItem() {
       eventId: curEventId,
       name: v.slice(0, 200),
       rayon,
-      quantite: 1,
+      quantite,
       achete: false,
       ajoutePar: currentUserName,
       modifiePar: '',
@@ -2463,11 +2523,12 @@ async function quickAddEventItem() {
       repas: curMeal,
       image: '',
       partie,
-      commentaire: '',
+      commentaire,
       createdByUid: currentUser.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    msg('Article ajouté');
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'eventItems');
     errorToast(`Erreur : « ${v} » n’a pas pu être ajouté.`);
@@ -3114,19 +3175,79 @@ if (window.visualViewport) {
 }
 function openFindItem() {
   if (!curEvent()) return;
-  $('findTitle').textContent = 'Ajouter à : ' + slotLabel(curDay, curMeal);
-  $('findStatus').textContent = '';
+  $('findTitle').textContent = 'Déplacer vers ' + slotLabel(curDay, curMeal);
   $('findQuery').value = '';
   $('findClear').style.display = 'none';
   _findOpen = { aclasse: true };
+  _findPending = {};
   renderFindList();
+  renderFindRecap();
   $('findOverlay').style.display = 'flex';
   fitFindOverlay_();
 }
-function closeFindItem() { const ov = $('findOverlay'); ov.style.display = 'none'; ov.style.height = ''; ov.style.top = ''; }
+function closeFindItem() {
+  const ov = $('findOverlay');
+  ov.style.display = 'none';
+  ov.style.height = '';
+  ov.style.top = '';
+  _findPending = {};
+}
 function onFindQuery() { const v = $('findQuery').value; $('findClear').style.display = v ? 'block' : 'none'; renderFindList(); }
 function clearFindQuery() { const inp = $('findQuery'); inp.value = ''; $('findClear').style.display = 'none'; renderFindList(); inp.focus(); }
 function toggleFindSec(key) { _findOpen[key] = !_findOpen[key]; renderFindList(); }
+function toggleFindItem(id) {
+  const it = curItems().find((x) => x.id === id);
+  if (!it) return;
+  const max = Math.max(1, Number(it.quantite) || 1);
+  const cur = Number(_findPending[id]) || 0;
+  if (max === 1) {
+    if (cur > 0) delete _findPending[id];
+    else _findPending[id] = 1;
+  } else {
+    if (cur < max) _findPending[id] = cur + 1;
+    else delete _findPending[id];
+  }
+  renderFindList();
+  renderFindRecap();
+}
+function stepFindItem(id, delta) {
+  const it = curItems().find((x) => x.id === id);
+  if (!it) return;
+  const max = Math.max(1, Number(it.quantite) || 1);
+  const next = Math.max(0, Math.min(max, (Number(_findPending[id]) || 0) + delta));
+  if (next === 0) delete _findPending[id];
+  else _findPending[id] = next;
+  renderFindList();
+  renderFindRecap();
+}
+function removeFindPending(id) {
+  delete _findPending[id];
+  renderFindList();
+  renderFindRecap();
+}
+function renderFindRecap() {
+  const recap = $('findRecap');
+  const saveBtn = $('findSaveBtn');
+  const entries = Object.keys(_findPending)
+    .map((id) => ({ id, qty: Number(_findPending[id]) || 0, it: curItems().find((x) => x.id === id) }))
+    .filter((e) => e.qty > 0 && e.it);
+  if (recap) {
+    if (!entries.length) {
+      recap.innerHTML = '<span>Sélectionne les articles à déplacer.</span>';
+    } else {
+      recap.innerHTML = entries.map((e) => {
+        const max = Math.max(1, Number(e.it.quantite) || 1);
+        const qtyTag = max > 1 ? ` (${e.qty}/${max})` : '';
+        return `<span class="find-recap-chip">${esc(e.it.name)}${qtyTag}<button type="button" aria-label="Retirer ${esc(e.it.name)}" onclick="removeFindPending('${jsStr(e.id)}')">✕</button></span>`;
+      }).join('');
+    }
+  }
+  if (saveBtn) {
+    saveBtn.disabled = entries.length === 0;
+    const totalItems = entries.reduce((sum, e) => sum + e.qty, 0);
+    saveBtn.textContent = entries.length ? `Enregistrer (${totalItems})` : 'Enregistrer';
+  }
+}
 function renderFindList() {
   const q = findNorm(($('findQuery').value || '').trim());
   let html = '', any = false;
@@ -3134,34 +3255,129 @@ function renderFindList() {
     const its = sec.items.filter((it) => !q || findNorm(it.name).includes(q));
     if (!its.length) return; any = true;
     const open = q ? true : !!_findOpen[sec.key];
-    html += `<div class="findsec"><button class="recaphead" onclick="toggleFindSec('${jsStr(sec.key)}')"><b>${esc(sec.label)}</b><span class="count">${its.length} article(s)</span><span class="chev">${open ? '▴' : '▾'}</span></button>${open ? its.map((it) => `<button class="finditem" onclick="moveFoundItem('${jsStr(it.id)}')"><span>${esc(it.name)}</span><span><span class="q">× ${it.quantite}</span> <span class="plus">＋</span></span></button>`).join('') : ''}</div>`;
+    const rowsHtml = open ? its.map((it) => {
+      const max = Math.max(1, Number(it.quantite) || 1);
+      const sel = Math.min(max, Number(_findPending[it.id]) || 0);
+      const ctrlHtml = max > 1
+        ? `<div class="find-stepper${sel ? ' on' : ''}" onclick="event.stopPropagation()">` +
+            `<button type="button" aria-label="Diminuer" ${sel <= 0 ? 'disabled' : ''} onclick="stepFindItem('${jsStr(it.id)}',-1)">−</button>` +
+            `<span class="fs-qty">${sel}/${max}</span>` +
+            `<button type="button" aria-label="Augmenter" ${sel >= max ? 'disabled' : ''} onclick="stepFindItem('${jsStr(it.id)}',1)">＋</button>` +
+          `</div>`
+        : `<button type="button" class="find-pill-btn${sel ? ' on' : ''}" aria-label="${sel ? 'Retirer' : 'Sélectionner'} ${esc(it.name)}" onclick="event.stopPropagation();toggleFindItem('${jsStr(it.id)}')">${sel ? '✓' : '＋'}</button>`;
+      const subParts = [it.rayon, it.commentaire || ''].filter(Boolean).join(' · ');
+      return `<div class="find-item-row${sel ? ' selected' : ''}" onclick="toggleFindItem('${jsStr(it.id)}')">` +
+        `<div class="find-item-main"><div class="find-item-name">${esc(it.name)}</div>${subParts ? `<div class="find-item-sub">${esc(subParts)}</div>` : ''}</div>` +
+        `<div class="find-item-ctrl">${ctrlHtml}</div>` +
+      `</div>`;
+    }).join('') : '';
+    html += `<div class="findsec"><button type="button" class="recaphead" onclick="toggleFindSec('${jsStr(sec.key)}')"><b>${esc(sec.label)}</b><span class="count">${its.length} article(s)</span><span class="chev">${open ? '▴' : '▾'}</span></button>${rowsHtml}</div>`;
   });
   $('findList').innerHTML = any ? html : '<div class="sub" style="margin-top:10px">Aucun article trouvé.</div>';
 }
-async function moveFoundItem(id) {
-  const it = DATA.eventItems.find((x) => x.id === id); if (!it) return;
+async function saveFindMoves() {
+  const e = curEvent();
+  if (!e) return;
+  const moves = Object.keys(_findPending)
+    .map((id) => ({ id, qty: Number(_findPending[id]) || 0 }))
+    .filter((m) => m.qty > 0);
+  if (!moves.length) return;
   const isMeal = !isCatMeal();
-  const fields = {
-    jour: isMeal ? curDay : '',
-    repas: curMeal,
-    partie: isMeal ? (it.partie || curPart || 'Plat') : '',
-  };
+  const destJour = isMeal ? curDay : '';
+  const destRepas = curMeal;
+  const destLabel = slotLabel(curDay, curMeal);
+  closeFindItem();
+
   try {
     if (userRole === 'event_guest') {
-      await invitedGuestAction('PATCH', `/api/invited-events/${encodeURIComponent(it.eventId)}/items/${encodeURIComponent(id)}`, fields);
-      $('findStatus').textContent = `✓ ${it.name} déplacé dans ${slotLabel(curDay, curMeal)}`;
-      setTimeout(renderFindList, 100);
+      await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(e.id)}/items/move-batch`, {
+        moves,
+        jour: destJour,
+        repas: destRepas,
+        partie: isMeal ? (curPart || 'Plat') : '',
+      });
+      msg(`${moves.length} article(s) déplacé(s) vers ${destLabel}`);
       return;
     }
-    await updateDoc(doc(db, 'eventItems', id), {
-      ...fields,
-      modifiePar: currentUserName,
-      updatedAt: serverTimestamp(),
+
+    const batch = writeBatch(db);
+    const localItems = curItems().map((x) => ({ ...x }));
+    const itemById = new Map(localItems.map((x) => [x.id, x]));
+    let movedCount = 0;
+
+    moves.forEach((mv) => {
+      const cur = itemById.get(mv.id);
+      if (!cur) return;
+      const curQty = Math.max(1, Math.min(999, Math.round(Number(cur.quantite) || 1)));
+      const moveQty = Math.max(1, Math.min(curQty, Math.round(Number(mv.qty) || curQty)));
+      const targetPartie = isMeal ? (validPart(cur.partie) || curPart || 'Plat') : '';
+      if (cur.repas === destRepas && (isMeal ? cur.jour === destJour : true)) return;
+
+      if (moveQty >= curQty) {
+        cur.jour = destJour;
+        cur.repas = destRepas;
+        cur.partie = targetPartie;
+        batch.update(doc(db, 'eventItems', mv.id), {
+          jour: destJour,
+          repas: destRepas,
+          partie: targetPartie,
+          modifiePar: currentUserName,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        cur.quantite = curQty - moveQty;
+        batch.update(doc(db, 'eventItems', mv.id), {
+          quantite: cur.quantite,
+          modifiePar: currentUserName,
+          updatedAt: serverTimestamp(),
+        });
+        const dup = localItems.find((other) => (
+          other.id !== mv.id &&
+          other.repas === destRepas &&
+          (isMeal ? (other.jour === destJour && (other.partie || 'Plat') === targetPartie) : true) &&
+          other.rayon === cur.rayon &&
+          norm(other.name) === norm(cur.name)
+        ));
+        if (dup) {
+          dup.quantite = Math.min(999, Math.max(1, Math.round(Number(dup.quantite) || 1)) + moveQty);
+          batch.update(doc(db, 'eventItems', dup.id), {
+            quantite: dup.quantite,
+            modifiePar: currentUserName,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const newRef = doc(collection(db, 'eventItems'));
+          const newDoc = {
+            householdId: HOUSEHOLD_ID,
+            eventId: e.id,
+            name: String(cur.name || '').trim().slice(0, 200) || 'Article',
+            rayon: validRayon(cur.rayon),
+            quantite: moveQty,
+            achete: cur.achete === true,
+            ajoutePar: currentUserName,
+            modifiePar: '',
+            jour: destJour,
+            repas: destRepas,
+            image: (typeof cur.image === 'string' && cur.image.length <= 2048 && /^https:\/\/[^/\s]+\S*$/.test(cur.image)) ? cur.image : '',
+            partie: targetPartie,
+            commentaire: String(cur.commentaire || '').slice(0, 1000),
+            createdByUid: currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          localItems.push({ id: newRef.id, ...newDoc });
+          batch.set(newRef, newDoc);
+        }
+      }
+      movedCount++;
     });
-    $('findStatus').textContent = `✓ ${it.name} déplacé dans ${slotLabel(curDay, curMeal)}`;
-    setTimeout(renderFindList, 100);
+
+    if (movedCount > 0) {
+      await batch.commit();
+      msg(`${movedCount} article(s) déplacé(s) vers ${destLabel}`);
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `eventItems/${id}`);
+    handleFirestoreError(err, OperationType.WRITE, 'eventItems-move-batch');
     errorToast('Erreur lors du déplacement.');
   }
 }
@@ -3209,7 +3425,7 @@ function extractChoicePdf() {
 function extractRecapText() {
   const { byRayon, rayonOrder } = buildRecapData();
   const scopeLabel = recapPanier === 'Tous' ? 'Tous les paniers' : recapPanierLabel(recapPanier);
-  const lines = [`Courses Bueno — Récap (${scopeLabel})`, ''];
+  const lines = [`Lia fait les courses — Récap (${scopeLabel})`, ''];
   let count = 0;
   rayonOrder.forEach((rayon) => {
     const sub = (byRayon[rayon] || []).filter((m) => recapMatchesPanier(m, recapPanier) && !recapTaken[m.key]);
@@ -3233,7 +3449,7 @@ function extractRecapText() {
 function printRecapList() {
   const { byRayon, rayonOrder } = buildRecapData();
   const scopeLabel = recapPanier === 'Tous' ? 'Tous les paniers' : recapPanierLabel(recapPanier);
-  let html = `<h1>Courses Bueno — Récap</h1><div class="psub">${esc(scopeLabel)} — articles restant à prendre</div>`;
+  let html = `<h1>Lia fait les courses — Récap</h1><div class="psub">${esc(scopeLabel)} — articles restant à prendre</div>`;
   let count = 0;
   rayonOrder.forEach((rayon) => {
     const sub = (byRayon[rayon] || []).filter((m) => recapMatchesPanier(m, recapPanier) && !recapTaken[m.key]);
@@ -3529,10 +3745,18 @@ function openAccount() {
   lastCreatedAccountBundle = null;
   setMemberMsg('accountTokensMsg', '', false);
   setMemberMsg('accountPromptMsg', '', false);
+  const adminSec = $('accountAdminSection');
+  if (adminSec) adminSec.style.display = userRole !== 'event_guest' ? 'block' : 'none';
   populateAccountScopeSelect();
   setAccountPromptTarget(accountPromptTarget);
   $('accountOverlay').style.display = 'flex';
   loadAccountTokens();
+}
+
+function openAdminFromAccount() {
+  if (userRole === 'event_guest') return;
+  closeAccount();
+  openAdmin();
 }
 
 function closeAccount() {
@@ -3684,7 +3908,7 @@ function buildAccountAiPrompt(target) {
     const evLine = ctx.eventId ? `« ${ctx.eventName} » (eventId: ${ctx.eventId})` : 'l’événement partagé avec ce jeton';
     if (target === 'gemini') {
       return [
-        `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’événement ${evLine} dans « Courses — Famille Bueno » (${ctx.origin}).`,
+        `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’événement ${evLine} dans « Lia fait les courses » (${ctx.origin}).`,
         ``,
         `=== ACCÈS TECHNIQUE ===`,
         `- Mode prioritaire (MCP distant) : ${ctx.mcpUrl}`,
@@ -3706,7 +3930,7 @@ function buildAccountAiPrompt(target) {
       ].join('\n');
     }
     return [
-      `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} pour gérer l’événement ${evLine} dans « Courses — Famille Bueno » (${ctx.origin}).`,
+      `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} pour gérer l’événement ${evLine} dans « Lia fait les courses » (${ctx.origin}).`,
       ``,
       `=== CONNEXION À L’API ===`,
       `- URL de base REST : ${ctx.restBase}`,
@@ -3735,7 +3959,7 @@ function buildAccountAiPrompt(target) {
 
   if (target === 'gemini') {
     return [
-      `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’application de courses de la famille Bueno : « Courses — Famille Bueno » (${ctx.origin}).`,
+      `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’application de courses de la famille Bueno : « Lia fait les courses » (${ctx.origin}).`,
       `N’utilise PLUS l’ancien Google Sheet ni Apps Script : toutes les données sont en temps réel sur cette nouvelle application.`,
       ``,
       `=== ACCÈS TECHNIQUE ===`,
@@ -3766,7 +3990,7 @@ function buildAccountAiPrompt(target) {
 
   return [
     `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} dans la famille Bueno.`,
-    `Tu gères les courses, recettes et événements familiaux via « Courses — Famille Bueno » (${ctx.origin}).`,
+    `Tu gères les courses, recettes et événements familiaux via « Lia fait les courses » (${ctx.origin}).`,
     `IMPORTANT : n’utilise PLUS l’ancien Google Sheet ni Google Apps Script.`,
     ``,
     `=== CONNEXION À L’API ===`,
@@ -4065,6 +4289,7 @@ const OVERLAY_CLOSERS = {
   mealActionsOverlay: closeMealActions,
   moveOverlay: closeMoveMeal,
   extractChoiceOverlay: closeExtractChoice,
+  addEventItemOverlay: closeAddEventItem,
   findOverlay: closeFindItem,
   editOverlay: closeEdit,
   dupOverlay: closeDupEvent,
@@ -4079,8 +4304,67 @@ const OVERLAY_CLOSERS = {
   addRecetteOverlay: closeAddRecette,
 };
 
+let _pushedModalDepth = 0;
+let _ignorePopstateCount = 0;
+
+function getOpenOverlays() {
+  const overlays = Array.from(document.querySelectorAll('.overlay')).filter((el) => el.style.display === 'flex');
+  overlays.sort((a, b) => (parseInt(getComputedStyle(a).zIndex, 10) || 0) - (parseInt(getComputedStyle(b).zIndex, 10) || 0));
+  return overlays;
+}
+
+function currentModalDepth() {
+  return getOpenOverlays().length + (openRecetteId ? 1 : 0);
+}
+
+function syncModalHistory() {
+  if (typeof window === 'undefined' || !window.history || typeof window.history.pushState !== 'function') return;
+  const target = currentModalDepth();
+  if (target > _pushedModalDepth) {
+    while (_pushedModalDepth < target) {
+      _pushedModalDepth++;
+      try { window.history.pushState({ cbModalDepth: _pushedModalDepth }, ''); } catch (_) { break; }
+    }
+  } else if (target < _pushedModalDepth) {
+    const delta = target - _pushedModalDepth;
+    _pushedModalDepth = target;
+    _ignorePopstateCount++;
+    try { window.history.go(delta); } catch (_) { _ignorePopstateCount = Math.max(0, _ignorePopstateCount - 1); }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => {
+    if (_ignorePopstateCount > 0) {
+      _ignorePopstateCount--;
+      return;
+    }
+    _pushedModalDepth = Math.max(0, _pushedModalDepth - 1);
+    const open = getOpenOverlays();
+    if (open.length) {
+      const topEl = open[open.length - 1];
+      const closer = OVERLAY_CLOSERS[topEl.id];
+      if (closer) closer();
+      else topEl.style.display = 'none';
+      return;
+    }
+    if (openRecetteId !== null) {
+      if (recetteReturnTo === 'recap') backToRecapFromPane();
+      else closeRecette();
+      return;
+    }
+    const dd = $('evDropdown');
+    if (dd && dd.style.display !== 'none') {
+      dd.style.display = 'none';
+    }
+  });
+}
+
 if (typeof MutationObserver !== 'undefined') {
-  const overlayObserver = new MutationObserver(() => { updateFabVisibility(); });
+  const overlayObserver = new MutationObserver(() => {
+    updateFabVisibility();
+    syncModalHistory();
+  });
   document.querySelectorAll('.overlay').forEach((el) => {
     overlayObserver.observe(el, { attributes: true, attributeFilter: ['style'] });
   });
@@ -4088,14 +4372,9 @@ if (typeof MutationObserver !== 'undefined') {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  const overlays = Array.from(document.querySelectorAll('.overlay')).filter((el) => el.style.display === 'flex');
-  if (overlays.length) {
-    let topEl = overlays[0];
-    let topZ = parseInt(getComputedStyle(topEl).zIndex, 10) || 0;
-    for (let i = 1; i < overlays.length; i++) {
-      const z = parseInt(getComputedStyle(overlays[i]).zIndex, 10) || 0;
-      if (z >= topZ) { topZ = z; topEl = overlays[i]; }
-    }
+  const open = getOpenOverlays();
+  if (open.length) {
+    const topEl = open[open.length - 1];
     const closer = OVERLAY_CLOSERS[topEl.id];
     if (closer) {
       e.preventDefault();
@@ -4127,7 +4406,8 @@ Object.assign(window, {
   pickEvent, toggleEvMenu, evMenuDo, newEvent, openEventEdit, closeEventEdit, saveEventEdit,
   dupEvent, closeDupEvent, confirmDupEvent, askDeleteEvent,
   toggleSelectEvent, toggleEventSel, allEventSel, copyEventSel,
-  quickAddEventItem, toggleEventItem, setEventQty, editItemName, cancelItemName, saveItemName,
+  openAddEventItem, closeAddEventItem, saveAddEventItem, togglePartCollapse,
+  toggleEventItem, setEventQty, editItemName, cancelItemName, saveItemName,
   setCurPart, quickFocusPart, setEditPart, onEditItemSlotChange, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
   pickDay, pickMeal, openPart, closePart, savePart,
   openImportRecetteFromPart, closeImportRecette, clearImportRecetteSearch, renderImportRecetteModal,
@@ -4136,14 +4416,15 @@ Object.assign(window, {
   openSwapMeal, closeSwapMeal, doSwapMeal,
   recapTouchStart, recapTouchEnd, openMealActions, closeMealActions, mealActionsMove, mealActionsClear,
   openMoveMeal, closeMoveMeal, doMoveMeal, openClearMeal, closeClearMeal, confirmClearMeal,
-  openFindItem, closeFindItem, onFindQuery, clearFindQuery, toggleFindSec, moveFoundItem,
+  openFindItem, closeFindItem, onFindQuery, clearFindQuery, toggleFindSec,
+  toggleFindItem, stepFindItem, removeFindPending, saveFindMoves,
   printRecap, openExtractChoice, closeExtractChoice, extractChoiceText, extractChoicePdf,
   extractRecapText, printRecapList, extractEvent, closeExtract, printCourses, printMeal, copyExtract,
   openShare, closeShare, doShare, copyGuestUrl, doRevokeShare,
   toggleSelectCourses, toggleCourseSel, allCoursesSel, putInEvent,
   openAdmin, closeAdmin, cancelAdmin, cancelAdminConfirm, toggleAdminItem, addAdminItem, saveAdmin, confirmSaveAdmin,
   addFamilyMember, removeFamilyMember,
-  openAccount, closeAccount, createAccountToken, revokeAccountToken, copyAccountToken,
+  openAccount, closeAccount, openAdminFromAccount, createAccountToken, revokeAccountToken, copyAccountToken,
   setAccountPromptTarget, updateAccountPrompt, copyAccountPrompt, copyAccountMcpConfig,
   openEventAccess, closeEventAccess, addEventMember, removeEventMember,
   onVersionBannerTap,
