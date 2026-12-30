@@ -958,7 +958,11 @@ function openAddCourse(prefill = {}) {
     themeSel.innerHTML = DATA.themes.map((t) => `<option>${esc(t)}</option>`).join('');
   }
   $('nArticle').value = prefill.article || '';
-  $('nQuantite').value = '';
+  // #109 a remplacé le champ libre nQuantite par nQteNombre/nQteUnite :
+  // l'ancienne référence levait un TypeError avant l'ouverture de l'overlay
+  // (bouton ＋ et « Créer » de la recherche cassés en production).
+  $('nQteNombre').value = '';
+  if ($('nQteUnite')) $('nQteUnite').value = '';
   $('nNotes').value = '';
   $('nNb').value = 1;
   const defaultTheme = (F.rayon !== 'Tous' && DATA.themes.includes(F.rayon))
