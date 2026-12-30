@@ -255,6 +255,19 @@ function cleanStr(s, maxLen) {
   return String(s == null ? '' : s).trim().slice(0, maxLen);
 }
 
+// Quantité structurée des articles d'événement (3e série, harmonisée
+// avec les articles de courses) : nombre fini 0..1000000 ou null, unité
+// de 40 caractères max — mêmes bornes que les règles Firestore.
+function cleanQteFields_(src) {
+  const b = src && typeof src === 'object' ? src : {};
+  let n = null;
+  if (b.qteNombre !== undefined && b.qteNombre !== null && b.qteNombre !== '') {
+    const v = Number(b.qteNombre);
+    if (Number.isFinite(v) && v >= 0) n = Math.min(1000000, Math.round(v * 100) / 100);
+  }
+  return { qteNombre: n, qteUnite: cleanStr(b.qteUnite, 40) };
+}
+
 function normalizeValidEmail(raw) {
   const email = String(raw || '').trim().toLowerCase();
   if (!email || email.length > 320 || !EMAIL_RE.test(email)) {
@@ -299,7 +312,9 @@ function validRayon(r, themes) {
 }
 
 function validSlot(slot, eventCats) {
-  const s = String(slot || '').trim();
+  // #122 : l'interface famille écrit « Dîner » ; les flux invités restent sur
+  // l'ancien vocabulaire Midi/Soir — on normalise à la frontière serveur.
+  const s = String(slot || '').trim() === 'Dîner' ? 'Soir' : String(slot || '').trim();
   return MEALS.concat(eventCats).includes(s) ? s : 'À classer';
 }
 
@@ -461,6 +476,8 @@ async function buildGuestData(ev) {
       image: d.image || '',
       partie: d.partie || '',
       commentaire: d.commentaire || '',
+      qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
+      qteUnite: d.qteUnite || '',
     };
   });
 
@@ -548,6 +565,8 @@ async function buildInvitedEventsPayload(email, decodedUser) {
           image: d.image || '',
           partie: d.partie || '',
           commentaire: d.commentaire || '',
+          qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
+          qteUnite: d.qteUnite || '',
         });
       }
       for (const doc of titlesSnap.docs) {
@@ -987,6 +1006,7 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
     const rayon = validRayon(body.rayon, cfg.themes);
     const quantite = Math.max(1, Math.min(999, Math.round(Number(body.quantite) || 1)));
     const commentaire = cleanStr(body.commentaire, 1000);
+    const qte = cleanQteFields_(body);
     let repas = validSlot(body.repas, cfg.eventCats);
     let jour = validDay(body.jour);
     if (MEALS.includes(repas)) {
@@ -1026,6 +1046,8 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
         image: '',
         partie,
         commentaire,
+        qteNombre: qte.qteNombre,
+        qteUnite: qte.qteUnite,
         createdByUid: req.authUser.uid,
         createdAt: now,
         updatedAt: now,
@@ -1077,6 +1099,14 @@ app.patch('/api/invited-events/:eventId/items/:itemId', requireVerifiedUser, asy
       next.partie = validPart(fields.partie !== undefined ? fields.partie : cur.partie) || 'Plat';
     }
     if (fields.commentaire !== undefined) next.commentaire = cleanStr(fields.commentaire, 1000);
+    if (fields.qteNombre !== undefined || fields.qteUnite !== undefined) {
+      const qte = cleanQteFields_({
+        qteNombre: fields.qteNombre !== undefined ? fields.qteNombre : cur.qteNombre,
+        qteUnite: fields.qteUnite !== undefined ? fields.qteUnite : cur.qteUnite,
+      });
+      next.qteNombre = qte.qteNombre;
+      next.qteUnite = qte.qteUnite;
+    }
 
     await ref.update(next);
     return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
@@ -1347,6 +1377,7 @@ app.post('/api/guest/items', async (req, res) => {
     const rayon = validRayon(body.rayon, cfg.themes);
     const quantite = Math.max(1, Math.min(999, Math.round(Number(body.quantite) || 1)));
     const commentaire = cleanStr(body.commentaire, 1000);
+    const qte = cleanQteFields_(body);
     let repas = validSlot(body.repas, cfg.eventCats);
     let jour = validDay(body.jour);
     if (MEALS.includes(repas)) {
@@ -1386,6 +1417,8 @@ app.post('/api/guest/items', async (req, res) => {
         image: '',
         partie,
         commentaire,
+        qteNombre: qte.qteNombre,
+        qteUnite: qte.qteUnite,
         createdByUid: `guest:${prenom}`.slice(0, 128),
         createdAt: now,
         updatedAt: now,
@@ -1441,6 +1474,14 @@ app.patch('/api/guest/items/:itemId', async (req, res) => {
       next.partie = validPart(fields.partie !== undefined ? fields.partie : cur.partie) || 'Plat';
     }
     if (fields.commentaire !== undefined) next.commentaire = cleanStr(fields.commentaire, 1000);
+    if (fields.qteNombre !== undefined || fields.qteUnite !== undefined) {
+      const qte = cleanQteFields_({
+        qteNombre: fields.qteNombre !== undefined ? fields.qteNombre : cur.qteNombre,
+        qteUnite: fields.qteUnite !== undefined ? fields.qteUnite : cur.qteUnite,
+      });
+      next.qteNombre = qte.qteNombre;
+      next.qteUnite = qte.qteUnite;
+    }
 
     await ref.update(next);
     return res.json(await buildGuestData(ev));

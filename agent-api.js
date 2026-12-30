@@ -7,13 +7,117 @@ const PANIERS = ['Vide', 'Panier Auchan', 'Panier Leclerc'];
 const FREQUENCES = ['Non définie', 'Récurrent', 'Rare'];
 const RECETTE_CATS = ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'];
 const RECETTE_STATUTS = ['Idée', 'Dans le panier'];
-const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', ''];
-// Unités des articles de courses (#109) : liste contrôlée alignée sur les ingrédients,
-// complétée de l'unité propre aux articles (tranche). Revue du 2026-12-30 (#115) :
-// gousse, lamelle, bocal, botte, pincée, noisette, laitue, pain, paquet et sachet
-// retirées (remplacées surtout par « pièce », ou par le nom pour gousse/pincée) ;
-// « boîte » ajoutée.
+// Unités des articles de courses (#109) : liste contrôlée. Revue du
+// 2026-12-30 (#115) : gousse, lamelle, bocal, botte, pincée, noisette,
+// laitue, pain, paquet et sachet retirées (remplacées surtout par
+// « pièce », ou par le nom pour gousse/pincée) ; « boîte » ajoutée.
+// 6e série : référentiel UNIQUE partagé articles + ingrédients —
+// ING_UNITS EST COURSE_UNITS (« tranche » comprise), comme dans l'app.
 const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', 'tranche', ''];
+const ING_UNITS = COURSE_UNITS;
+
+// Types de repas du semainier (#118) : liste unique et ordonnée, partagée avec
+// les événements (#122). Dans les événements, l'ancien libellé « Soir » est
+// converti en « Dîner » à la lecture comme à l'écriture (mapping dans le code,
+// aucune réécriture des données existantes).
+const MEAL_TYPES = ['Petit déjeuner', 'Brunch', 'Midi', 'Goûter', 'Dîner'];
+
+function mapRepasType(v) {
+  const s = String(v || '').trim();
+  return s === 'Soir' ? 'Dîner' : s;
+}
+
+// Un créneau « repas de jour » : nouveau vocabulaire ou ancien (Midi/Soir).
+function isMealSlot(v) {
+  const m = mapRepasType(v);
+  return MEAL_TYPES.includes(m) || MEALS.includes(m);
+}
+
+function shiftDate_(iso, days) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function cleanPersonnes(v, def) {
+  if (v === undefined || v === null || v === '') return def;
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 1 || n > 99) return null;
+  return n;
+}
+
+// Liste d'identifiants (6e série : ingredientsExclus des placements) —
+// mêmes bornes que les règles Firestore (isValidStringList 0..200,
+// éléments de 1..128 caractères, sans doublon). Renvoie null si la
+// valeur fournie n'est pas une liste valide.
+function cleanIdList(v) {
+  if (!Array.isArray(v)) return null;
+  const out = [];
+  for (const x of v) {
+    if (typeof x !== 'string' || x.length < 1 || x.length > 128) return null;
+    if (!out.includes(x)) out.push(x);
+  }
+  return out.length <= 200 ? out : null;
+}
+
+// Carte d'ajustements de quantités (7e série : ingredientsAjustes des
+// placements) — { identifiant d'ingrédient : quantité TOTALE à acheter
+// pour le placement, dans l'unité de l'ingrédient }. Validation stricte
+// à l'écriture (objet simple, 200 entrées max, clés de 1..128 caractères,
+// valeurs NOMBRES finis dans [0, 1000000] — aucune coercition : une
+// chaîne ou un booléen sont rejetés —, arrondies à 3 décimales) :
+// renvoie null si la valeur fournie n'est pas une carte valide.
+function cleanQtyMap(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const keys = Object.keys(v);
+  if (keys.length > 200) return null;
+  const out = {};
+  for (const k of keys) {
+    if (k.length < 1 || k.length > 128) return null;
+    const n = v[k];
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 1000000) return null;
+    out[k] = Math.round(n * 1000) / 1000;
+  }
+  return out;
+}
+
+// Assainissement à la LECTURE d'une carte d'ajustements : ne retient que
+// les entrées valides (mêmes bornes que cleanQtyMap, nombres stricts
+// sans coercition), sans échouer — les règles Firestore ne bornent les
+// valeurs que structurellement.
+function sanitizeQtyMap(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  let n = 0;
+  for (const k of Object.keys(v)) {
+    if (n >= 200) break;
+    if (k.length < 1 || k.length > 128) continue;
+    const num = v[k];
+    if (typeof num !== 'number' || !Number.isFinite(num) || num < 0 || num > 1000000) continue;
+    out[k] = Math.round(num * 1000) / 1000;
+    n++;
+  }
+  return out;
+}
+
+// Quantité d'un ingrédient pour un placement du semainier — calcul
+// PARTAGÉ avec l'app cliente (planIngQty_ dans src/app.js), à garder
+// identique : un ajustement propre au placement (ingredientsAjustes)
+// remplace la quantité calculée ; sinon ingrédient « ajusté » de la
+// recette → sa quantité absolue ; sinon quantité par personne ×
+// personnes du placement. (L'exclusion, ingredientsExclus, est traitée
+// par l'appelant.)
+function planPlacementIngQty(p, ing, pers) {
+  const aj = p ? p.ingredientsAjustes : null;
+  if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
+    // Défense en profondeur (audit de la 7e série) : la borne est portée
+    // par le calcul lui-même — nombre strict (pas de coercition), fini,
+    // [0, 1000000] — même si l'appelant n'a pas assaini la carte.
+    const v = aj[ing.id];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000) return v;
+  }
+  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * pers;
+}
 
 function cleanQteNombre(v) {
   if (v === undefined) return undefined;
@@ -358,9 +462,10 @@ function createAgentModule(deps) {
       ajoutePar: d.ajoutePar || '',
       modifiePar: d.modifiePar || '',
       jour: d.jour || '',
-      repas: validSlot(d.repas, cfg.eventCats),
+      repas: slotOf(d.repas, cfg.eventCats),
       partie: d.partie || '',
       commentaire: d.commentaire || '',
+      blocId: d.blocId || '',
     };
   }
 
@@ -370,10 +475,68 @@ function createAgentModule(deps) {
       id: doc.id,
       eventId: d.eventId || '',
       jour: d.jour || '',
-      repas: d.repas || 'Midi',
+      repas: mapRepasType(d.repas) || 'Midi',
       titre: d.titre || '',
       partie: validPart(d.partie) || 'Plat',
       preparation: d.preparation || '',
+    };
+  }
+
+  // Créneau repas d'un article d'événement : nouveau vocabulaire (Dîner…)
+  // prioritaire, repli sur la validation historique (catégories du foyer).
+  function slotOf(v, cats) {
+    const m = mapRepasType(v);
+    if (MEAL_TYPES.includes(m)) return m;
+    return validSlot(v, cats);
+  }
+
+  function serializeEventBlock(doc) {
+    const d = doc.data() || {};
+    return {
+      id: doc.id,
+      eventId: d.eventId || '',
+      jour: d.jour || '',
+      repas: mapRepasType(d.repas) || '',
+      titre: d.titre || '',
+      categorie: RECETTE_CATS.includes(d.categorie) ? d.categorie : 'Plat',
+      recetteId: d.recetteId || '',
+      personnes: Math.max(1, Math.min(99, Math.round(Number(d.personnes) || 4))),
+      preparation: d.preparation || '',
+      ordre: Number(d.ordre) || 0,
+    };
+  }
+
+  function serializePlanningMeal(doc) {
+    const d = doc.data() || {};
+    return {
+      id: doc.id,
+      date: d.date || '',
+      type: MEAL_TYPES.includes(d.type) ? d.type : 'Midi',
+      ordre: Number(d.ordre) || 0,
+    };
+  }
+
+  function serializePlanningPlacement(doc, recById) {
+    const d = doc.data() || {};
+    const rec = recById ? recById.get(d.recetteId) : null;
+    return {
+      id: doc.id,
+      repasId: d.repasId || '',
+      date: d.date || '',
+      recetteId: d.recetteId || '',
+      recette: rec ? (rec.recette || '') : '',
+      categorie: rec && RECETTE_CATS.includes(rec.categorie) ? rec.categorie : 'Plat',
+      personnes: Math.max(1, Math.min(99, Math.round(Number(d.personnes) || 4))),
+      aAcheter: d.aAcheter === true,
+      // 6e série : ingrédients exclus du récap pour ce placement
+      // (identifiants d'ingrédients de la recette) — défaut : aucun.
+      ingredientsExclus: Array.isArray(d.ingredientsExclus)
+        ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
+        : [],
+      // 7e série : quantités ajustées pour ce placement
+      // ({ identifiant d'ingrédient : quantité totale }) — défaut : aucune.
+      ingredientsAjustes: sanitizeQtyMap(d.ingredientsAjustes),
+      ordre: Number(d.ordre) || 0,
     };
   }
 
@@ -395,6 +558,7 @@ function createAgentModule(deps) {
         categoriesRecettes: RECETTE_CATS,
         unitesIngredients: ING_UNITS,
         unitesArticles: COURSE_UNITS,
+        mealTypes: MEAL_TYPES,
       };
     },
 
@@ -875,15 +1039,19 @@ function createAgentModule(deps) {
 
     async getRecap(agent) {
       requireFullScope(agent);
-      const [coursesSnap, recSnap, ingSnap] = await Promise.all([
+      const [coursesSnap, recSnap, ingSnap, planMealsSnap, planPlSnap] = await Promise.all([
         db.collection('courses').where('householdId', '==', HOUSEHOLD_ID).get(),
         db.collection('recettes').where('householdId', '==', HOUSEHOLD_ID).get(),
         db.collection('recetteIngredients').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get(),
       ]);
 
       const checkedRecettes = new Map();
+      const recById = new Map();
       for (const doc of recSnap.docs) {
         const d = doc.data() || {};
+        recById.set(doc.id, d);
         if (d.aAcheter === true) checkedRecettes.set(doc.id, { name: d.recette || '', pers: personsOf(d.portions) });
       }
 
@@ -891,11 +1059,7 @@ function createAgentModule(deps) {
       const order = [];
       const byName = {};
 
-      for (const doc of ingSnap.docs) {
-        const ing = doc.data() || {};
-        const rec = checkedRecettes.get(ing.recetteId);
-        if (!rec) continue;
-        const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * rec.pers;
+      const addLine = (ing, q, source) => {
         const unit = ing.unit || '';
         const name = String(ing.name || '').trim();
         const nk = name.toLowerCase();
@@ -906,7 +1070,57 @@ function createAgentModule(deps) {
           (byName[nk] = byName[nk] || []).push(merged[key]);
         }
         merged[key].total += q;
-        merged[key].sources.push({ type: 'recette', name: rec.name, qty: Math.round(q * 100) / 100 });
+        merged[key].sources.push(source);
+      };
+
+      for (const doc of ingSnap.docs) {
+        const ing = doc.data() || {};
+        const rec = checkedRecettes.get(ing.recetteId);
+        if (!rec) continue;
+        const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * rec.pers;
+        addLine(ing, q, { type: 'recette', name: rec.name, qty: Math.round(q * 100) / 100 });
+      }
+
+      // Placements du semainier cochés « à acheter » (#119) : ils S'AJOUTENT aux
+      // recettes cochées du catalogue (décision de Ludovic, aucun dédoublonnage
+      // entre les deux mécanismes). Quantités recalculées au nombre de
+      // personnes du placement ; un ingrédient « ajusté » garde sa quantité
+      // absolue, comme pour le mécanisme catalogue.
+      const mealById = new Map(planMealsSnap.docs.map((doc) => [doc.id, doc.data() || {}]));
+      const ingsByRecette = new Map();
+      for (const doc of ingSnap.docs) {
+        const ing = doc.data() || {};
+        if (!ingsByRecette.has(ing.recetteId)) ingsByRecette.set(ing.recetteId, []);
+        // L'identifiant du document est joint : la sélection
+        // d'ingrédients d'un placement (ingredientsExclus, 6e série)
+        // référence les ingrédients par leur identifiant.
+        ingsByRecette.get(ing.recetteId).push({ ...ing, id: doc.id });
+      }
+      for (const doc of planPlSnap.docs) {
+        const p = doc.data() || {};
+        if (p.aAcheter !== true) continue;
+        const rec = recById.get(p.recetteId);
+        if (!rec) continue;
+        const meal = mealById.get(p.repasId) || {};
+        const pers = Math.max(1, Math.min(99, Math.round(Number(p.personnes) || 4)));
+        const label = `${rec.recette || ''} · ${meal.date || p.date || ''} ${meal.type || ''}`.trim();
+        // 6e série : seuls les ingrédients NON exclus du placement
+        // entrent dans le récap (même calcul que l'app cliente).
+        // 7e série : une quantité ajustée propre au placement
+        // (ingredientsAjustes) remplace la quantité calculée — calcul
+        // partagé planPlacementIngQty, identique à celui de l'app.
+        // Le document est lu BRUT : la carte d'ajustements est assainie
+        // ici avant exploitation (audit de la 7e série — les règles ne
+        // bornent pas les valeurs, l'assainissement à la lecture est la
+        // parade, il doit couvrir CE chemin comme les autres).
+        const pSan = { ...p, ingredientsAjustes: sanitizeQtyMap(p.ingredientsAjustes) };
+        const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
+        for (const ing of ingsByRecette.get(p.recetteId) || []) {
+          if (excl.includes(ing.id)) continue;
+          const q = planPlacementIngQty(pSan, ing, pers);
+          if (Math.round(q * 1e6) <= 0) continue;
+          addLine(ing, q, { type: 'planning', name: label, qty: Math.round(q * 100) / 100 });
+        }
       }
 
       for (const doc of coursesSnap.docs) {
@@ -990,14 +1204,16 @@ function createAgentModule(deps) {
       const eventId = assertEventScope(agent, rawEventId);
       const evSnap = await db.collection('events').doc(eventId).get();
       if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
-      const [itemsSnap, titlesSnap] = await Promise.all([
+      const [itemsSnap, titlesSnap, blocksSnap] = await Promise.all([
         db.collection('eventItems').where('eventId', '==', eventId).get(),
         db.collection('mealTitles').where('eventId', '==', eventId).get(),
+        db.collection('eventRecipeBlocks').where('eventId', '==', eventId).get(),
       ]);
       return {
         event: serializeEvent(evSnap, agent.scope === 'full'),
         items: itemsSnap.docs.map((doc) => serializeEventItem(doc, agent.cfg)),
         mealTitles: titlesSnap.docs.map(serializeMealTitle),
+        recipeBlocks: blocksSnap.docs.map(serializeEventBlock),
         themes: agent.cfg.themes,
         eventCats: agent.cfg.eventCats,
       };
@@ -1064,7 +1280,7 @@ function createAgentModule(deps) {
         const itemsSnap = await db.collection('eventItems').where('eventId', '==', eventId).get();
         for (const doc of itemsSnap.docs) {
           const it = doc.data() || {};
-          if (MEALS.includes(it.repas) && (!dateDebut || !it.jour || it.jour < dateDebut || it.jour > dateFin)) {
+          if (isMealSlot(it.repas) && (!dateDebut || !it.jour || it.jour < dateDebut || it.jour > dateFin)) {
             batch.update(doc.ref, { jour: '', repas: 'À classer', partie: '', updatedAt: FieldValue.serverTimestamp() });
           }
         }
@@ -1082,9 +1298,9 @@ function createAgentModule(deps) {
       const name = cleanStr(body.name || body.article, 200);
       if (!name) throw httpError(400, 'Nom de l’article manquant.');
       const rayon = validRayon(body.rayon || body.theme, agent.cfg.themes);
-      let repas = validSlot(body.repas, agent.cfg.eventCats);
+      let repas = slotOf(body.repas, agent.cfg.eventCats);
       let jour = validDay(body.jour);
-      if (MEALS.includes(repas)) {
+      if (isMealSlot(repas)) {
         if (!ev.dateDebut || !jour || jour < ev.dateDebut || jour > ev.dateFin) {
           repas = 'À classer';
           jour = '';
@@ -1092,7 +1308,8 @@ function createAgentModule(deps) {
       } else {
         jour = '';
       }
-      const partie = MEALS.includes(repas) ? (validPart(body.partie) || 'Plat') : '';
+      const partie = isMealSlot(repas) ? (validPart(body.partie) || 'Plat') : '';
+      const blocId = cleanDocId(body.blocId) || '';
       const quantite = Math.max(1, Math.min(999, Math.round(Number(body.quantite) || 1)));
       const commentaire = cleanStr(body.commentaire, 1000);
 
@@ -1100,8 +1317,8 @@ function createAgentModule(deps) {
       const existing = existingSnap.docs.find((doc) => {
         const it = doc.data() || {};
         if (norm(it.name) !== norm(name) || validRayon(it.rayon, agent.cfg.themes) !== rayon) return false;
-        if (validSlot(it.repas, agent.cfg.eventCats) !== repas) return false;
-        if (MEALS.includes(repas)) return (it.jour || '') === jour && (it.partie || 'Plat') === partie;
+        if (slotOf(it.repas, agent.cfg.eventCats) !== repas) return false;
+        if (isMealSlot(repas)) return (it.jour || '') === jour && (it.partie || 'Plat') === partie;
         return true;
       });
       if (existing) {
@@ -1123,6 +1340,7 @@ function createAgentModule(deps) {
         image: '',
         partie,
         commentaire,
+        blocId,
         createdByUid: `agent:${agent.id}`.slice(0, 128),
         createdAt: now,
         updatedAt: now,
@@ -1163,10 +1381,11 @@ function createAgentModule(deps) {
         upd.quantite = Math.max(1, Math.min(999, Math.round(Number(fields.quantite) || 1)));
       }
       if (fields.achete !== undefined) upd.achete = fields.achete === true;
-      const nextRepas = fields.repas !== undefined ? validSlot(fields.repas, agent.cfg.eventCats) : validSlot(cur.repas, agent.cfg.eventCats);
+      const nextRepas = fields.repas !== undefined ? slotOf(fields.repas, agent.cfg.eventCats) : slotOf(cur.repas, agent.cfg.eventCats);
       upd.repas = nextRepas;
+      if (fields.blocId !== undefined) upd.blocId = cleanDocId(fields.blocId) || '';
       const nextJour = fields.jour !== undefined ? validDay(fields.jour) : validDay(cur.jour);
-      if (MEALS.includes(nextRepas)) {
+      if (isMealSlot(nextRepas)) {
         if (!ev.dateDebut || !nextJour || nextJour < ev.dateDebut || nextJour > ev.dateFin) {
           throw httpError(400, 'Date hors des limites de l’événement.');
         }
@@ -1200,7 +1419,11 @@ function createAgentModule(deps) {
       const evSnap = await db.collection('events').doc(eventId).get();
       if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
       const ev = { id: evSnap.id, ...(evSnap.data() || {}) };
-      const slot = validMealSlot(ev, body.jour, body.repas);
+      // Les titres restent stockés dans l'ancien vocabulaire (Midi/Soir) : le
+      // nouveau libellé « Dîner » est traduit avant validation/stockage, et
+      // retraduit à la lecture (serializeMealTitle).
+      const repasStore = mapRepasType(body.repas) === 'Dîner' ? 'Soir' : body.repas;
+      const slot = validMealSlot(ev, body.jour, repasStore);
       const partie = validPart(body.partie) || 'Plat';
       const titre = cleanStr(body.titre, 200);
       const preparation = String(body.preparation == null ? '' : body.preparation).slice(0, 10000);
@@ -1213,11 +1436,11 @@ function createAgentModule(deps) {
 
       if (!titre && !preparation) {
         if (match) await match.ref.delete();
-        return { deleted: Boolean(match), eventId, jour: slot.jour, repas: slot.repas, partie };
+        return { deleted: Boolean(match), eventId, jour: slot.jour, repas: mapRepasType(slot.repas), partie };
       }
       if (match) {
         await match.ref.update({ titre, partie, preparation, updatedAt: FieldValue.serverTimestamp() });
-        return { id: match.id, eventId, jour: slot.jour, repas: slot.repas, partie, titre, preparation };
+        return { id: match.id, eventId, jour: slot.jour, repas: mapRepasType(slot.repas), partie, titre, preparation };
       }
       const now = FieldValue.serverTimestamp();
       const data = {
@@ -1233,7 +1456,7 @@ function createAgentModule(deps) {
         updatedAt: now,
       };
       const ref = await db.collection('mealTitles').add(data);
-      return { id: ref.id, eventId, jour: slot.jour, repas: slot.repas, partie, titre, preparation };
+      return { id: ref.id, eventId, jour: slot.jour, repas: mapRepasType(slot.repas), partie, titre, preparation };
     },
 
     async swapMeals(agent, rawEventId, body = {}) {
@@ -1255,10 +1478,10 @@ function createAgentModule(deps) {
       for (const doc of itemsSnap.docs) {
         const it = doc.data() || {};
         let dest = null;
-        if (it.jour === a.jour && it.repas === a.repas) dest = b;
-        else if (it.jour === b.jour && it.repas === b.repas) dest = a;
+        if (it.jour === a.jour && mapRepasType(it.repas) === mapRepasType(a.repas)) dest = b;
+        else if (it.jour === b.jour && mapRepasType(it.repas) === mapRepasType(b.repas)) dest = a;
         if (dest) {
-          batch.update(doc.ref, { jour: dest.jour, repas: dest.repas, modifiePar: agent.authorName, updatedAt: now });
+          batch.update(doc.ref, { jour: dest.jour, repas: mapRepasType(dest.repas), modifiePar: agent.authorName, updatedAt: now });
           count++;
         }
       }
@@ -1291,8 +1514,8 @@ function createAgentModule(deps) {
       const now = FieldValue.serverTimestamp();
       for (const doc of itemsSnap.docs) {
         const it = doc.data() || {};
-        if (it.jour === a.jour && it.repas === a.repas) {
-          batch.update(doc.ref, { jour: b.jour, repas: b.repas, modifiePar: agent.authorName, updatedAt: now });
+        if (it.jour === a.jour && mapRepasType(it.repas) === mapRepasType(a.repas)) {
+          batch.update(doc.ref, { jour: b.jour, repas: mapRepasType(b.repas), modifiePar: agent.authorName, updatedAt: now });
           count++;
         }
       }
@@ -1312,13 +1535,236 @@ function createAgentModule(deps) {
       let count = 0;
       for (const doc of itemsSnap.docs) {
         const it = doc.data() || {};
-        if (it.jour === slot.jour && it.repas === slot.repas) {
+        if (it.jour === slot.jour && mapRepasType(it.repas) === mapRepasType(slot.repas)) {
           batch.delete(doc.ref);
           count++;
         }
       }
       if (count > 0) await batch.commit();
       return { deleted: count };
+    },
+
+    // ---------- Semainier : repas et placements (#118 / #119) ----------
+    async getPlanning(agent, filters = {}) {
+      requireFullScope(agent);
+      const today = new Date().toISOString().slice(0, 10);
+      const from = validDay(filters.from) || shiftDate_(today, -7);
+      const to = validDay(filters.to) || shiftDate_(today, 15);
+      if (to < from) throw httpError(400, 'Plage de dates invalide : « to » précède « from ».');
+      if (shiftDate_(from, 370) < to) throw httpError(400, 'Plage de dates trop large (370 jours maximum).');
+      const [mealsSnap, plSnap, recSnap] = await Promise.all([
+        db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('recettes').where('householdId', '==', HOUSEHOLD_ID).get(),
+      ]);
+      const recById = new Map(recSnap.docs.map((doc) => [doc.id, doc.data() || {}]));
+      const meals = mealsSnap.docs
+        .map(serializePlanningMeal)
+        .filter((m) => m.date >= from && m.date <= to)
+        .sort((a, b) => a.date.localeCompare(b.date)
+          || (MEAL_TYPES.indexOf(a.type) - MEAL_TYPES.indexOf(b.type))
+          || (a.ordre - b.ordre));
+      const mealIds = new Set(meals.map((m) => m.id));
+      const plByMeal = new Map();
+      for (const doc of plSnap.docs) {
+        const p = serializePlanningPlacement(doc, recById);
+        if (!mealIds.has(p.repasId)) continue;
+        if (!plByMeal.has(p.repasId)) plByMeal.set(p.repasId, []);
+        plByMeal.get(p.repasId).push(p);
+      }
+      for (const list of plByMeal.values()) list.sort((a, b) => a.ordre - b.ordre);
+      const days = [];
+      for (let d = from; d <= to; d = shiftDate_(d, 1)) {
+        days.push({
+          date: d,
+          meals: meals.filter((m) => m.date === d).map((m) => ({ ...m, placements: plByMeal.get(m.id) || [] })),
+        });
+      }
+      return { from, to, mealTypes: MEAL_TYPES, days };
+    },
+
+    async createPlanningMeal(agent, body = {}) {
+      requireFullScope(agent);
+      const date = validDay(body.date);
+      if (!date) throw httpError(400, 'Date du repas manquante ou invalide (YYYY-MM-DD).');
+      const type = String(body.type || '').trim();
+      if (!MEAL_TYPES.includes(type)) {
+        throw httpError(400, `Type de repas invalide. Valeurs : ${MEAL_TYPES.join(', ')}.`);
+      }
+      const snap = await db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get();
+      const ordre = snap.docs.filter((doc) => (doc.data() || {}).date === date).length;
+      const now = FieldValue.serverTimestamp();
+      const data = {
+        householdId: HOUSEHOLD_ID,
+        date,
+        type,
+        ordre,
+        createdByUid: `agent:${agent.id}`.slice(0, 128),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const ref = await db.collection('planningMeals').add(data);
+      return { ...serializePlanningMeal({ id: ref.id, data: () => data }), placements: [] };
+    },
+
+    async deletePlanningMeal(agent, rawMealId) {
+      requireFullScope(agent);
+      const mealId = cleanDocId(rawMealId);
+      if (!mealId) throw httpError(400, 'Identifiant de repas invalide.');
+      const ref = db.collection('planningMeals').doc(mealId);
+      const snap = await ref.get();
+      if (!snap.exists) throw httpError(404, 'Repas introuvable.');
+      const plSnap = await db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get();
+      if (plSnap.docs.some((doc) => (doc.data() || {}).repasId === mealId)) {
+        throw httpError(400, 'Repas non vide : retire d’abord ses recettes.');
+      }
+      await ref.delete();
+      return { deleted: true, id: mealId };
+    },
+
+    async createPlacement(agent, body = {}) {
+      requireFullScope(agent);
+      const repasId = cleanDocId(body.repasId);
+      const recetteId = cleanDocId(body.recetteId);
+      if (!repasId || !recetteId) throw httpError(400, 'repasId et recetteId sont requis.');
+      const personnes = cleanPersonnes(body.personnes, 4);
+      if (personnes === null) throw httpError(400, 'Nombre de personnes invalide (1 à 99).');
+      let ingredientsExclus;
+      if (body.ingredientsExclus !== undefined) {
+        ingredientsExclus = cleanIdList(body.ingredientsExclus);
+        if (ingredientsExclus === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
+      }
+      let ingredientsAjustes;
+      if (body.ingredientsAjustes !== undefined) {
+        ingredientsAjustes = cleanQtyMap(body.ingredientsAjustes);
+        if (ingredientsAjustes === null) throw httpError(400, 'ingredientsAjustes invalide (carte identifiant → quantité totale, 200 entrées max, valeurs 0..1000000).');
+      }
+      const [mealSnap, recSnap] = await Promise.all([
+        db.collection('planningMeals').doc(repasId).get(),
+        db.collection('recettes').doc(recetteId).get(),
+      ]);
+      if (!mealSnap.exists) throw httpError(404, 'Repas introuvable.');
+      if (!recSnap.exists) throw httpError(404, 'Recette introuvable.');
+      const meal = mealSnap.data() || {};
+      const plSnap = await db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get();
+      const ordre = plSnap.docs.filter((doc) => (doc.data() || {}).repasId === repasId).length;
+      const now = FieldValue.serverTimestamp();
+      const data = {
+        householdId: HOUSEHOLD_ID,
+        repasId,
+        date: meal.date || '',
+        recetteId,
+        personnes,
+        aAcheter: body.aAcheter === true,
+        ...(ingredientsExclus !== undefined ? { ingredientsExclus } : {}),
+        ...(ingredientsAjustes !== undefined ? { ingredientsAjustes } : {}),
+        ordre,
+        createdByUid: `agent:${agent.id}`.slice(0, 128),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const ref = await db.collection('planningPlacements').add(data);
+      const recById = new Map([[recetteId, recSnap.data() || {}]]);
+      return serializePlanningPlacement({ id: ref.id, data: () => data }, recById);
+    },
+
+    async updatePlacement(agent, rawId, fields = {}) {
+      requireFullScope(agent);
+      const id = cleanDocId(rawId);
+      if (!id) throw httpError(400, 'Identifiant de placement invalide.');
+      const ref = db.collection('planningPlacements').doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) throw httpError(404, 'Placement introuvable.');
+      const cur = snap.data() || {};
+      const upd = { updatedAt: FieldValue.serverTimestamp() };
+      if (fields.personnes !== undefined) {
+        const p = cleanPersonnes(fields.personnes, null);
+        if (p === null) throw httpError(400, 'Nombre de personnes invalide (1 à 99).');
+        upd.personnes = p;
+      }
+      if (fields.aAcheter !== undefined) upd.aAcheter = fields.aAcheter === true;
+      if (fields.ingredientsExclus !== undefined) {
+        const list = cleanIdList(fields.ingredientsExclus);
+        if (list === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
+        upd.ingredientsExclus = list;
+      }
+      if (fields.ingredientsAjustes !== undefined) {
+        const map = cleanQtyMap(fields.ingredientsAjustes);
+        if (map === null) throw httpError(400, 'ingredientsAjustes invalide (carte identifiant → quantité totale, 200 entrées max, valeurs 0..1000000).');
+        upd.ingredientsAjustes = map;
+      }
+      if (fields.ordre !== undefined) {
+        const o = Number(fields.ordre);
+        if (!Number.isFinite(o) || o < 0 || o > 100000) throw httpError(400, 'Ordre invalide.');
+        upd.ordre = o;
+      }
+      await ref.update(upd);
+      const recSnap = await db.collection('recettes').doc(cur.recetteId).get();
+      const recById = new Map([[cur.recetteId, recSnap.exists ? (recSnap.data() || {}) : {}]]);
+      return serializePlanningPlacement({ id, data: () => ({ ...cur, ...upd }) }, recById);
+    },
+
+    async movePlacement(agent, rawId, body = {}) {
+      requireFullScope(agent);
+      const id = cleanDocId(rawId);
+      const repasId = cleanDocId(body.repasId);
+      if (!id || !repasId) throw httpError(400, 'Placement ou repas de destination invalide.');
+      const [plSnap, mealSnap] = await Promise.all([
+        db.collection('planningPlacements').doc(id).get(),
+        db.collection('planningMeals').doc(repasId).get(),
+      ]);
+      if (!plSnap.exists) throw httpError(404, 'Placement introuvable.');
+      if (!mealSnap.exists) throw httpError(404, 'Repas de destination introuvable.');
+      const meal = mealSnap.data() || {};
+      const allSnap = await db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get();
+      const ordre = allSnap.docs.filter((doc) => (doc.data() || {}).repasId === repasId).length;
+      const upd = {
+        repasId,
+        date: meal.date || '',
+        ordre,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      await plSnap.ref.update(upd);
+      const cur = plSnap.data() || {};
+      const recSnap = await db.collection('recettes').doc(cur.recetteId).get();
+      const recById = new Map([[cur.recetteId, recSnap.exists ? (recSnap.data() || {}) : {}]]);
+      return serializePlanningPlacement({ id, data: () => ({ ...cur, ...upd }) }, recById);
+    },
+
+    async deletePlacement(agent, rawId) {
+      requireFullScope(agent);
+      const id = cleanDocId(rawId);
+      if (!id) throw httpError(400, 'Identifiant de placement invalide.');
+      const ref = db.collection('planningPlacements').doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) throw httpError(404, 'Placement introuvable.');
+      await ref.delete();
+      return { deleted: true, id };
+    },
+
+    async listRecettePlacements(agent, rawRecetteId, filters = {}) {
+      requireFullScope(agent);
+      const recetteId = cleanDocId(rawRecetteId);
+      if (!recetteId) throw httpError(400, 'Identifiant de recette invalide.');
+      const recSnap = await db.collection('recettes').doc(recetteId).get();
+      if (!recSnap.exists) throw httpError(404, 'Recette introuvable.');
+      const [mealsSnap, plSnap] = await Promise.all([
+        db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get(),
+      ]);
+      const mealById = new Map(mealsSnap.docs.map((doc) => [doc.id, doc.data() || {}]));
+      const today = new Date().toISOString().slice(0, 10);
+      const onlyFuture = filters.futurs === true || filters.futurs === 'true' || filters.futurs === '1';
+      const placements = plSnap.docs
+        .filter((doc) => (doc.data() || {}).recetteId === recetteId)
+        .map((doc) => {
+          const p = serializePlanningPlacement(doc, null);
+          const meal = mealById.get(p.repasId) || {};
+          return { ...p, type: meal.type || '' };
+        })
+        .filter((p) => !onlyFuture || p.date >= today)
+        .sort((a, b) => a.date.localeCompare(b.date) || (a.ordre - b.ordre));
+      return { recetteId, count: placements.length, placements };
     },
   };
 
@@ -1501,7 +1947,7 @@ function createAgentModule(deps) {
         '/me': {
           get: {
             operationId: 'getContext',
-            summary: 'Contexte de l’agent et listes de référence (rayons, catégories, paniers)',
+            summary: 'Contexte de l’agent et listes de référence (rayons, catégories, paniers, types de repas du semainier dans mealTypes)',
             responses: { '200': { description: 'OK' } },
           },
         },
@@ -1585,7 +2031,7 @@ function createAgentModule(deps) {
         '/recap': {
           get: {
             operationId: 'getRecap',
-            summary: 'Récapitulatif fusionné par rayon (courses à acheter + recettes cochées)',
+            summary: 'Récapitulatif fusionné par rayon (courses à acheter + recettes cochées du catalogue + placements du semainier cochés, hors ingrédients exclus par placement, cumulés sans dédoublonnage)',
             responses: { '200': { description: 'OK' } },
           },
         },
@@ -1612,6 +2058,118 @@ function createAgentModule(deps) {
             operationId: 'deleteRecette',
             summary: 'Supprimer une recette et ses ingrédients',
             parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/planning': {
+          get: {
+            operationId: 'getPlanning',
+            summary: 'Semainier : jours, repas et placements sur une plage de dates (défaut : −7 j / +15 j, 370 j max)',
+            parameters: [
+              { name: 'from', in: 'query', schema: { type: 'string', format: 'date' } },
+              { name: 'to', in: 'query', schema: { type: 'string', format: 'date' } },
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/planning/meals': {
+          post: {
+            operationId: 'createPlanningMeal',
+            summary: 'Créer un repas du semainier (date + type parmi mealTypes)',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['date', 'type'],
+                    properties: {
+                      date: { type: 'string', format: 'date' },
+                      type: { type: 'string', enum: MEAL_TYPES },
+                    },
+                  },
+                },
+              },
+            },
+            responses: { '201': { description: 'Créé' } },
+          },
+        },
+        '/planning/meals/{mealId}': {
+          delete: {
+            operationId: 'deletePlanningMeal',
+            summary: 'Supprimer un repas du semainier (refusé s’il contient encore des recettes)',
+            parameters: [{ name: 'mealId', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/planning/placements': {
+          post: {
+            operationId: 'createPlacement',
+            summary: 'Placer une recette dans un repas du semainier (personnes, aAcheter, ingredientsExclus et ingredientsAjustes optionnels)',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['repasId', 'recetteId'],
+                    properties: {
+                      repasId: { type: 'string' },
+                      recetteId: { type: 'string' },
+                      personnes: { type: 'integer', minimum: 1, maximum: 99 },
+                      aAcheter: { type: 'boolean' },
+                      ingredientsExclus: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Identifiants des ingrédients de la recette à exclure du récap pour ce placement (défaut : aucun).' },
+                      ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 }, description: 'Carte identifiant d’ingrédient → quantité TOTALE à acheter pour ce placement, dans l’unité de l’ingrédient ; remplace la quantité calculée dans le récap (défaut : aucune).' },
+                    },
+                  },
+                },
+              },
+            },
+            responses: { '201': { description: 'Créé' } },
+          },
+        },
+        '/planning/placements/{id}': {
+          patch: {
+            operationId: 'updatePlacement',
+            summary: 'Modifier un placement (personnes, aAcheter, ordre, ingredientsExclus, ingredientsAjustes)',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'OK' } },
+          },
+          delete: {
+            operationId: 'deletePlacement',
+            summary: 'Retirer un placement du semainier',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/planning/placements/{id}/move': {
+          post: {
+            operationId: 'movePlacement',
+            summary: 'Déplacer un placement vers un autre repas (autre jour et/ou autre type)',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['repasId'],
+                    properties: { repasId: { type: 'string' } },
+                  },
+                },
+              },
+            },
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/recettes/{id}/placements': {
+          get: {
+            operationId: 'listRecettePlacements',
+            summary: 'Lister les placements d’une recette dans le semainier (paramètre futurs=true pour ne garder que les dates à venir)',
+            parameters: [
+              { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+              { name: 'futurs', in: 'query', schema: { type: 'boolean' } },
+            ],
             responses: { '200': { description: 'OK' } },
           },
         },
@@ -1743,6 +2301,30 @@ function createAgentModule(deps) {
   agentRestRouter.delete('/recettes/:id/ingredients/:ingId', async (req, res) => {
     try { res.json(await ops.deleteRecetteIngredient(req.agent, req.params.id, req.params.ingId)); } catch (err) { handleApiError(res, err); }
   });
+  agentRestRouter.get('/planning', async (req, res) => {
+    try { res.json(await ops.getPlanning(req.agent, req.query || {})); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.post('/planning/meals', async (req, res) => {
+    try { res.status(201).json(await ops.createPlanningMeal(req.agent, req.body || {})); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.delete('/planning/meals/:mealId', async (req, res) => {
+    try { res.json(await ops.deletePlanningMeal(req.agent, req.params.mealId)); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.post('/planning/placements', async (req, res) => {
+    try { res.status(201).json(await ops.createPlacement(req.agent, req.body || {})); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.patch('/planning/placements/:id', async (req, res) => {
+    try { res.json(await ops.updatePlacement(req.agent, req.params.id, req.body || {})); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.post('/planning/placements/:id/move', async (req, res) => {
+    try { res.json(await ops.movePlacement(req.agent, req.params.id, req.body || {})); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.delete('/planning/placements/:id', async (req, res) => {
+    try { res.json(await ops.deletePlacement(req.agent, req.params.id)); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.get('/recettes/:id/placements', async (req, res) => {
+    try { res.json(await ops.listRecettePlacements(req.agent, req.params.id, req.query || {})); } catch (err) { handleApiError(res, err); }
+  });
   agentRestRouter.get('/events', async (req, res) => {
     try { res.json(await ops.listEvents(req.agent)); } catch (err) { handleApiError(res, err); }
   });
@@ -1782,7 +2364,7 @@ function createAgentModule(deps) {
     {
       name: 'get_context',
       scope: 'any',
-      description: 'Retourne l’identité de l’agent, sa portée (full ou event), et les listes valides (rayons, catégories d’événements, paniers, fréquences, unités).',
+      description: 'Retourne l’identité de l’agent, sa portée (full ou event), et les listes valides (rayons, catégories d’événements, paniers, fréquences, unités, types de repas du semainier dans mealTypes).',
       inputSchema: { type: 'object', properties: {} },
     },
     {
@@ -1862,8 +2444,102 @@ function createAgentModule(deps) {
     {
       name: 'get_recap',
       scope: 'full',
-      description: 'Calcule le récapitulatif de courses fusionné par rayon (articles nb > 0 + ingrédients des recettes cochées).',
+      description: 'Calcule le récapitulatif de courses fusionné par rayon (articles nb > 0 + ingrédients des recettes cochées du catalogue + ingrédients des placements du semainier cochés, hors ingrédients exclus par placement via ingredientsExclus, quantités ajustées par placement via ingredientsAjustes, cumulés sans dédoublonnage).',
       inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'get_planning',
+      scope: 'full',
+      description: 'Semainier familial : retourne les jours, repas (Petit déjeuner, Brunch, Midi, Goûter, Dîner) et placements de recettes sur une plage de dates (défaut : −7 j / +15 j, 370 j max). Quand l’utilisateur parle des recettes de la semaine ou des repas à venir, place les recettes dans ce calendrier plutôt que de seulement cocher le catalogue.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          from: { type: 'string', description: 'Date de début YYYY-MM-DD.' },
+          to: { type: 'string', description: 'Date de fin YYYY-MM-DD.' },
+        },
+      },
+    },
+    {
+      name: 'create_planning_meal',
+      scope: 'full',
+      description: 'Crée un repas du semainier pour une date et un type (plusieurs repas du même type possibles le même jour).',
+      inputSchema: {
+        type: 'object',
+        required: ['date', 'type'],
+        properties: {
+          date: { type: 'string', description: 'YYYY-MM-DD' },
+          type: { type: 'string', enum: MEAL_TYPES },
+        },
+      },
+    },
+    {
+      name: 'delete_planning_meal',
+      scope: 'full',
+      description: 'Supprime un repas du semainier (refusé s’il contient encore des recettes : retire d’abord ses placements).',
+      inputSchema: { type: 'object', required: ['mealId'], properties: { mealId: { type: 'string' } } },
+    },
+    {
+      name: 'add_placement',
+      scope: 'full',
+      description: 'Place une recette dans un repas du semainier, avec un nombre de personnes propre au placement et une coche « à acheter » propre au placement (cumulée avec la coche du catalogue dans le récapitulatif). ingredientsExclus (optionnel) : identifiants des ingrédients de la recette à exclure du récap pour ce placement. ingredientsAjustes (optionnel) : carte identifiant d’ingrédient → quantité TOTALE à acheter pour ce placement (dans l’unité de l’ingrédient), qui remplace la quantité calculée dans le récap.',
+      inputSchema: {
+        type: 'object',
+        required: ['repasId', 'recetteId'],
+        properties: {
+          repasId: { type: 'string' },
+          recetteId: { type: 'string' },
+          personnes: { type: 'integer', minimum: 1, maximum: 99 },
+          aAcheter: { type: 'boolean' },
+          ingredientsExclus: { type: 'array', items: { type: 'string' } },
+          ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 } },
+        },
+      },
+    },
+    {
+      name: 'update_placement',
+      scope: 'full',
+      description: 'Modifie un placement du semainier (personnes, aAcheter, ordre, ingredientsExclus, ingredientsAjustes).',
+      inputSchema: {
+        type: 'object',
+        required: ['id'],
+        properties: {
+          id: { type: 'string' },
+          personnes: { type: 'integer', minimum: 1, maximum: 99 },
+          aAcheter: { type: 'boolean' },
+          ordre: { type: 'number' },
+          ingredientsExclus: { type: 'array', items: { type: 'string' } },
+          ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 } },
+        },
+      },
+    },
+    {
+      name: 'move_placement',
+      scope: 'full',
+      description: 'Déplace un placement vers un autre repas du semainier (autre jour et/ou autre type de repas).',
+      inputSchema: {
+        type: 'object',
+        required: ['id', 'repasId'],
+        properties: { id: { type: 'string' }, repasId: { type: 'string' } },
+      },
+    },
+    {
+      name: 'delete_placement',
+      scope: 'full',
+      description: 'Retire un placement du semainier (la recette du catalogue n’est pas touchée).',
+      inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+    },
+    {
+      name: 'list_recette_placements',
+      scope: 'full',
+      description: 'Liste les placements d’une recette dans le semainier (futurs=true pour ne garder que les dates à venir).',
+      inputSchema: {
+        type: 'object',
+        required: ['recetteId'],
+        properties: {
+          recetteId: { type: 'string' },
+          futurs: { type: 'boolean' },
+        },
+      },
     },
     {
       name: 'list_recettes',
@@ -1938,13 +2614,13 @@ function createAgentModule(deps) {
     {
       name: 'get_event',
       scope: 'any',
-      description: 'Récupère le détail complet d’un événement (articles, repas, titres et préparations).',
+      description: 'Récupère le détail complet d’un événement (articles, repas, titres, préparations et blocs recette recipeBlocks). Les repas utilisent les types Petit déjeuner, Brunch, Midi, Goûter, Dîner (l’ancien « Soir » est lu « Dîner »).',
       inputSchema: { type: 'object', required: ['eventId'], properties: { eventId: { type: 'string' } } },
     },
     {
       name: 'add_event_item',
       scope: 'any',
-      description: 'Ajoute un article dans un événement (repas Midi/Soir avec date YYYY-MM-DD ou catégorie comme Apéro / À classer).',
+      description: 'Ajoute un article dans un événement (type de repas avec date YYYY-MM-DD — Petit déjeuner, Brunch, Midi, Goûter, Dîner — ou catégorie comme Apéro / À classer ; blocId optionnel pour rattacher l’article à un bloc recette).',
       inputSchema: {
         type: 'object',
         required: ['eventId', 'name'],
@@ -1953,10 +2629,11 @@ function createAgentModule(deps) {
           name: { type: 'string' },
           rayon: { type: 'string' },
           quantite: { type: 'integer', minimum: 1, maximum: 999 },
-          jour: { type: 'string', description: 'YYYY-MM-DD (requis pour Midi/Soir).' },
-          repas: { type: 'string', description: 'Midi, Soir, ou catégorie (ex. Apéro, À classer).' },
+          jour: { type: 'string', description: 'YYYY-MM-DD (requis pour un type de repas).' },
+          repas: { type: 'string', description: 'Type de repas (Petit déjeuner, Brunch, Midi, Goûter, Dîner) ou catégorie (ex. Apéro, À classer).' },
           partie: { type: 'string', enum: PARTS },
           commentaire: { type: 'string' },
+          blocId: { type: 'string', description: 'Identifiant d’un bloc recette (recipeBlocks) auquel rattacher l’article.' },
         },
       },
     },
@@ -2019,6 +2696,14 @@ function createAgentModule(deps) {
       case 'update_course': return ops.updateCourse(agent, a.id, a);
       case 'delete_course': return ops.deleteCourse(agent, a.id);
       case 'get_recap': return ops.getRecap(agent);
+      case 'get_planning': return ops.getPlanning(agent, a);
+      case 'create_planning_meal': return ops.createPlanningMeal(agent, a);
+      case 'delete_planning_meal': return ops.deletePlanningMeal(agent, a.mealId);
+      case 'add_placement': return ops.createPlacement(agent, a);
+      case 'update_placement': return ops.updatePlacement(agent, a.id, a);
+      case 'move_placement': return ops.movePlacement(agent, a.id, a);
+      case 'delete_placement': return ops.deletePlacement(agent, a.id);
+      case 'list_recette_placements': return ops.listRecettePlacements(agent, a.recetteId, a);
       case 'list_recettes': return ops.listRecettes(agent, a);
       case 'create_recette': return ops.createRecette(agent, a);
       case 'update_recette': return ops.updateRecette(agent, a.id, a);

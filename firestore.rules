@@ -41,11 +41,46 @@ rules_version = '2';
 //   ajoutePar (string <=80, immutable), modifiePar (string <=80), jour ('' or YYYY-MM-DD),
 //   repas (string 1..40), image (optional https URL <=2048),
 //   partie (''|'Entrée'|'Plat'|'Dessert'), commentaire (string <=1000),
+//   qteNombre (optional number 0..1000000 or null), qteUnite (optional string <=40),
+//   blocId (optional string <=128, '' or FK -> /eventRecipeBlocks),
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /mealTitles/{titleId}
 //   fields: householdId ('famille-bueno'), eventId (string 1..128 single-segment, immutable FK -> /events),
 //   jour (YYYY-MM-DD), repas ('Midi'|'Soir'), titre (string <=200),
 //   partie ('Entrée'|'Plat'|'Dessert'), preparation (string <=10000),
+//   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
+// - /planningMeals/{mealId} (semainier #118)
+//   fields: householdId ('famille-bueno'), date (YYYY-MM-DD),
+//   type ('Petit déjeuner'|'Brunch'|'Midi'|'Goûter'|'Dîner'), ordre (number 0..100000),
+//   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
+// - /planningPlacements/{placementId} (semainier #118)
+//   fields: householdId ('famille-bueno'), repasId (string 1..128 single-segment, FK -> /planningMeals),
+//   date (YYYY-MM-DD, dénormalisée depuis le repas, doit être égale à la date du repas),
+//   recetteId (string 1..128 single-segment, immutable FK -> /recettes),
+//   personnes (int 1..99), aAcheter (bool), ordre (number 0..100000),
+//   ingredientsExclus (optionnel, 6e série : liste d'identifiants d'ingrédients
+//   de la recette exclus du récap pour ce placement, liste de chaînes
+//   dédoublonnée, 0..200 éléments non vides, longueur totale bornée par
+//   isValidStringList — borne 128 nominale par élément, appliquée en
+//   moyenne via la longueur jointe, réserve de l'audit de la 6e série),
+//   ingredientsAjustes (optionnel, 7e série : carte { identifiant
+//   d'ingrédient -> quantité TOTALE à acheter pour ce placement, dans
+//   l'unité de l'ingrédient } ; remplace la quantité calculée dans le
+//   récap. Validation structurelle par isValidQtyMap : nombre d'entrées
+//   borné (200), clé vide refusée, longueur des clés bornée en moyenne
+//   via la longueur jointe ; chaque valeur ne peut pas être bornée par
+//   les règles (pas d'itération sur une carte) — les valeurs sont
+//   assainies à la lecture, client et API agent ne retenant que des
+//   nombres finis dans [0, 1000000], sans coercition. Effacement :
+//   carte vide {} ou suppression du champ, jamais null — une clé
+//   présente doit être une carte),
+//   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
+// - /eventRecipeBlocks/{blockId} (événements #122)
+//   fields: householdId ('famille-bueno'), eventId (string 1..128 single-segment, immutable FK -> /events),
+//   jour (YYYY-MM-DD), repas (string 1..40), titre (string 1..200),
+//   categorie ('Apéro'|'Entrée'|'Plat'|'Dessert'|'Boisson'),
+//   recetteId ('' si saisie libre, sinon segment unique vérifié -> /recettes), personnes (int 1..99),
+//   preparation (string <=10000), ordre (number 0..100000),
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /eventShares/{eventId}: server-only (Admin SDK)
 // - /guestRateLimits/{codeKey}: server-only (Admin SDK)
@@ -64,7 +99,8 @@ rules_version = '2';
 //   update: admin OR verified email in invitedEmails -> ONLY ['themes', 'eventCats', 'updatedAt']
 //           (invitedEmails, memberNames, memberIds, ownerId, name are server/Admin-SDK managed)
 //   delete: denied
-// - /courses, /recettes, /recetteIngredients, /events, /eventItems, /mealTitles:
+// - /courses, /recettes, /recetteIngredients, /events, /eventItems, /mealTitles,
+//   /planningMeals, /planningPlacements, /eventRecipeBlocks:
 //   get/list/delete: family member (doc householdId == 'famille-bueno')
 //   create: family member (householdId == 'famille-bueno', createdByUid == request.auth.uid, server timestamps, valid parent FK)
 //   update: family member (immutable householdId, createdByUid, createdAt, attribution fields, FKs, server-managed share/access fields)
@@ -150,6 +186,27 @@ service cloud.firestore {
         && lst.size() == lst.toSet().size()
         && !('' in lst)
         && lst.join('|').size() <= maxItems * (maxItemLen + 1);
+    }
+
+    // Carte d'ajustements de quantités (7e série, ingredientsAjustes des
+    // placements) : { identifiant d'ingrédient -> quantité totale }.
+    // Validation structurelle : le langage de règles ne permet pas
+    // d'itérer sur les entrées d'une carte — le nombre d'entrées est
+    // borné, la clé vide refusée, et la longueur des clés est bornée
+    // EN MOYENNE via leur longueur jointe (même tour que
+    // isValidStringList : 128 caractères par clé en moyenne). En
+    // revanche, chaque VALEUR ne peut pas être bornée ici : les valeurs
+    // sont assainies à la lecture (client : sanitizeQtyMap_ ; API
+    // agent : cleanQtyMap à l'écriture, sanitizeQtyMap à la lecture,
+    // et les deux calculs de récap) — seuls des nombres (jamais de
+    // coercition) finis dans [0, 1000000] sont exploités. La taille
+    // totale reste de toute façon plafonnée par la limite Firestore
+    // d'1 Mio par document.
+    function isValidQtyMap(m) {
+      return m is map
+        && m.size() <= 200
+        && !('' in m)
+        && m.keys().join('|').size() <= 200 * 129;
     }
 
     function isValidHousehold(data) {
@@ -250,7 +307,7 @@ service cloud.firestore {
 
     function isValidEventItem(data) {
       return hasRequiredFields(['householdId', 'eventId', 'name', 'rayon', 'quantite', 'achete', 'ajoutePar', 'modifiePar', 'jour', 'repas', 'image', 'partie', 'commentaire', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'eventId', 'name', 'rayon', 'quantite', 'achete', 'ajoutePar', 'modifiePar', 'jour', 'repas', 'image', 'partie', 'commentaire', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'eventId', 'name', 'rayon', 'quantite', 'achete', 'ajoutePar', 'modifiePar', 'jour', 'repas', 'image', 'partie', 'commentaire', 'qteNombre', 'qteUnite', 'blocId', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && isSingleSegmentId(data.eventId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
@@ -264,6 +321,11 @@ service cloud.firestore {
         && isValidOptionalUrl(data.image)
         && data.partie in ['', 'Entrée', 'Plat', 'Dessert']
         && data.commentaire is string && data.commentaire.size() <= 1000
+        // Quantité structurée optionnelle (3e série), mêmes bornes que
+        // les articles de courses : nombre 0..1000000 ou null, unité <= 40.
+        && (!('qteNombre' in data) || data.qteNombre == null || (data.qteNombre is number && data.qteNombre >= 0 && data.qteNombre <= 1000000))
+        && (!('qteUnite' in data) || (data.qteUnite is string && data.qteUnite.size() <= 40))
+        && (!('blocId' in data) || data.blocId == '' || isSingleSegmentId(data.blocId))
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -279,6 +341,93 @@ service cloud.firestore {
         && data.titre is string && data.titre.size() <= 200
         && data.partie in ['Entrée', 'Plat', 'Dessert']
         && data.preparation is string && data.preparation.size() <= 10000
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanningMeal(data) {
+      return hasRequiredFields(['householdId', 'date', 'type', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'date', 'type', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isFamilyHouseholdId(data.householdId)
+        && isValidDateRequired(data.date)
+        && data.type in ['Petit déjeuner', 'Brunch', 'Midi', 'Goûter', 'Dîner']
+        && data.ordre is number && data.ordre >= 0 && data.ordre <= 100000
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanningPlacement(data) {
+      return hasRequiredFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'ingredientsExclus', 'ingredientsAjustes', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isFamilyHouseholdId(data.householdId)
+        && isSingleSegmentId(data.repasId)
+        && isValidDateRequired(data.date)
+        && isSingleSegmentId(data.recetteId)
+        && data.personnes is int && data.personnes >= 1 && data.personnes <= 99
+        && data.aAcheter is bool
+        && data.ordre is number && data.ordre >= 0 && data.ordre <= 100000
+        && (!('ingredientsExclus' in data) || isValidStringList(data.ingredientsExclus, 0, 200, 128))
+        && (!('ingredientsAjustes' in data) || isValidQtyMap(data.ingredientsAjustes))
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Le repas parent doit exister, appartenir au même foyer, et la date
+    // dénormalisée du placement doit être exactement celle du repas. La
+    // variante After couvre les batchs qui créent repas et placement (ou
+    // recette et placement) dans la même transaction.
+    function validPlanningParents(data) {
+      return ((exists(/databases/$(database)/documents/planningMeals/$(data.repasId))
+          && get(/databases/$(database)/documents/planningMeals/$(data.repasId)).data.householdId == data.householdId
+          && get(/databases/$(database)/documents/planningMeals/$(data.repasId)).data.date == data.date)
+        || (existsAfter(/databases/$(database)/documents/planningMeals/$(data.repasId))
+          && getAfter(/databases/$(database)/documents/planningMeals/$(data.repasId)).data.householdId == data.householdId
+          && getAfter(/databases/$(database)/documents/planningMeals/$(data.repasId)).data.date == data.date))
+        && ((exists(/databases/$(database)/documents/recettes/$(data.recetteId))
+          && get(/databases/$(database)/documents/recettes/$(data.recetteId)).data.householdId == data.householdId)
+        || (existsAfter(/databases/$(database)/documents/recettes/$(data.recetteId))
+          && getAfter(/databases/$(database)/documents/recettes/$(data.recetteId)).data.householdId == data.householdId));
+    }
+
+    // blocId (optionnel) d'un article d'événement : vide, ou référence d'un
+    // bloc recette existant du MÊME événement et du même foyer (variante
+    // After pour les batchs créant bloc et articles ensemble).
+    function validEventItemBloc(data) {
+      return !('blocId' in data) || data.blocId == ''
+        || ((exists(/databases/$(database)/documents/eventRecipeBlocks/$(data.blocId))
+          && get(/databases/$(database)/documents/eventRecipeBlocks/$(data.blocId)).data.householdId == data.householdId
+          && get(/databases/$(database)/documents/eventRecipeBlocks/$(data.blocId)).data.eventId == data.eventId)
+        || (existsAfter(/databases/$(database)/documents/eventRecipeBlocks/$(data.blocId))
+          && getAfter(/databases/$(database)/documents/eventRecipeBlocks/$(data.blocId)).data.householdId == data.householdId
+          && getAfter(/databases/$(database)/documents/eventRecipeBlocks/$(data.blocId)).data.eventId == data.eventId));
+    }
+
+    // recetteId d'un bloc recette : vide (saisie libre) ou recette existante
+    // du même foyer (variante After pour les batchs).
+    function validBlockRecette(data) {
+      return data.recetteId == ''
+        || (exists(/databases/$(database)/documents/recettes/$(data.recetteId))
+          && get(/databases/$(database)/documents/recettes/$(data.recetteId)).data.householdId == data.householdId)
+        || (existsAfter(/databases/$(database)/documents/recettes/$(data.recetteId))
+          && getAfter(/databases/$(database)/documents/recettes/$(data.recetteId)).data.householdId == data.householdId);
+    }
+
+    function isValidEventRecipeBlock(data) {
+      return hasRequiredFields(['householdId', 'eventId', 'jour', 'repas', 'titre', 'categorie', 'recetteId', 'personnes', 'preparation', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'eventId', 'jour', 'repas', 'titre', 'categorie', 'recetteId', 'personnes', 'preparation', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isFamilyHouseholdId(data.householdId)
+        && isSingleSegmentId(data.eventId)
+        && isValidDateRequired(data.jour)
+        && data.repas is string && data.repas.size() >= 1 && data.repas.size() <= 40
+        && data.titre is string && data.titre.size() >= 1 && data.titre.size() <= 200
+        && data.categorie in ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson']
+        && (data.recetteId == '' || isSingleSegmentId(data.recetteId))
+        && data.personnes is int && data.personnes >= 1 && data.personnes <= 99
+        && data.preparation is string && data.preparation.size() <= 10000
+        && data.ordre is number && data.ordre >= 0 && data.ordre <= 100000
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -384,12 +533,14 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && isValidEventItem(request.resource.data)
-        && validParentEvent(request.resource.data.eventId, request.resource.data.householdId);
+        && validParentEvent(request.resource.data.eventId, request.resource.data.householdId)
+        && validEventItemBloc(request.resource.data);
       allow update: if isFamilyMember()
         && isFamilyHouseholdId(resource.data.householdId)
         && areImmutableFieldsUnchanged(['householdId', 'eventId', 'ajoutePar', 'createdByUid', 'createdAt'])
         && request.resource.data.updatedAt == request.time
-        && isValidEventItem(request.resource.data);
+        && isValidEventItem(request.resource.data)
+        && validEventItemBloc(request.resource.data);
       allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
     }
 
@@ -406,6 +557,56 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['householdId', 'eventId', 'createdByUid', 'createdAt'])
         && request.resource.data.updatedAt == request.time
         && isValidMealTitle(request.resource.data);
+      allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
+    }
+
+    match /planningMeals/{mealId} {
+      allow get, list: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
+      allow create: if isFamilyMember()
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidPlanningMeal(request.resource.data);
+      allow update: if isFamilyMember()
+        && isFamilyHouseholdId(resource.data.householdId)
+        && areImmutableFieldsUnchanged(['householdId', 'createdByUid', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && isValidPlanningMeal(request.resource.data);
+      allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
+    }
+
+    match /planningPlacements/{placementId} {
+      allow get, list: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
+      allow create: if isFamilyMember()
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidPlanningPlacement(request.resource.data)
+        && validPlanningParents(request.resource.data);
+      allow update: if isFamilyMember()
+        && isFamilyHouseholdId(resource.data.householdId)
+        && areImmutableFieldsUnchanged(['householdId', 'recetteId', 'createdByUid', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && isValidPlanningPlacement(request.resource.data)
+        && validPlanningParents(request.resource.data);
+      allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
+    }
+
+    match /eventRecipeBlocks/{blockId} {
+      allow get, list: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
+      allow create: if isFamilyMember()
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidEventRecipeBlock(request.resource.data)
+        && validParentEvent(request.resource.data.eventId, request.resource.data.householdId)
+        && validBlockRecette(request.resource.data);
+      allow update: if isFamilyMember()
+        && isFamilyHouseholdId(resource.data.householdId)
+        && areImmutableFieldsUnchanged(['householdId', 'eventId', 'createdByUid', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && isValidEventRecipeBlock(request.resource.data)
+        && validBlockRecette(request.resource.data);
       allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
     }
 
