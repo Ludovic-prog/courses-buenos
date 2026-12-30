@@ -10,7 +10,8 @@ rules_version = '2';
 //   createdAt (timestamp), updatedAt (timestamp)
 // - /courses/{courseId}
 //   fields: householdId ('famille-bueno'), nb (int 0..999), article (string 1..200),
-//   quantite (string <=100), panier ('Vide'|'Panier Auchan'|'Panier Leclerc'),
+//   quantite (string <=100), qteNombre (optional number 0..1000000 or null),
+//   qteUnite (optional string <=40), panier ('Vide'|'Panier Auchan'|'Panier Leclerc'),
 //   theme (string 1..40), frequence ('Non définie'|'Récurrent'|'Rare'),
 //   notes (string <=1000), ajoutePar (string <=80, immutable), image (optional https URL <=2048),
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
@@ -173,11 +174,13 @@ service cloud.firestore {
 
     function isValidCourse(data) {
       return hasRequiredFields(['householdId', 'nb', 'article', 'quantite', 'panier', 'theme', 'frequence', 'notes', 'ajoutePar', 'image', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'nb', 'article', 'quantite', 'panier', 'theme', 'frequence', 'notes', 'ajoutePar', 'image', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'nb', 'article', 'quantite', 'qteNombre', 'qteUnite', 'panier', 'theme', 'frequence', 'notes', 'ajoutePar', 'image', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && data.nb is int && data.nb >= 0 && data.nb <= 999
         && data.article is string && data.article.size() >= 1 && data.article.size() <= 200
         && data.quantite is string && data.quantite.size() <= 100
+        && (!('qteNombre' in data) || data.qteNombre == null || (data.qteNombre is number && data.qteNombre >= 0 && data.qteNombre <= 1000000))
+        && (!('qteUnite' in data) || (data.qteUnite is string && data.qteUnite.size() <= 40))
         && data.panier in ['Vide', 'Panier Auchan', 'Panier Leclerc']
         && data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 40
         && data.frequence in ['Non définie', 'Récurrent', 'Rare']

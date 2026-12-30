@@ -449,3 +449,54 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .sheet .find-actions button:disabled{opacity:.45;cursor:default}
 
 
+
+/* ===== #108/#109/#110/#111 : quantités structurées, étapes, mode cuisine ===== */
+.edit-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.edit-head h2{flex:1;min-width:0}
+.sheet .edit-nb{flex:none;margin-top:-4px}
+.sheet .edit-nb button{width:44px;height:44px;font-size:22px}
+.sheet .edit-nb .nb{min-width:26px;text-align:center;font-size:18px;font-weight:700;color:#1c2b1c}
+.etapes-hint{font-size:12.5px;line-height:1.5;color:#5a6b5a;background:#f4f7f4;border:1px solid #dfe8df;border-radius:10px;padding:8px 10px}
+.etapes-tools{display:flex;flex-direction:column;gap:6px}
+.etapes-preview-label{font-size:12px;font-weight:700;color:#5a6b5a;text-transform:uppercase;letter-spacing:.04em}
+.etapes-preview{border:1px dashed #b9cbb9;border-radius:10px;padding:10px 12px;background:#fbfdfb;white-space:normal}
+.etapes-preview-empty{color:#8a9a8a;font-size:14px}
+.recette-prep-body h3,.recette-prep-body h4{margin:12px 0 6px;font-size:16px;color:#28511f}
+.recette-prep-body h3:first-child,.recette-prep-body h4:first-child{margin-top:0}
+.recette-prep-body ul,.recette-prep-body ol{margin:6px 0;padding-left:22px}
+.recette-prep-body p{margin:6px 0}
+.prep-steps{display:flex;flex-direction:column;gap:10px}
+.prep-step{display:flex;gap:10px;align-items:flex-start}
+.prep-step-num{flex:none;width:26px;height:26px;border-radius:50%;background:#28511f;color:#fff;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.prep-step-body{flex:1;min-width:0}
+.cookbtn{white-space:nowrap}
+.cook-sheet{max-width:640px;height:100dvh;max-height:100dvh;border-radius:0;display:flex;flex-direction:column}
+@media(min-width:640px){.cook-sheet{height:auto;max-height:94dvh;border-radius:18px}}
+.cook-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.cook-head h2{flex:1;min-width:0;margin:0;font-size:22px}
+.sheet .cook-close{flex:none;width:44px;height:44px;margin:0;padding:0;border-radius:50%;background:#eef3ee;color:#1c2b1c;font-size:19px}
+.cook-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 4px}
+.sheet .cook-reset{flex:none;width:auto;margin:0;padding:10px 14px;font-size:15px}
+.cook-body{overflow:auto;flex:1;padding-bottom:12px}
+.cook-h{font-size:19px;margin:16px 0 8px;color:#28511f}
+.cook-h-sub{font-size:14px;color:#5a6b5a;font-weight:600}
+.cook-ings{display:flex;flex-direction:column;gap:8px}
+.sheet .cook-ing{display:flex;align-items:center;gap:10px;width:100%;margin:0;padding:13px 12px;border:1px solid #dfe8df;border-radius:12px;background:#fff;color:#1c2b1c;font-size:17px;font-weight:400;text-align:left;cursor:pointer}
+.cook-ing .cook-check{flex:none;width:28px;height:28px;border:2px solid #9db89d;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:17px;color:#28511f;font-weight:700}
+.cook-ing.done{background:#f0f5f0;color:#7a8a7a}
+.cook-ing.done .cook-check{background:#28511f;border-color:#28511f;color:#fff}
+.cook-ing.done .cook-ing-name{text-decoration:line-through}
+.cook-ing-name{flex:1;min-width:0}
+.cook-ing-qty{flex:none;font-weight:700}
+.cook-steps{display:flex;flex-direction:column;gap:10px}
+.cook-step{display:flex;gap:12px;align-items:flex-start;padding:13px 12px;border:1px solid #dfe8df;border-radius:12px;background:#fff;font-size:17.5px;line-height:1.55;cursor:pointer}
+.cook-step-num{flex:none;width:32px;height:32px;border-radius:50%;background:#eef3ee;color:#28511f;font-size:16px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.cook-step.current{border-color:#28511f;box-shadow:0 0 0 2px #28511f inset}
+.cook-step.current .cook-step-num{background:#28511f;color:#fff}
+.cook-step.done{background:#f0f5f0;color:#7a8a7a}
+.cook-step.done .cook-step-num{background:#28511f;color:#fff}
+.cook-step-body{flex:1;min-width:0}
+.cook-step-body h3,.cook-step-body h4{margin:0 0 6px;font-size:18px;color:#28511f}
+.cook-step-body ul,.cook-step-body ol{margin:4px 0;padding-left:22px}
+.cook-step-body p{margin:4px 0}
+.cook-empty{color:#8a9a8a;font-size:15.5px;padding:8px 2px}

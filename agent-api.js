@@ -8,6 +8,30 @@ const FREQUENCES = ['Non définie', 'Récurrent', 'Rare'];
 const RECETTE_CATS = ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'];
 const RECETTE_STATUTS = ['Idée', 'Dans le panier'];
 const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', ''];
+// Unités des articles de courses (#109) : liste contrôlée alignée sur les ingrédients,
+// complétée des unités propres aux articles (paquet, sachet, tranche).
+const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', 'paquet', 'sachet', 'tranche', ''];
+
+function cleanQteNombre(v) {
+  if (v === undefined) return undefined;
+  if (v === null || v === '') return null;
+  const n = Number(String(v).replace(',', '.'));
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.min(1000000, Math.round(n * 100) / 100);
+}
+
+function cleanQteUnite(v) {
+  if (v === undefined) return undefined;
+  const u = String(v == null ? '' : v).trim().slice(0, 40);
+  return COURSE_UNITS.includes(u) ? u : '';
+}
+
+// Compose le libellé `quantite` à partir du nombre et de l'unité structurés.
+function composeQuantite(qteNombre, qteUnite) {
+  if (qteNombre == null) return qteUnite || '';
+  const n = String(Math.round(Number(qteNombre) * 100) / 100).replace('.', ',');
+  return qteUnite ? `${n} ${qteUnite}` : n;
+}
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 const MAX_ACTIVE_TOKENS = 60;
 const MAX_TOKENS_PER_USER = 10;
@@ -272,6 +296,8 @@ function createAgentModule(deps) {
       nb: Math.max(0, Math.min(999, Math.round(Number(d.nb) || 0))),
       article: d.article || '',
       quantite: d.quantite || '',
+      qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
+      qteUnite: d.qteUnite || '',
       panier: PANIERS.includes(d.panier) ? d.panier : 'Vide',
       theme: d.theme || 'Autre',
       frequence: FREQUENCES.includes(d.frequence) ? d.frequence : 'Non définie',
@@ -365,6 +391,7 @@ function createAgentModule(deps) {
         frequences: FREQUENCES,
         categoriesRecettes: RECETTE_CATS,
         unitesIngredients: ING_UNITS,
+        unitesArticles: COURSE_UNITS,
       };
     },
 
@@ -441,6 +468,15 @@ function createAgentModule(deps) {
 
           const upd = { nb: nextNb, updatedAt: now };
           if (raw.quantite !== undefined) upd.quantite = cleanStr(raw.quantite, 100);
+          const bQn = cleanQteNombre(raw.qteNombre);
+          const bQu = cleanQteUnite(raw.qteUnite);
+          if (bQn !== undefined) upd.qteNombre = bQn;
+          if (bQu !== undefined) upd.qteUnite = bQu;
+          if (raw.quantite === undefined && (bQn !== undefined || bQu !== undefined)) {
+            upd.quantite = composeQuantite(
+              bQn !== undefined ? bQn : existing.data.qteNombre,
+              bQu !== undefined ? bQu : (existing.data.qteUnite || ''));
+          }
           if (raw.theme !== undefined || raw.rayon !== undefined) {
             upd.theme = validRayon(raw.theme !== undefined ? raw.theme : raw.rayon, agent.cfg.themes);
           }
@@ -465,6 +501,8 @@ function createAgentModule(deps) {
               nb: nextNb,
               article: merged.article,
               quantite: merged.quantite || '',
+              qteNombre: typeof merged.qteNombre === 'number' ? merged.qteNombre : null,
+              qteUnite: merged.qteUnite || '',
               panier: merged.panier || 'Vide',
               theme: merged.theme || 'Autre',
               frequence: merged.frequence || 'Non définie',
@@ -479,11 +517,15 @@ function createAgentModule(deps) {
           const panier = nb === 0 ? 'Vide' : (PANIERS.includes(raw.panier) ? raw.panier : 'Vide');
           const theme = validRayon(raw.theme !== undefined ? raw.theme : raw.rayon, agent.cfg.themes);
           const frequence = FREQUENCES.includes(raw.frequence) ? raw.frequence : 'Non définie';
+          const cQn = cleanQteNombre(raw.qteNombre);
+          const cQu = cleanQteUnite(raw.qteUnite);
           const docData = {
             householdId: HOUSEHOLD_ID,
             nb,
             article,
-            quantite: cleanStr(raw.quantite, 100),
+            quantite: raw.quantite !== undefined ? cleanStr(raw.quantite, 100) : composeQuantite(cQn, cQu),
+            qteNombre: cQn === undefined ? null : cQn,
+            qteUnite: cQu === undefined ? '' : cQu,
             panier,
             theme,
             frequence,
@@ -505,6 +547,8 @@ function createAgentModule(deps) {
               nb,
               article,
               quantite: docData.quantite,
+              qteNombre: docData.qteNombre,
+              qteUnite: docData.qteUnite,
               panier,
               theme,
               frequence,
@@ -540,6 +584,15 @@ function createAgentModule(deps) {
         upd.nb = Math.max(0, Math.min(999, Math.round(Number(fields.nb) || 0)));
       }
       if (fields.quantite !== undefined) upd.quantite = cleanStr(fields.quantite, 100);
+      const pQn = cleanQteNombre(fields.qteNombre);
+      const pQu = cleanQteUnite(fields.qteUnite);
+      if (pQn !== undefined) upd.qteNombre = pQn;
+      if (pQu !== undefined) upd.qteUnite = pQu;
+      if (fields.quantite === undefined && (pQn !== undefined || pQu !== undefined)) {
+        upd.quantite = composeQuantite(
+          pQn !== undefined ? pQn : cur.qteNombre,
+          pQu !== undefined ? pQu : (cur.qteUnite || ''));
+      }
       if (fields.theme !== undefined || fields.rayon !== undefined) {
         upd.theme = validRayon(fields.theme !== undefined ? fields.theme : fields.rayon, agent.cfg.themes);
       }
@@ -859,7 +912,9 @@ function createAgentModule(deps) {
         if (nb <= 0) continue;
         const name = String(c.article || '').trim();
         const nk = name.toLowerCase();
-        const p = parseCourseQty(c.quantite);
+        const p = (typeof c.qteNombre === 'number' && c.qteNombre > 0)
+          ? { qty: c.qteNombre, unit: c.qteUnite || 'pièce' }
+          : parseCourseQty(c.quantite);
         let done = false;
         if (p) {
           const candidates = byName[nk] || [];
@@ -1475,6 +1530,8 @@ function createAgentModule(deps) {
                       nb: { type: 'integer', minimum: 0, maximum: 999 },
                       mode: { type: 'string', enum: ['set', 'add'] },
                       quantite: { type: 'string' },
+                      qteNombre: { type: 'number', nullable: true, description: 'Quantité structurée : nombre (ex. 500).' },
+                      qteUnite: { type: 'string', description: 'Quantité structurée : unité de la liste unitesArticles (ex. "g"). Si qteNombre/qteUnite sont fournis sans quantite, le libellé quantite est composé automatiquement.' },
                       theme: { type: 'string' },
                       panier: { type: 'string', enum: PANIERS },
                       frequence: { type: 'string', enum: FREQUENCES },
@@ -1760,6 +1817,8 @@ function createAgentModule(deps) {
                 nb: { type: 'integer', minimum: 0, maximum: 999 },
                 mode: { type: 'string', enum: ['set', 'add'], description: 'set remplace nb, add additionne à nb existant.' },
                 quantite: { type: 'string', description: 'Conditionnement, ex. "1 L", "500 g", "×6".' },
+                qteNombre: { type: 'number', description: 'Quantité structurée : nombre (ex. 500).' },
+                qteUnite: { type: 'string', description: 'Quantité structurée : unité de la liste unitesArticles (ex. "g").' },
                 theme: { type: 'string', description: 'Rayon (ex. Fruits et légumes).' },
                 panier: { type: 'string', enum: PANIERS },
                 frequence: { type: 'string', enum: FREQUENCES },
@@ -1773,7 +1832,7 @@ function createAgentModule(deps) {
     {
       name: 'update_course',
       scope: 'full',
-      description: 'Modifie un article de courses existant via son ID (nb, panier, quantite, theme, frequence, notes, article).',
+      description: 'Modifie un article de courses existant via son ID (nb, panier, quantite, qteNombre, qteUnite, theme, frequence, notes, article).',
       inputSchema: {
         type: 'object',
         required: ['id'],
@@ -1782,6 +1841,8 @@ function createAgentModule(deps) {
           article: { type: 'string' },
           nb: { type: 'integer', minimum: 0, maximum: 999 },
           quantite: { type: 'string' },
+          qteNombre: { type: 'number', nullable: true },
+          qteUnite: { type: 'string' },
           theme: { type: 'string' },
           panier: { type: 'string', enum: PANIERS },
           frequence: { type: 'string', enum: FREQUENCES },
