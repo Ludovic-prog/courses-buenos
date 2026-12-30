@@ -514,3 +514,37 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .etapes-toolbar-hint{font-size:12.5px;color:#5a6b5a}
 .etapes-rich{grid-column:1/-1;min-height:120px;max-height:320px;overflow:auto;border:1px solid #b9cbb9;border-radius:10px;padding:10px 12px;background:#fff;white-space:normal}
 .etapes-rich:focus{outline:2px solid rgba(40,81,31,.25)}
+
+/* ===== Semainier (#120/#121) et blocs recette événements (#122) ===== */
+.segctl{display:flex;gap:6px;margin:10px 12px 2px}
+.segctl button{flex:1;padding:9px 4px;border-radius:10px;border:1px solid #b9cbb9;background:#fff;font-size:14.5px;cursor:pointer;color:#223}
+.segctl button.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
+.plan-day{margin:10px 12px;border:1px solid #dfe8df;border-radius:12px;background:#fff;overflow:hidden}
+.plan-day.today{border-color:#28511f;box-shadow:0 0 0 1px #28511f inset}
+.plan-day-head{display:flex;align-items:center;gap:8px;padding:9px 10px;background:#eef3ee}
+.plan-day-toggle{flex:1;display:flex;align-items:center;gap:8px;background:none;border:none;cursor:pointer;text-align:left;padding:0}
+.plan-day-title{font-weight:800;color:#28511f;font-size:15.5px;text-transform:capitalize}
+.plan-day-chev{color:#5a6b5a}
+.plan-day-buy{display:flex;align-items:center;gap:4px;font-size:14px;cursor:pointer}
+.plan-day-summary{padding:8px 12px;color:#44543f;font-size:14px;line-height:1.45}
+.plan-meal{border-top:1px solid #eef3ee;padding:4px 6px 8px}
+.plan-meal-head{display:flex;align-items:center;gap:8px;padding:6px 6px 2px}
+.plan-meal-title{flex:1;font-weight:800;color:#223;font-size:15px}
+.plan-row-main{cursor:pointer}
+.plan-ord{display:flex;flex-direction:column;gap:2px}
+.plan-ord button{border:1px solid #dfe8df;background:#fff;border-radius:6px;font-size:10px;line-height:1.4;padding:1px 5px;cursor:pointer;color:#28511f}
+.plan-ord button:disabled{opacity:.3;cursor:default}
+.plan-type-list{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.plan-type-btn{padding:11px 12px;border-radius:10px;border:1px solid #b9cbb9;background:#fff;font-size:15px;cursor:pointer;color:#223;text-align:left}
+.plan-type-btn:disabled{opacity:.45;cursor:default}
+.plan-type-btn.ghost{background:#eef3ee;color:#28511f;font-weight:700}
+.plan-today-btn{position:fixed;right:16px;bottom:86px;z-index:40;padding:10px 16px;border-radius:999px;border:1px solid #28511f;background:#28511f;color:#fff;font-weight:700;font-size:14.5px;box-shadow:0 4px 14px rgba(20,40,20,.3);cursor:pointer}
+.plan-sentinel{height:1px}
+.rmeta-badge.plan{background:#e4efe4}
+.blockcard{margin:8px 0;border:1px solid #dfe8df;border-radius:12px;background:#fff;overflow:hidden}
+.blockhead{display:flex;align-items:center;gap:6px;padding:7px 10px;background:#f4f8f1;border-bottom:1px solid #eef3ee}
+.blockhead .pn{font-weight:800;color:#28511f;font-size:14px;white-space:nowrap}
+.blockhead .pt{font-weight:700;font-size:14px;flex:1;min-width:0;color:#223}
+.blockhead .pt.empty{font-weight:400;color:#8a9a8a;font-style:italic;font-size:13px}
+.blockprep{padding:8px 12px;color:#44543f;font-size:13.5px;line-height:1.45;white-space:pre-wrap;border-bottom:1px dashed #e3ece3}
+.slot-add-block{display:block;width:100%;margin:10px 0 2px;padding:10px;border-radius:10px;border:1px dashed #b9cbb9;background:#f7faf5;color:#28511f;font-weight:700;font-size:14.5px;cursor:pointer}

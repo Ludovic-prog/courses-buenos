@@ -82,8 +82,11 @@
 </div>
 
 <div id="viewRecettesBody" style="display:none">
+  <div class="segctl" id="recettesModeToggle"></div>
   <div class="count" id="countRecettes"></div>
   <div id="listRecettes"></div>
+  <div id="viewPlanningBody" style="display:none"></div>
+  <button type="button" id="planTodayBtn" class="plan-today-btn" style="display:none" onclick="planToday()">📍 Aujourd’hui</button>
 </div>
 <div id="viewRecetteDetail" style="display:none"></div>
 <div id="viewRecapBody" style="display:none">
@@ -209,7 +212,60 @@
   <div class="flabel" style="padding-left:0">Préparation</div>
   <textarea id="partPrepInput" rows="6" placeholder="Les étapes de la recette, dans l'ordre…"></textarea>
   <button onclick="savePart()">Enregistrer</button>
+  <button type="button" id="partConvertBtn" class="part-import-btn" style="display:none" onclick="convertPartToBlock()">🧱 Convertir en bloc recette</button>
   <button class="grey" onclick="closePart()">Annuler</button>
+</div></div>
+<div class="overlay" id="planMealOverlay" style="z-index:62" onclick="if(event.target===this)closePlanMealChooser()"><div class="sheet">
+  <h2 id="planMealTitle">Ajouter un repas</h2>
+  <div class="sub">Choisis le type de repas :</div>
+  <div id="planMealTypes" class="plan-type-list"></div>
+  <button class="grey" onclick="closePlanMealChooser()">Annuler</button>
+</div></div>
+<div class="overlay" id="planPickOverlay" style="z-index:62" onclick="if(event.target===this)closePlanPick()"><div class="sheet">
+  <div class="findhead"><h2 id="planPickTitle">Ajouter une recette</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closePlanPick()">✕</button></div>
+  <div class="findbox"><span>🔍</span><input id="planPickSearch" placeholder="Chercher une recette…" oninput="renderPlanPickList()"></div>
+  <div id="planPickList" class="import-recette-list"></div>
+  <button class="grey" onclick="closePlanPick()">Fermer</button>
+</div></div>
+<div class="overlay" id="planMoveOverlay" style="z-index:62" onclick="if(event.target===this)closePlanMove()"><div class="sheet">
+  <h2 id="planMoveTitle">Déplacer vers…</h2>
+  <div id="planMoveList" class="plan-type-list"></div>
+  <button class="grey" onclick="closePlanMove()">Annuler</button>
+</div></div>
+<div class="overlay" id="blockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockEditor()"><div class="sheet">
+  <h2 id="blockEditorTitle">Bloc recette</h2>
+  <div class="flabel" style="padding-left:0">Titre du bloc</div>
+  <input id="blockNameInput" placeholder="Nom du plat…">
+  <div class="flabel" style="padding-left:0">Catégorie</div>
+  <select id="blockCatSelect">
+    <option value="Apéro">🥨 Apéro</option>
+    <option value="Entrée">🥗 Entrée</option>
+    <option value="Plat" selected>🍽️ Plat</option>
+    <option value="Dessert">🍰 Dessert</option>
+    <option value="Boisson">🥤 Boisson</option>
+  </select>
+  <div class="import-recette-pers-row">
+    <span class="flabel" style="padding:0">Nombre de personnes</span>
+    <div class="persStepper" style="margin:0">
+      <button type="button" aria-label="Diminuer le nombre de personnes" onclick="blockStepPers(-1)">−</button>
+      <span id="blockPersVal">4</span>
+      <button type="button" aria-label="Augmenter le nombre de personnes" onclick="blockStepPers(1)">＋</button>
+    </div>
+  </div>
+  <div class="flabel" style="padding-left:0">Recette liée (optionnel)</div>
+  <div class="sub" id="blockRecetteSel">Aucune recette liée</div>
+  <div class="findbox"><span>🔍</span><input id="blockRecetteSearch" placeholder="Chercher une recette…" oninput="renderBlockEditor_()"></div>
+  <div id="blockRecetteList" class="import-recette-list"></div>
+  <label class="sub" style="display:block;margin:8px 0"><input type="checkbox" id="blockImportIngs" checked> Importer les ingrédients de la recette dans le bloc</label>
+  <div class="flabel" style="padding-left:0">Préparation</div>
+  <textarea id="blockPrepInput" rows="5" placeholder="Les étapes de la recette, dans l'ordre…"></textarea>
+  <button onclick="saveBlockEditor()">Enregistrer le bloc</button>
+  <button class="grey" onclick="closeBlockEditor()">Annuler</button>
+</div></div>
+<div class="overlay" id="moveBlockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockMove()"><div class="sheet">
+  <h2 id="moveBlockTitle">Déplacer le bloc vers…</h2>
+  <div id="moveBlockList" class="plan-type-list"></div>
+  <button class="grey" onclick="closeBlockMove()">Annuler</button>
 </div></div>
 <div class="overlay" id="importRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeImportRecette()"><div class="sheet">
   <div class="findhead"><h2>🍳 Importer une recette</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closeImportRecette()">✕</button></div>
