@@ -50,6 +50,7 @@
   <div class="searchwrap"><span class="searchfield"><input id="fSearch" placeholder="Rechercher un article…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('fSearch')">✕</button></span><button id="selCoursesBtn" title="Sélectionner" onclick="toggleSelectCourses()">☑</button></div>
 </div>
 
+<div class="segctl" id="recettesModeToggle" style="display:none"></div>
 <div id="viewRecettes" style="display:none">
   <div class="filterzone" id="filtersRecettes">
     <div class="flabel">Catégorie</div><div class="chips" id="chipsCat"></div>
@@ -81,7 +82,6 @@
 </div>
 
 <div id="viewRecettesBody" style="display:none">
-  <div class="segctl" id="recettesModeToggle"></div>
   <div class="count" id="countRecettes"></div>
   <div id="listRecettes"></div>
   <div id="viewPlanningBody" style="display:none"></div>
@@ -214,24 +214,24 @@
   <button type="button" id="partConvertBtn" class="part-import-btn" style="display:none" onclick="convertPartToBlock()">🧱 Convertir en bloc recette</button>
   <button class="grey" onclick="closePart()">Annuler</button>
 </div></div>
-<div class="overlay" id="planMealOverlay" style="z-index:62" onclick="if(event.target===this)closePlanMealChooser()"><div class="sheet">
+<div class="overlay center" id="planMealOverlay" style="z-index:62" onclick="if(event.target===this)closePlanMealChooser()"><div class="sheet">
   <h2 id="planMealTitle">Ajouter un repas</h2>
   <div class="sub">Choisis le type de repas :</div>
   <div id="planMealTypes" class="plan-type-list"></div>
   <button class="grey" onclick="closePlanMealChooser()">Annuler</button>
 </div></div>
-<div class="overlay" id="planPickOverlay" style="z-index:62" onclick="if(event.target===this)closePlanPick()"><div class="sheet">
+<div class="overlay center" id="planPickOverlay" style="z-index:62" onclick="if(event.target===this)closePlanPick()"><div class="sheet">
   <div class="findhead"><h2 id="planPickTitle">Ajouter une recette</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closePlanPick()">✕</button></div>
   <div class="findbox"><span>🔍</span><input id="planPickSearch" placeholder="Chercher une recette…" oninput="renderPlanPickList()"></div>
   <div id="planPickList" class="import-recette-list"></div>
   <button class="grey" onclick="closePlanPick()">Fermer</button>
 </div></div>
-<div class="overlay" id="planMoveOverlay" style="z-index:62" onclick="if(event.target===this)closePlanMove()"><div class="sheet">
+<div class="overlay center" id="planMoveOverlay" style="z-index:62" onclick="if(event.target===this)closePlanMove()"><div class="sheet">
   <h2 id="planMoveTitle">Déplacer vers…</h2>
   <div id="planMoveList" class="plan-type-list"></div>
   <button class="grey" onclick="closePlanMove()">Annuler</button>
 </div></div>
-<div class="overlay" id="blockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockEditor()"><div class="sheet">
+<div class="overlay center" id="blockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockEditor()"><div class="sheet">
   <h2 id="blockEditorTitle">Bloc recette</h2>
   <div class="flabel" style="padding-left:0">Titre du bloc</div>
   <input id="blockNameInput" placeholder="Nom du plat…">
@@ -261,12 +261,12 @@
   <button onclick="saveBlockEditor()">Enregistrer le bloc</button>
   <button class="grey" onclick="closeBlockEditor()">Annuler</button>
 </div></div>
-<div class="overlay" id="moveBlockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockMove()"><div class="sheet">
+<div class="overlay center" id="moveBlockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockMove()"><div class="sheet">
   <h2 id="moveBlockTitle">Déplacer le bloc vers…</h2>
   <div id="moveBlockList" class="plan-type-list"></div>
   <button class="grey" onclick="closeBlockMove()">Annuler</button>
 </div></div>
-<div class="overlay" id="importRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeImportRecette()"><div class="sheet">
+<div class="overlay center" id="importRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeImportRecette()"><div class="sheet">
   <div class="findhead"><h2>🍳 Importer une recette</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closeImportRecette()">✕</button></div>
   <div class="sub" id="importRecetteSlotSub" style="margin-bottom:8px"></div>
   <div class="findbox"><span>🔍</span><input id="importRecetteSearch" placeholder="Chercher une recette…" oninput="renderImportRecetteModal()"><button type="button" class="findclear" id="importRecetteClear" title="Effacer la recherche" onclick="clearImportRecetteSearch()">✕</button></div>
@@ -322,7 +322,7 @@
   <h2>Récap/orga des repas</h2><div class="recapbar"><button onclick="setRecapAll(true)">Tout dérouler</button><button onclick="setRecapAll(false)">Tout réduire</button><button class="pdf" onclick="printRecap(false)">PDF réduit</button><button class="pdf" onclick="printRecap(true)">PDF développé</button></div><div class="recap" id="recapBody"></div>
   <button class="grey" onclick="closeRecap()">Fermer</button>
 </div></div>
-<div class="overlay" id="evAddRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeEvAddRecette()"><div class="sheet">
+<div class="overlay center" id="evAddRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeEvAddRecette()"><div class="sheet">
   <h2 id="evAddRecetteTitle">Ajouter une recette</h2>
   <div class="sub" style="margin-bottom:10px">Dans quel repas ? Il sera créé au besoin, puis choisis la recette.</div>
   <div id="evAddRecetteList" class="plan-type-list"></div>

@@ -1022,6 +1022,8 @@ function show(v) {
   currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
   $('viewCourses').style.display = v === 'courses' ? '' : 'none';
   $('viewRecettes').style.display = v === 'recettes' ? '' : 'none';
+  const modeToggle = $('recettesModeToggle');
+  if (modeToggle) modeToggle.style.display = v === 'recettes' ? '' : 'none';
   $('viewEvents').style.display = v === 'events' ? '' : 'none';
   $('viewCoursesBody').style.display = v === 'courses' ? '' : 'none';
   $('viewRecettesBody').style.display = v === 'recettes' ? '' : 'none';
@@ -2115,42 +2117,45 @@ function renderRecetteDetail() {
   const ings = ingsOf(r.id);
 
   const metaBadges = [];
-  if (r.categorie) metaBadges.push(`<span class="rmeta-badge">${iconRecette(r)} ${esc(r.categorie)}</span>`);
+  // Retours de test (2e série) : l'en-tête ne répète ni la catégorie (déjà
+  // portée par l'icône du voletHead) ni les occurrences planifiées (elles
+  // sont détaillées dans la section des placements, plus bas).
   const dayLabel = fmtRecetteDate(r.jour);
   if (dayLabel) metaBadges.push(`<span class="rmeta-badge">📅 ${esc(dayLabel)}</span>`);
   if (r.occasion && r.occasion.trim()) metaBadges.push(`<span class="rmeta-badge">✨ ${esc(r.occasion.trim())}</span>`);
-  // #121 : mention « planifiée le… » — placements de la recette dans le
-  // semainier, du plus proche au plus lointain.
   const planMealByIdD = {};
   DATA.planningMeals.forEach((m) => { planMealByIdD[m.id] = m; });
   const mesPlacements = DATA.planningPlacements
     .filter((p) => p.recetteId === r.id)
     .sort((a, b) => a.date.localeCompare(b.date));
-  mesPlacements.slice(0, 4).forEach((p) => {
-    const mt = planMealByIdD[p.repasId];
-    metaBadges.push(`<span class="rmeta-badge plan">🗓️ Planifiée le ${esc(fmtRecetteDate(p.date))}${mt ? ' · ' + esc(mt.type) : ''} · 👥 ${p.personnes}</span>`);
-  });
-  if (mesPlacements.length > 4) metaBadges.push(`<span class="rmeta-badge plan">… +${mesPlacements.length - 4} autre(s)</span>`);
-  // Fiche ouverte depuis un placement du semainier : les actions du
-  // placement (personnes, déplacer, retirer) vivent ici — les lignes du
-  // calendrier n'ont plus de boutons (retour de test).
+  // Section des placements (retours de test, 2e série) : plus de titre
+  // « Dans le semainier » — une ligne par placement de la recette, avec un
+  // bouton Cuisiner propre à chacun (au nombre de personnes du placement).
+  // Si la fiche a été ouverte depuis un placement, sa ligne porte en plus
+  // les actions (personnes, déplacer, retirer), en boutons icônes compacts.
   const planPlacement = (planCtx && planCtx.recetteId === r.id && planCtx.placementId)
     ? DATA.planningPlacements.find((x) => x.id === planCtx.placementId) || null
     : null;
   let planCardHtml = '';
-  if (planPlacement) {
-    const mt = planMealByIdD[planPlacement.repasId];
-    planCardHtml =
-      `<div class="planctx-card"><div class="planctx-head">🗓️ Dans le semainier — ${esc(fmtRecetteDate(planPlacement.date))}${mt ? ' · ' + esc(mt.type) : ''}</div>` +
-      `<div class="planctx-actions">` +
-      `<div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="stepPlacementPers('${jsStr(planPlacement.id)}',-1)">−</button><span>${planPlacement.personnes}</span><button aria-label="Plus de personnes" onclick="stepPlacementPers('${jsStr(planPlacement.id)}',1)">+</button></div>` +
-      `<button type="button" class="newbtn" onclick="openPlanMove('${jsStr(planPlacement.id)}')">⇄ Déplacer</button>` +
-      `<button type="button" class="newbtn planctx-del" data-del="p${esc(planPlacement.id)}" onclick="askDeletePlacement('${jsStr(planPlacement.id)}')">🗑 Retirer</button>` +
-      `</div></div>`;
+  if (mesPlacements.length) {
+    const rows = mesPlacements.slice(0, 6).map((p) => {
+      const mt = planMealByIdD[p.repasId];
+      const isCtx = planPlacement && p.id === planPlacement.id;
+      let btns = `<button type="button" class="mini-iconbtn" title="Cuisiner pour ${p.personnes} personnes" aria-label="Cuisiner pour ${p.personnes} personnes" onclick="openCook('${jsStr(r.id)}',${p.personnes})">🍳</button>`;
+      if (isCtx) {
+        btns += `<span class="persStepper mini"><button type="button" aria-label="Moins de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',-1)">−</button><span>${p.personnes}</span><button type="button" aria-label="Plus de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',1)">+</button></span>` +
+          `<button type="button" class="mini-iconbtn" title="Déplacer" aria-label="Déplacer" onclick="openPlanMove('${jsStr(p.id)}')">⇄</button>` +
+          `<button type="button" class="mini-iconbtn planctx-del" data-del="p${esc(p.id)}" title="Retirer du semainier" aria-label="Retirer du semainier" onclick="askDeletePlacement('${jsStr(p.id)}')">🗑</button>`;
+      }
+      return `<div class="planctx-row${isCtx ? ' ctx' : ''}"><span class="planctx-when">🗓️ ${esc(fmtRecetteDate(p.date))}${mt ? ' · ' + esc(mt.type) : ''} · 👥 ${p.personnes}</span><span class="planctx-btns">${btns}</span></div>`;
+    }).join('');
+    planCardHtml = `<div class="planctx-card">${rows}` +
+      (mesPlacements.length > 6 ? `<div class="planctx-more">… +${mesPlacements.length - 6} autre(s) placement(s)</div>` : '') +
+      `</div>`;
   }
 
   const wakeBtnHtml = isWakeLockSupported()
-    ? `<button type="button" class="wakelock-btn${wakeLockDesired ? ' on' : ''}" aria-pressed="${wakeLockDesired ? 'true' : 'false'}" onclick="toggleWakeLock()">☀️ Écran allumé</button>`
+    ? `<button type="button" class="wakelock-btn${wakeLockDesired ? ' on' : ''}" title="Écran allumé" aria-label="Écran allumé" aria-pressed="${wakeLockDesired ? 'true' : 'false'}" onclick="toggleWakeLock()">☀️</button>`
     : '';
   const subbarHtml = (metaBadges.length || wakeBtnHtml)
     ? `<div class="recette-subbar"><div class="rmeta-list">${metaBadges.join('')}</div>${wakeBtnHtml}</div>`
@@ -2179,7 +2184,7 @@ function renderRecetteDetail() {
   const etapesText = (r.etapes || '').trim();
   const prepHtml =
     `<div class="recette-prep-card">` +
-      `<div class="recette-prep-head"><h3>📝 Préparation</h3>${etapesText ? `<button type="button" class="recette-prep-edit" onclick="editRecette('${jsStr(r.id)}','eEtapes')">✎ Modifier</button>` : ''}</div>` +
+      `<div class="recette-prep-head"><h3>📝 Préparation</h3>${etapesText ? `<button type="button" class="recette-prep-edit" title="Modifier la préparation" aria-label="Modifier la préparation" onclick="editRecette('${jsStr(r.id)}','eEtapes')">✎</button>` : ''}</div>` +
       (etapesText
         ? `<div class="recette-prep-body">${renderEtapesHtml(etapesText)}</div>`
         : `<button type="button" class="prep-add-btn" onclick="editRecette('${jsStr(r.id)}','eEtapes')">＋ Ajouter les étapes</button>`) +
@@ -2188,7 +2193,7 @@ function renderRecetteDetail() {
   box.innerHTML =
     `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><span class="icon">${iconRecette(r)}</span><span class="vtitle">${esc(r.recette)}</span><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('${jsStr(r.id)}')">✎</button><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
     subbarHtml +
-    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button>${planCtx && planCtx.recetteId === r.id ? `<button class="newbtn cookbtn plan" onclick="openCook('${jsStr(r.id)}',${planPlacement ? planPlacement.personnes : planCtx.pers})">🍳 Cuisiner pour ${planPlacement ? planPlacement.personnes : planCtx.pers} (placement)</button>` : ''}</div>` +
+    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" title="Nouvel ingrédient" aria-label="Nouvel ingrédient" onclick="openIngEdit(null)">＋</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button></div>` +
     planCardHtml +
     ingsHtml +
     prepHtml;
@@ -2306,10 +2311,14 @@ function setPlanAnchor_(iso) {
   planAnchorDay = iso;
   try { localStorage.setItem(PLAN_ANCHOR_KEY, iso); } catch (_) {}
 }
+function stickyHeadH_() {
+  const st = document.querySelector('.sticky');
+  return st ? st.offsetHeight : 64;
+}
 function scrollToPlanDay_(iso) {
   [0, 90].forEach((delay) => setTimeout(() => {
     const el = document.getElementById('plan-day-' + iso);
-    if (el) window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - 64));
+    if (el) window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - stickyHeadH_() - 8));
   }, delay));
 }
 window.addEventListener('scroll', () => {
@@ -2319,8 +2328,9 @@ window.addEventListener('scroll', () => {
     _planScrollTick = false;
     if (recettesMode !== 'calendrier' || currentView !== 'recettes' || openRecetteId) return;
     let anchor = null;
+    const headH = stickyHeadH_();
     document.querySelectorAll('.plan-day').forEach((el) => {
-      if (el.getBoundingClientRect().top <= 96) anchor = el.id.replace('plan-day-', '');
+      if (el.getBoundingClientRect().top <= headH + 12) anchor = el.id.replace('plan-day-', '');
     });
     if (anchor) setPlanAnchor_(anchor);
   });
@@ -2516,8 +2526,11 @@ function planToday() {
   planDidScroll = true;
   setPlanAnchor_(t);
   render();
-  const el = document.getElementById('plan-day-' + t);
-  if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  // Même cible que la restauration d'ancre (décalage = hauteur de l'en-tête
+  // épinglé) : scrollIntoView collait le haut du jour sous l'en-tête et la
+  // ligne de date restait masquée — « on arrive une ligne trop bas »
+  // (retour de test, 2e série).
+  scrollToPlanDay_(t);
 }
 
 function togglePlanDay(iso) {
@@ -2544,6 +2557,13 @@ async function choosePlanMealType(type) {
   const forMove = planMealChooserForMove;
   closePlanMealChooser();
   if (!date || !MEAL_TYPES.includes(type)) return;
+  // Déplier le jour AVANT l'écriture : le snapshot local (compensation de
+  // latence) peut re-rendre avant la fin de l'await addDoc — sans ça, le
+  // jour se rendait replié et le repas fraîchement créé n'apparaissait
+  // qu'en résumé, sans son bouton ＋ d'ajout de recette (retour de test,
+  // 2e série).
+  planOpenDays[date] = true;
+  setPlanAnchor_(date);
   try {
     const ordre = DATA.planningMeals.filter((m) => m.date === date).length;
     const ref = await addDoc(collection(db, 'planningMeals'), {
@@ -2561,6 +2581,7 @@ async function choosePlanMealType(type) {
       // Le repas vient d'être créé pour accueillir le placement déplacé.
       setTimeout(() => doPlanMove(forMove, ref.id), 60);
     }
+    render();
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'planningMeals');
     errorToast('Impossible de créer le repas.');
