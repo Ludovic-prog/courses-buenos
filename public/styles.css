@@ -567,12 +567,17 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .planctx-del{color:#c62828}
 .drag-ghost{position:fixed;z-index:300;pointer-events:none;opacity:.94;box-shadow:0 10px 24px rgba(20,40,20,.35);margin:0 !important}
 .drag-src{opacity:.35}
-/* Glisser (3e série) : pendant la saisie, le navigateur ne doit ni faire
-   défiler la page ni sélectionner du texte ; les lignes saisissables
-   ignorent aussi le menu d'appui long. Le `touch-action:none` effectif
-   est posé en ligne sur la source à l'activation (voir dragActivate_). */
+/* Glisser (4e série) : les lignes saisissables portent `touch-action:none`
+   EN CSS, dès le rendu — Chrome fige la valeur effective de touch-action
+   au pointerdown, donc la poser en JS à l'activation (3e série) arrivait
+   trop tard et le navigateur reprenait le geste pour défiler
+   (`pointercancel`). `user-select:none` empêche en outre l'appui long de
+   démarrer une sélection de texte, autre annulation du pointeur sur
+   Android. Le défilement vertical depuis ces lignes est émulé par le
+   moteur (window.scrollBy) quand le geste part franchement avant
+   l'activation ; pendant la saisie, body.drag-on bloque le reste. */
+.plan-row,.blockhead{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body.drag-on{touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
-.plan-row,.blockhead{-webkit-touch-callout:none}
 body.drag-on [data-droptarget]{outline:1px dashed rgba(40,81,31,.35);outline-offset:-3px}
 body.drag-on [data-droptarget].drop-hover{outline:2px solid #28511f;outline-offset:-2px;background:rgba(40,81,31,.07)}
 .plan-meal-head{display:flex;align-items:center;gap:8px;padding:6px 6px 2px}
@@ -590,7 +595,7 @@ body.drag-on [data-droptarget].drop-hover{outline:2px solid #28511f;outline-offs
 .plan-sentinel{height:1px}
 .rmeta-badge.plan{background:#e4efe4}
 .blockcard{margin:8px 0;border:1px solid #dfe8df;border-radius:12px;background:#fff;overflow:hidden}
-.blockhead{display:flex;align-items:center;gap:6px;padding:7px 10px;background:#f4f8f1;border-bottom:1px solid #eef3ee}
+.blockhead{display:flex;align-items:center;gap:6px;padding:7px 10px;background:#f4f8f1;border-bottom:1px solid #eef3ee;cursor:pointer}
 .blockhead .pn{font-weight:800;color:#28511f;font-size:14px;white-space:nowrap}
 .blockhead .pt{font-weight:700;font-size:14px;flex:1;min-width:0;color:#223}
 .blockhead .pt.empty{font-weight:400;color:#8a9a8a;font-style:italic;font-size:13px}

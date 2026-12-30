@@ -1228,8 +1228,10 @@ function render() {
       : '';
     const recettesRowsHtml = rl.map((r) => (
       // 3e série : toute la ligne ouvre la fiche (plus de chevron à
-      // droite) ; la case garde son propre geste (stopPropagation).
-      `<div class="recrow" title="Ouvrir la fiche" onclick="openRecette('${jsStr(r.id)}')"><input type="checkbox" ${r.aAcheter ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span></div>`
+      // droite). 4e série : la case « à acheter » devient le même panier
+      // que dans le calendrier (barré rouge / coche verte) ; il stoppe la
+      // propagation pour ne pas ouvrir la fiche.
+      `<div class="recrow" title="Ouvrir la fiche" onclick="openRecette('${jsStr(r.id)}')">${basketBtnHtml_(r.aAcheter, `event.stopPropagation();toggleRecette('${jsStr(r.id)}',${!r.aAcheter})`, r.aAcheter ? 'Retirer du récap' : 'À acheter (récap)')}<span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span></div>`
     )).join('');
     $('listRecettes').innerHTML = createRecetteHtml + (recettesRowsHtml || '<div class="count">Aucune recette</div>');
   }
@@ -1641,11 +1643,20 @@ async function doDelete() {
 let wakeLockDesired = false;
 let wakeLockSentinel = null;
 
+// Re-rend la fiche actuellement ouverte (recette du catalogue ou copie
+// d'événement) : les rappels du wake lock et la fermeture du mode
+// cuisson s'en servent pour ne pas effacer la fiche bloc en réaffichant
+// la fiche recette.
+function renderCurrentFiche_() {
+  if (blockFicheKey) renderBlockFiche();
+  else renderRecetteDetail();
+}
+
 function isWakeLockSupported() {
   return typeof navigator !== 'undefined' && !!navigator.wakeLock && typeof navigator.wakeLock.request === 'function';
 }
 async function acquireWakeLock(silent = false) {
-  if (!isWakeLockSupported() || !openRecetteId) return false;
+  if (!isWakeLockSupported() || (!openRecetteId && !blockFicheKey)) return false;
   try {
     if (wakeLockSentinel) return true;
     const sentinel = await navigator.wakeLock.request('screen');
@@ -1653,18 +1664,18 @@ async function acquireWakeLock(silent = false) {
     sentinel.addEventListener('release', () => {
       if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
       if (document.visibilityState === 'visible' && !wakeLockDesired) {
-        renderRecetteDetail();
+        renderCurrentFiche_();
       }
     });
     if (!silent) msg('☀️ Écran maintenu allumé');
-    renderRecetteDetail();
+    renderCurrentFiche_();
     return true;
   } catch (_) {
     wakeLockSentinel = null;
     if (!silent) {
       wakeLockDesired = false;
       msg('Impossible de maintenir l’écran allumé');
-      renderRecetteDetail();
+      renderCurrentFiche_();
     }
     return false;
   }
@@ -1679,7 +1690,7 @@ function releaseWakeLock(silent = false) {
   }
   if (!silent && wasDesired) {
     msg('Veille normale rétablie');
-    renderRecetteDetail();
+    renderCurrentFiche_();
   }
 }
 async function toggleWakeLock() {
@@ -1688,13 +1699,13 @@ async function toggleWakeLock() {
     releaseWakeLock(false);
   } else {
     wakeLockDesired = true;
-    renderRecetteDetail();
+    renderCurrentFiche_();
     await acquireWakeLock(false);
   }
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    if (wakeLockDesired && openRecetteId && !wakeLockSentinel) {
+    if (wakeLockDesired && (openRecetteId || blockFicheKey) && !wakeLockSentinel) {
       acquireWakeLock(true);
     }
   } else if (wakeLockSentinel) {
@@ -1913,7 +1924,7 @@ function closeCook() {
   if (ov) ov.style.display = 'none';
   cookState = null;
   if (!cookWakeWasDesired) releaseWakeLock(true);
-  renderRecetteDetail();
+  renderCurrentFiche_();
 }
 
 function toggleCookIng(ingId) {
@@ -1942,6 +1953,17 @@ function resetCook() {
 
 function cookStepPersons(d) {
   if (!cookState) return;
+  if (cookState.blocKey) {
+    // Bloc d'événement : le nombre de personnes du mode cuisson est un
+    // simple facteur d'échelle local (les quantités du bloc ne sont pas
+    // réécrites).
+    const b = resolveBlockKey_(cookState.blocKey);
+    if (!b) return;
+    const cur = cookState.persOverride || (Number(b.personnes) || planPers_());
+    cookState.persOverride = Math.max(1, Math.min(99, cur + d));
+    renderCook();
+    return;
+  }
   const r = DATA.recettes.find((x) => x.id === cookState.rid);
   if (!r) return;
   if (cookState.persOverride) {
@@ -1955,6 +1977,7 @@ function cookStepPersons(d) {
 function renderCook() {
   const box = $('cookBody');
   if (!box || !cookState) return;
+  if (cookState.blocKey) { renderCookBlock_(); return; }
   const r = DATA.recettes.find((x) => x.id === cookState.rid);
   if (!r) { closeCook(); return; }
   const pers = cookState.persOverride || personsOf(r);
@@ -1987,6 +2010,68 @@ function renderCook() {
       return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${b.html}</div></div>`;
     }).join('')
     : '<div class="cook-empty">Aucune étape — ajoutez le déroulement depuis la fiche recette.</div>';
+  box.innerHTML =
+    `<h3 class="cook-h">Ingrédients <span class="cook-h-sub">pour ${pers} pers.</span></h3><div class="cook-ings">${ingsHtml}</div>` +
+    `<h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div>`;
+}
+
+// Mode cuisson d'un bloc recette d'événement (4e série) : mêmes
+// composants que le mode cuisson du catalogue (ingrédients cochables,
+// étapes numérotées, écran allumé), mais les données sont celles de la
+// COPIE de l'événement — quantités mises à l'échelle du nombre de
+// personnes choisi, sans rien écrire dans le bloc ni dans la recette
+// d'origine.
+function openCookBlock(key) {
+  const b = resolveBlockKey_(key);
+  if (!b || b.pseudo) return;
+  cookState = loadCookState_('bloc:' + key);
+  cookState.blocKey = key;
+  cookState.persOverride = null;
+  cookWakeWasDesired = wakeLockDesired;
+  wakeLockDesired = true;
+  acquireWakeLock(true);
+  const ov = $('cookOverlay');
+  if (ov) ov.style.display = 'flex';
+  renderCook();
+}
+
+function renderCookBlock_() {
+  const box = $('cookBody');
+  if (!box || !cookState) return;
+  const blk = resolveBlockKey_(cookState.blocKey);
+  if (!blk || blk.pseudo) { closeCook(); return; }
+  const base = Number(blk.personnes) || planPers_();
+  const pers = cookState.persOverride || base;
+  const title = $('cookTitle');
+  if (title) title.textContent = blk.titre || blk.categorie || 'Bloc recette';
+  const persEl = $('cookPers');
+  if (persEl) persEl.textContent = String(pers);
+  const ratio = base > 0 ? pers / base : 1;
+  const items = blockItems_(blk, slotItemsOf_(blk.jour || '', blk.repas));
+  const ingsHtml = items.length
+    ? items.map((it) => {
+      const done = !!cookState.ings[it.id];
+      let qtyStr = '';
+      if (typeof it.qteNombre === 'number') qtyStr = `${fmtQty(it.qteNombre * ratio)}${it.qteUnite ? ' ' + esc(it.qteUnite) : ''}`;
+      else if (it.commentaire) qtyStr = esc(it.commentaire);
+      else if (Number(it.quantite)) qtyStr = String(Math.max(0, Math.round(it.quantite * ratio)));
+      return `<button type="button" class="cook-ing${done ? ' done' : ''}" onclick="toggleCookIng('${jsStr(it.id)}')"><span class="cook-check">${done ? '✓' : ''}</span><span class="cook-ing-name">${esc(it.name)}</span><span class="cook-ing-qty">${qtyStr}</span></button>`;
+    }).join('')
+    : '<div class="cook-empty">Aucun ingrédient.</div>';
+  const blocks = etapesBlocks(blk.preparation || '');
+  const stepTotal = blocks.filter((sb) => !sb.title).length;
+  let firstOpenStep = -1;
+  { let k = -1; for (const sb of blocks) { if (sb.title) continue; k += 1; if (!cookState.steps[k]) { firstOpenStep = k; break; } } }
+  let stepIdx = -1;
+  const stepsHtml = stepTotal
+    ? blocks.map((sb) => {
+      if (sb.title) return `<div class="cook-section">${sb.html}</div>`;
+      stepIdx += 1;
+      const done = !!cookState.steps[stepIdx];
+      const cls = `cook-step${done ? ' done' : ''}${stepIdx === firstOpenStep ? ' current' : ''}`;
+      return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${sb.html}</div></div>`;
+    }).join('')
+    : '<div class="cook-empty">Aucune étape — ajoutez la préparation depuis la fiche du bloc.</div>';
   box.innerHTML =
     `<h3 class="cook-h">Ingrédients <span class="cook-h-sub">pour ${pers} pers.</span></h3><div class="cook-ings">${ingsHtml}</div>` +
     `<h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div>`;
@@ -2155,14 +2240,10 @@ function renderRecetteDetail() {
   // Retours de test (2e série) : l'en-tête ne répète ni la catégorie (déjà
   // portée par l'icône du voletHead) ni les occurrences planifiées (elles
   // sont détaillées dans la section des placements, plus bas).
-  // 3e série : date et occasion s'éditent en place, dans la fiche — le
-  // badge devient un champ au toucher.
-  const dayLabel = fmtRecetteDate(r.jour);
-  if (ficheFieldEdit === 'jour') {
-    metaBadges.push(`<input type="date" class="rmeta-input" id="ficheJourInput" value="${esc(r.jour || '')}" aria-label="Date de la recette" onchange="saveRecetteJour('${jsStr(r.id)}',this.value)" onblur="ficheFieldDone()">`);
-  } else {
-    metaBadges.push(`<button type="button" class="rmeta-badge btnlike" title="Modifier la date" onclick="ficheEditField('jour')">📅 ${dayLabel ? esc(dayLabel) : 'Ajouter une date'}</button>`);
-  }
+  // 4e série : le champ « date » historique de la recette disparaît de la
+  // fiche — le bouton « Ajouter une date » (dans la sous-barre, plus bas)
+  // crée directement une occurrence dans le semainier. L'occasion, elle,
+  // continue de s'éditer en place sur son badge.
   if (ficheFieldEdit === 'occasion') {
     metaBadges.push(`<input type="text" class="rmeta-input" id="ficheOccasionInput" value="${esc(r.occasion || '')}" placeholder="Occasion…" aria-label="Occasion" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onblur="saveRecetteOccasion('${jsStr(r.id)}')">`);
   } else if (r.occasion && r.occasion.trim()) {
@@ -2202,12 +2283,13 @@ function renderRecetteDetail() {
       `</div>`;
   }
 
-  const wakeBtnHtml = isWakeLockSupported()
-    ? `<button type="button" class="wakelock-btn${wakeLockDesired ? ' on' : ''}" title="Écran allumé" aria-label="Écran allumé" aria-pressed="${wakeLockDesired ? 'true' : 'false'}" onclick="toggleWakeLock()">☀️</button>`
-    : '';
-  const subbarHtml = (metaBadges.length || wakeBtnHtml)
-    ? `<div class="recette-subbar"><div class="rmeta-list">${metaBadges.join('')}</div>${wakeBtnHtml}</div>`
-    : '';
+  // 4e série : le bouton « Écran allumé » disparaît de la fiche — seul le
+  // mode Cuisiner (bouton « 🍳 Cuisiner ») active l'écran allumé. La
+  // sous-barre porte le bouton « Ajouter une date », qui ouvre le choix
+  // date + repas et crée l'occurrence dans le semainier (le champ date
+  // historique de la recette n'est plus édité ici).
+  const addDateBtnHtml = `<button type="button" class="rmeta-badge btnlike" title="Placer cette recette dans le semainier" onclick="openPlanAddFromFiche()">📅 Ajouter une date</button>`;
+  const subbarHtml = `<div class="recette-subbar"><div class="rmeta-list">${addDateBtnHtml}${metaBadges.join('')}</div></div>`;
 
   const ingsHtml = ings.length
     ? ings.map((ing) => {
@@ -2307,31 +2389,14 @@ async function saveRecetteTitle(id) {
   }
 }
 function ficheEditField(f) {
+  // Depuis la 4e série, seul le badge « occasion » s'édite en place : le
+  // champ date a été remplacé par l'ajout d'occurrence au semainier.
   ficheFieldEdit = f;
   render();
-  const inp = $(f === 'jour' ? 'ficheJourInput' : 'ficheOccasionInput');
+  const inp = $('ficheOccasionInput');
   if (inp) {
     inp.focus();
-    if (f === 'jour' && inp.showPicker) { try { inp.showPicker(); } catch (_) {} }
-    if (f === 'occasion' && inp.select) inp.select();
-  }
-}
-function ficheFieldDone() {
-  if (!ficheFieldEdit) return;
-  ficheFieldEdit = '';
-  render();
-}
-async function saveRecetteJour(id, v) {
-  ficheFieldEdit = '';
-  const val = /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '';
-  const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
-  if ((r.jour || '') === val) { render(); return; }
-  try {
-    await updateDoc(doc(db, 'recettes', id), { jour: val, updatedAt: serverTimestamp() });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
-    errorToast('Erreur : date non enregistrée.');
-    render();
+    if (inp.select) inp.select();
   }
 }
 async function saveRecetteOccasion(id) {
@@ -2611,7 +2676,7 @@ function planDayHtml_(iso, today) {
         // vivent les actions du placement (personnes, déplacer, retirer).
         // Appui long = glisser. 3e série : plus de type de plat affiché,
         // nombre de personnes à la suite du nom, sans le mot « pers. ».
-        html += `<div class="item plan-row" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
+        html += `<div class="item plan-row" data-dragkey="placement:${esc(p.id)}" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
           basketBtnHtml_(p.aAcheter, `togglePlacementBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du récap' : 'À acheter (récap)') +
           `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
         `</div>`;
@@ -2625,10 +2690,10 @@ function planDayHtml_(iso, today) {
 function renderPlanning() {
   const body = $('viewPlanningBody');
   if (!body) return;
-  // Glisser actif : ne pas reconstruire le DOM sous le doigt (la source et
-  // les cibles de dépôt seraient remplacées) ; le rendu est rattrapé à la
-  // fin du geste (dragPointerUp_).
-  if (_drag && _drag.active) { _planRenderDeferred = true; return; }
+  // Geste de glisser en attente ou actif : ne pas reconstruire le DOM
+  // sous le doigt (la source et les cibles de dépôt seraient remplacées) ;
+  // le rendu est rattrapé à la fin du geste (dragPointerUp_).
+  if (_drag) { _planRenderDeferred = true; return; }
   const isCal = recettesMode === 'calendrier' && currentView === 'recettes' && !openRecetteId;
   const listBox = $('listRecettes');
   const count = $('countRecettes');
@@ -2640,9 +2705,19 @@ function renderPlanning() {
       `<button type="button" class="${recettesMode === 'calendrier' ? 'on' : ''}" onclick="setRecettesMode('calendrier')">🗓️ Calendrier</button>`;
   }
   body.style.display = isCal ? '' : 'none';
-  if (listBox) listBox.style.display = isCal ? 'none' : '';
-  if (count) count.style.display = isCal ? 'none' : '';
-  if (filters && currentView === 'recettes') filters.style.display = isCal ? 'none' : '';
+  // Retour de test (4e série) : tant qu'une fiche recette est ouverte,
+  // les filtres et la liste ne doivent JAMAIS réapparaître. Le stepper
+  // personnes de la fiche écrit dans Firestore → instantané → render()
+  // → cette fonction remettait `#viewRecettes` à `display:''` dès que le
+  // mode n'était pas « calendrier », fiche ouverte ou non. On force donc
+  // le masquage de toute la chrome de la vue liste quand une fiche est
+  // ouverte ; seul le rendu de la fiche a lieu.
+  const ficheOpen = !!openRecetteId;
+  const recBody = $('viewRecettesBody');
+  if (recBody && ficheOpen) recBody.style.display = 'none';
+  if (listBox) listBox.style.display = (isCal || ficheOpen) ? 'none' : '';
+  if (count) count.style.display = (isCal || ficheOpen) ? 'none' : '';
+  if (filters && currentView === 'recettes') filters.style.display = (isCal || ficheOpen) ? 'none' : '';
   const todayBtn = $('planTodayBtn');
   if (todayBtn) todayBtn.style.display = isCal ? '' : 'none';
   if (!isCal) {
@@ -2698,9 +2773,10 @@ function bindPlanSentinels_() {
 
 function extendPlan_(dir) {
   ensurePlanWindow_();
-  if (_drag && _drag.active) {
-    // Pendant un glisser, l'auto-défilement peut déclencher la sentinelle :
-    // on étend la fenêtre sans reconstruire (rendu différé à la fin du geste).
+  if (_drag) {
+    // Pendant un geste (en attente ou actif), l'auto-défilement peut
+    // déclencher la sentinelle : on étend la fenêtre sans reconstruire
+    // (rendu différé à la fin du geste).
     if (dir < 0) planFrom = shiftIso_(planFrom, -14); else planTo = shiftIso_(planTo, 14);
     _planRenderDeferred = true;
     return;
@@ -2855,6 +2931,74 @@ async function pickPlanRecette(recetteId) {
   }
 }
 
+// ---------- Fiche recette : « Ajouter une date » (4e série) ----------
+// Le bouton de la fiche ouvre le choix d'une date et d'un repas, puis
+// crée l'occurrence (placement) dans le semainier — le repas du jour est
+// créé au besoin. C'est ce flux qui remplace l'ancien champ « date » de
+// la recette, retiré de la fiche.
+let planAddRecetteId = null;
+function openPlanAddFromFiche() {
+  const r = DATA.recettes.find((x) => x.id === openRecetteId); if (!r) return;
+  planAddRecetteId = r.id;
+  $('planAddTitle').textContent = `Ajouter « ${r.recette} » au semainier`;
+  const inp = $('planAddDate');
+  if (inp) inp.value = todayIso_();
+  $('planAddTypes').innerHTML = MEAL_TYPES.map((t) => (
+    `<button type="button" class="plan-type-btn" onclick="choosePlanAddMeal('${jsStr(t)}')">${MEAL_ICONS[t] || ''} ${esc(t)}</button>`
+  )).join('');
+  $('planAddOverlay').style.display = 'flex';
+}
+function closePlanAdd() { $('planAddOverlay').style.display = 'none'; planAddRecetteId = null; }
+async function ensurePlanMeal_(date, type) {
+  // S'il existe déjà un repas de ce type ce jour-là, on place dedans ;
+  // sinon on le crée (plusieurs repas d'un même type restent possibles
+  // via le calendrier, mais ce flux évite les doublons).
+  const existing = DATA.planningMeals.find((m) => m.date === date && m.type === type);
+  if (existing) return existing.id;
+  const ordre = DATA.planningMeals.filter((m) => m.date === date).length;
+  const ref = await addDoc(collection(db, 'planningMeals'), {
+    householdId: HOUSEHOLD_ID,
+    date,
+    type,
+    ordre,
+    createdByUid: currentUser.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+async function choosePlanAddMeal(type) {
+  const recetteId = planAddRecetteId;
+  const inp = $('planAddDate');
+  const date = inp && /^\d{4}-\d{2}-\d{2}$/.test(inp.value) ? inp.value : todayIso_();
+  closePlanAdd();
+  if (!recetteId || !MEAL_TYPES.includes(type)) return;
+  // Déplier le jour et l'ancrer avant l'écriture (même précaution que
+  // choosePlanMealType : le snapshot local re-rend aussitôt).
+  planOpenDays[date] = true;
+  setPlanAnchor_(date);
+  try {
+    const mealId = await ensurePlanMeal_(date, type);
+    const ordre = DATA.planningPlacements.filter((p) => p.repasId === mealId).length;
+    await addDoc(collection(db, 'planningPlacements'), {
+      householdId: HOUSEHOLD_ID,
+      repasId: mealId,
+      date,
+      recetteId,
+      personnes: planPers_(),
+      aAcheter: false,
+      ordre,
+      createdByUid: currentUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    msg(`Placée au ${type} du ${fmtRecetteDate(date)}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'planningPlacements');
+    errorToast('Impossible de placer la recette.');
+  }
+}
+
 async function togglePlacementBuy(id, v) {
   try {
     await updateDoc(doc(db, 'planningPlacements', id), { aAcheter: v === true, updatedAt: serverTimestamp() });
@@ -2979,50 +3123,85 @@ function openRecetteFromPlanning(placementId) {
 
 // ---------- Glisser-déposer tactile (placements du semainier, blocs recette
 // des événements) ----------
-// Appui long (≈300 ms quasi immobile) pour saisir l'élément, suivi du
-// pointeur avec fantôme visuel, dépôt sur une cible [data-droptarget] ;
-// dépôt hors cible ou simple tap = annulation sans effet. Pointer events
-// uniquement (souris + tactile), pas d'HTML5 drag & drop.
-let _drag = null; // { kind, id, sx, sy, x, y, dx, dy, active, ghost, target, src, timer, pointerId, prevTouchAction }
-// Renders différés pendant un glisser actif : reconstruire la liste
-// (innerHTML) détacherait la source et les cibles de dépôt en plein geste.
+// Appui long (≈300 ms) pour saisir l'élément, suivi du pointeur avec
+// fantôme visuel, dépôt sur une cible [data-droptarget] ; dépôt hors
+// cible ou simple tap = annulation sans effet. Pointer events uniquement
+// (souris + tactile), pas d'HTML5 drag & drop.
+//
+// 4e série de retours — pourquoi les séries précédentes échouaient sur le
+// téléphone de Ludovic (reproduit dans un vrai Chromium, banc
+// drag-browser-test : appui long OK, puis `pointercancel` au premier
+// mouvement, aucun dépôt) :
+// 1. Chrome fige la valeur effective de `touch-action` AU pointerdown
+//    (cible + ancêtres). Le `touch-action:none` posé en ligne à
+//    l'activation (300 ms plus tard, correctif de la 3e série) est donc
+//    sans effet sur le geste en cours : au premier mouvement réel, le
+//    navigateur convertit le geste en défilement et émet `pointercancel`.
+//    → Les lignes saisissables portent `touch-action:none` EN CSS, dès
+//    le rendu (voir .plan-row/.blockhead dans styles.css), ainsi que
+//    `user-select:none` (l'appui long ne démarre plus de sélection de
+//    texte, autre cause d'annulation du pointeur sur Android).
+// 2. Le seuil d'annulation de 10 px pendant l'attente tuait la saisie au
+//    moindre tremblement du doigt. → Tolérance élargie : en dessous de
+//    24 px on attend ; au-delà, si le geste est tactile et plutôt
+//    vertical, c'est une intention de défilement — la page est défilée
+//    manuellement (window.scrollBy) jusqu'au relâchement, car
+//    `touch-action:none` empêche le défilement natif depuis ces lignes.
+// 3. Les rendus sont différés dès l'ATTENTE (et plus seulement une fois
+//    le geste actif) : un instantané Firestore qui reconstruisait le DOM
+//    pendant les 300 ms détachait la source et l'activation abandonnait
+//    en silence. À l'activation, une source détachée est re-résolue via
+//    son attribut `data-dragkey`.
+let _drag = null; // { kind, id, dragKey, pointerType, sx, sy, x, y, lastY, dx, dy, active, scrolling, ghost, target, src, timer, pointerId }
+// Renders différés pendant un geste (en attente ou actif) : reconstruire
+// la liste (innerHTML) détacherait la source et les cibles de dépôt.
 let _planRenderDeferred = false;
 let _eventsRenderDeferred = false;
 function dragContextMenu_(e) { if (_drag) e.preventDefault(); }
+function dragFlushDeferred_() {
+  if (!_planRenderDeferred && !_eventsRenderDeferred) return;
+  _planRenderDeferred = false;
+  _eventsRenderDeferred = false;
+  render();
+}
 function dragPointerDown(e, kind, id) {
   if (e.button !== undefined && e.button > 0) return;
   if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, a')) return;
   if (_drag) dragCleanup_();
   _drag = {
-    kind, id, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY,
-    dx: 0, dy: 0, active: false, ghost: null, target: null, src: e.currentTarget, timer: null,
-    pointerId: e.pointerId != null ? e.pointerId : null, prevTouchAction: null,
+    kind, id,
+    dragKey: `${kind}:${id}`,
+    pointerType: e.pointerType || 'touch',
+    sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, lastY: e.clientY,
+    dx: 0, dy: 0, active: false, scrolling: false, ghost: null, target: null,
+    src: e.currentTarget, timer: null,
+    pointerId: e.pointerId != null ? e.pointerId : null,
   };
   _drag.timer = setTimeout(dragActivate_, 300);
   document.addEventListener('pointermove', dragPointerMove_, { passive: false });
   document.addEventListener('pointerup', dragPointerUp_, { passive: false });
   document.addEventListener('pointercancel', dragPointerUp_, { passive: false });
-  // L'appui long tactile peut ouvrir le menu contextuel (Android) ou la
-  // sélection de texte : les deux annulent le pointeur et tuaient le geste.
+  // L'appui long tactile peut ouvrir le menu contextuel (Android) : il
+  // annulerait le pointeur et tuerait le geste.
   document.addEventListener('contextmenu', dragContextMenu_, true);
 }
 function dragActivate_() {
-  if (!_drag || _drag.active) return;
-  const src = _drag.src;
-  if (!src || !document.contains(src)) { dragCleanup_(); return; }
+  if (!_drag || _drag.active || _drag.scrolling) return;
+  let src = _drag.src;
+  if (!src || !document.contains(src)) {
+    // La source a été détachée par un re-rendu malgré le différé :
+    // re-résoudre la ligne via sa clé de glisser avant d'abandonner.
+    src = document.querySelector(`[data-dragkey="${_drag.dragKey}"]`);
+    if (!src) { dragCleanup_(); return; }
+    _drag.src = src;
+  }
   const r = src.getBoundingClientRect();
   _drag.active = true;
-  // Correctif (retour de test, 3e série) : sans `touch-action:none`, le
-  // navigateur gardait la main sur le geste tactile dès le premier
-  // mouvement après l'appui long — il le convertissait en défilement et
-  // émettait `pointercancel`, donc le glisser « ne fonctionnait pas ».
-  // Le doigt n'a pas encore bougé au moment de l'activation (tout
-  // mouvement > 10 px avant la fin du timer annule la saisie) : poser
-  // `touch-action:none` ici, sur la source, suffit à garder le geste.
-  // La capture du pointeur garantit ensuite la réception des move/up
-  // même si le doigt quitte l'élément source.
-  _drag.prevTouchAction = src.style.touchAction || '';
-  src.style.touchAction = 'none';
+  // Le `touch-action:none` est porté par le CSS des lignes (effectif dès
+  // le pointerdown, voir le commentaire de section) : le navigateur ne
+  // peut plus reprendre le geste pour défiler. La capture du pointeur
+  // garantit en plus la réception des move/up même si le doigt quitte
+  // l'élément source.
   if (_drag.pointerId != null && src.setPointerCapture) {
     try { src.setPointerCapture(_drag.pointerId); } catch (_) {}
   }
@@ -3042,19 +3221,53 @@ function dragActivate_() {
 }
 function dragPointerMove_(e) {
   if (!_drag) return;
-  _drag.x = e.clientX;
-  _drag.y = e.clientY;
   if (!_drag.active) {
-    // Mouvement franc avant la fin de l'appui long : c'est un défilement.
-    if (Math.abs(e.clientX - _drag.sx) > 10 || Math.abs(e.clientY - _drag.sy) > 10) dragCleanup_();
+    if (_drag.scrolling) {
+      // Défilement manuel (voir la note de section) : la page suit le
+      // doigt, delta par delta, jusqu'au relâchement.
+      window.scrollBy(0, -(e.clientY - _drag.lastY));
+      _drag.lastY = e.clientY;
+      _drag.x = e.clientX; _drag.y = e.clientY;
+      return;
+    }
+    const dx = e.clientX - _drag.sx;
+    const dy = e.clientY - _drag.sy;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+    if (Math.max(adx, ady) > 24) {
+      // Mouvement franc avant la fin de l'appui long. Tactile + plutôt
+      // vertical = intention de défiler : on défile à la main. Souris ou
+      // mouvement plutôt horizontal = abandon propre du geste.
+      if (_drag.pointerType !== 'mouse' && ady >= adx) {
+        if (_drag.timer) { clearTimeout(_drag.timer); _drag.timer = null; }
+        _drag.scrolling = true;
+        window.scrollBy(0, -dy);
+        _drag.lastY = e.clientY;
+      } else {
+        dragCleanup_();
+      }
+      _drag && (_drag.x = e.clientX, _drag.y = e.clientY);
+      return;
+    }
+    // Tremblement sous le seuil : on attend l'activation, sans annuler
+    // (le seuil de 10 px des séries précédentes tuait la saisie).
+    _drag.lastY = e.clientY;
+    _drag.x = e.clientX; _drag.y = e.clientY;
     return;
   }
+  _drag.x = e.clientX;
+  _drag.y = e.clientY;
   e.preventDefault();
   if (_drag.ghost) {
     _drag.ghost.style.left = (e.clientX - _drag.dx) + 'px';
     _drag.ghost.style.top = (e.clientY - _drag.dy) + 'px';
   }
-  if (e.clientY < 72) window.scrollBy(0, -16);
+  // Auto-défilement aux bords : la zone haute commence SOUS l'en-tête
+  // épinglé (une ligne saisie se trouve toujours sous cet en-tête ; avec
+  // un seuil fixe de 72 px, la page « fuyait » vers le haut dès le début
+  // du geste et la cible s'éloignait du doigt — constaté au banc
+  // navigateur de la 4e série).
+  const topEdge = (typeof stickyHeadH_ === 'function' ? stickyHeadH_() : 64) + 28;
+  if (e.clientY < topEdge) window.scrollBy(0, -16);
   else if (e.clientY > window.innerHeight - 72) window.scrollBy(0, 16);
   const under = document.elementFromPoint(e.clientX, e.clientY);
   dragSetTarget_(under && under.closest ? under.closest('[data-droptarget]') : null);
@@ -3076,11 +3289,7 @@ function dragPointerUp_() {
   }
   // Rattraper les rendus différés pendant le geste (fenêtre du calendrier
   // étendue par l'auto-défilement, instantanés Firestore…).
-  if (_planRenderDeferred || _eventsRenderDeferred) {
-    _planRenderDeferred = false;
-    _eventsRenderDeferred = false;
-    render();
-  }
+  dragFlushDeferred_();
 }
 function dragCleanup_() {
   if (!_drag) return;
@@ -3089,7 +3298,6 @@ function dragCleanup_() {
   if (_drag.target) _drag.target.classList.remove('drop-hover');
   if (_drag.src) {
     _drag.src.classList.remove('drag-src');
-    if (_drag.prevTouchAction != null) _drag.src.style.touchAction = _drag.prevTouchAction;
     if (_drag.pointerId != null && _drag.src.releasePointerCapture) {
       try { _drag.src.releasePointerCapture(_drag.pointerId); } catch (_) {}
     }
@@ -3100,6 +3308,10 @@ function dragCleanup_() {
   document.removeEventListener('pointercancel', dragPointerUp_);
   document.removeEventListener('contextmenu', dragContextMenu_, true);
   _drag = null;
+  // Un geste annulé (seuil souris, source perdue…) ne doit pas laisser
+  // les rendus différés en plan : rattrapage juste après le traitement
+  // de l'événement courant.
+  if (_planRenderDeferred || _eventsRenderDeferred) setTimeout(dragFlushDeferred_, 0);
 }
 function dragResolveDrop_(d, target) {
   const kind = target.getAttribute('data-droptarget');
@@ -3810,6 +4022,9 @@ function openBlockFiche(key) {
 
 function closeBlockFiche() {
   blockFicheKey = '';
+  blockUiForKey = '';
+  blockCatMenuOpen = false;
+  blockPrepEditing = false; blockPrepDraft = null;
   const box = $('viewRecetteDetail');
   if (box) { box.style.display = 'none'; box.innerHTML = ''; }
   if (currentView === 'events') {
@@ -3825,8 +4040,16 @@ function blockFicheItemRowHtml_(it) {
   const nameHtml = editingItemNameId === it.id
     ? `<input class="nameInput" id="itemNameInput" value="${esc(it.name)}" onblur="saveItemName('${jsStr(it.id)}')" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){window.cancelItemName()}">`
     : `<div class="name" title="Toucher pour renommer" style="${it.achete ? 'text-decoration:line-through;color:#8a9a8a' : ''}" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
-  return `<div class="item"><input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)"><div class="grow">${nameHtml}</div><span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('${jsStr(it.id)}',${it.quantite - 1})">−</button><span class="n">${it.quantite}</span><button aria-label="Augmenter" onclick="setEventQty('${jsStr(it.id)}',${it.quantite + 1})">+</button></span><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
+  return `<div class="item"><input type="checkbox" ${it.achete ? 'checked' : ''} onchange="toggleEventItem('${jsStr(it.id)}',this.checked)"><div class="grow">${nameHtml}</div><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
 }
+
+// État d'édition en place de la fiche bloc (4e série), calqué sur celui
+// de la fiche catalogue : menu du type, édition de la préparation dans
+// la fiche même, brouillon préservé si un instantané force un re-rendu.
+let blockUiForKey = '';
+let blockCatMenuOpen = false;
+let blockPrepEditing = false;
+let blockPrepDraft = null;
 
 function renderBlockFiche() {
   const box = $('viewRecetteDetail');
@@ -3834,6 +4057,17 @@ function renderBlockFiche() {
   const b = resolveBlockKey_(blockFicheKey);
   if (!b) { closeBlockFiche(); return; }
   const bKey = blockKey_(b);
+  if (blockUiForKey !== bKey) {
+    blockUiForKey = bKey;
+    blockCatMenuOpen = false;
+    blockPrepEditing = false; blockPrepDraft = null;
+  }
+  let blockPrepWasVisual = false;
+  if (blockPrepEditing) {
+    blockPrepWasVisual = !!(etapesEditors_['blockFicheEtapes'] && etapesEditors_['blockFicheEtapes'].active);
+    const ta0 = $('blockFicheEtapes');
+    if (ta0) { syncEtapesEditor('blockFicheEtapes'); blockPrepDraft = ta0.value; }
+  }
   const items = blockItems_(b, slotItemsOf_(b.jour || '', b.repas));
   const linked = b.recetteId ? DATA.recettes.find((x) => x.id === b.recetteId) : null;
   const badges = [`<span class="rmeta-badge">📅 ${esc(slotLabel(b.jour || '', b.repas))}</span>`];
@@ -3842,25 +4076,135 @@ function renderBlockFiche() {
   } else if (b.pseudo) {
     badges.push('<span class="rmeta-badge">Ancien titre de repas — ✎ permet de le convertir en bloc recette</span>');
   }
+  // 4e série : en-tête harmonisé avec la fiche recette du catalogue —
+  // retour, icône du type touchable pour changer le type, titre en champ
+  // direct, et les actions du bloc (déplacer, supprimer) en icônes dans
+  // la fiche, puisqu'elles ont quitté la ligne du bloc. Le ✎ ne subsiste
+  // que pour les pseudo-blocs (conversion en vrai bloc).
+  const catBtnHtml = b.pseudo
+    ? `<span class="icon">${iconRecette({ categorie: b.categorie })}</span>`
+    : `<button type="button" class="iconbtn cat-icon-btn" title="Type : ${esc(b.categorie || 'Plat')} — toucher pour changer" aria-label="Changer le type du bloc" onclick="toggleBlockCatMenu()">${iconRecette({ categorie: b.categorie })}</button>`;
+  const titleHtml = b.pseudo
+    ? `<span class="vtitle">${esc(b.titre || b.categorie || 'Bloc recette')}</span>`
+    : `<input class="vtitle-input" id="blockTitleInput" value="${esc(b.titre || '')}" aria-label="Titre du bloc" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onblur="saveBlockTitle('${jsStr(bKey)}')">`;
+  const headBtnsHtml = b.pseudo
+    ? `<button class="iconbtn" title="Convertir en bloc recette" aria-label="Convertir en bloc recette" onclick="openBlockHead('${jsStr(bKey)}')">✎</button>`
+    : `<button type="button" class="mini-iconbtn" title="Déplacer le bloc" aria-label="Déplacer le bloc" onclick="openBlockMove('${jsStr(bKey)}')">⇄</button><button class="iconbtn" title="Supprimer le bloc" aria-label="Supprimer le bloc" onclick="askDeleteBlock('${jsStr(bKey)}')">🗑</button>`;
+  const catMenuHtml = (!b.pseudo && blockCatMenuOpen)
+    ? `<div class="catmenu" role="menu" aria-label="Type du bloc">${RECETTE_CATS.map((c) => `<button type="button" class="catmenu-item${c === b.categorie ? ' on' : ''}" onclick="setBlockCategorie('${jsStr(bKey)}','${jsStr(c)}')"><span class="catmenu-ic">${iconRecette({ categorie: c })}</span>${esc(c)}</button>`).join('')}</div>`
+    : '';
   const pers = Number(b.personnes) || 0;
   const persHtml = (!b.pseudo && pers)
     ? `<div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="blockFicheStepPers('${jsStr(bKey)}',-1)">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="blockFicheStepPers('${jsStr(bKey)}',1)">+</button></div>`
     : '<div></div>';
+  const cookBtnHtml = b.pseudo ? '' : `<button class="newbtn cookbtn" onclick="openCookBlock('${jsStr(bKey)}')">🍳 Cuisiner</button>`;
   const itemsHtml = items.length
     ? items.map(blockFicheItemRowHtml_).join('')
     : '<div class="count" style="padding:6px 2px">Aucun ingrédient dans ce bloc pour le moment.</div>';
-  const prepHtml = b.preparation
-    ? `<div class="recette-prep-card"><div class="recette-prep-head"><h3>📝 Préparation</h3></div><div class="recette-prep-body">${renderEtapesHtml(b.preparation)}</div></div>`
-    : '';
+  // Préparation : même carte que la fiche catalogue — éditable en place
+  // (éditeur visuel intégré) pour les vrais blocs ; lecture seule pour
+  // les pseudo-blocs, dont la conversion passe par l'éditeur de partie.
+  const prepText = (b.preparation || '').trim();
+  let prepHtml;
+  if (!b.pseudo && blockPrepEditing) {
+    const draft = blockPrepDraft != null ? blockPrepDraft : (b.preparation || '');
+    prepHtml =
+      `<div class="recette-prep-card">` +
+        `<div class="recette-prep-head"><h3>📝 Préparation</h3></div>` +
+        `<label class="wide fiche-etapes-label">Étapes<textarea id="blockFicheEtapes" rows="8" placeholder="Les étapes de la recette, dans l'ordre…">${esc(draft)}</textarea></label>` +
+        `<div class="fiche-etapes-actions"><button type="button" class="grey" onclick="cancelBlockPrepEdit()">Annuler</button><button type="button" onclick="saveBlockPrep('${jsStr(bKey)}')">Enregistrer</button></div>` +
+      `</div>`;
+  } else if (prepText) {
+    prepHtml =
+      `<div class="recette-prep-card">` +
+        `<div class="recette-prep-head"><h3>📝 Préparation</h3>${b.pseudo ? '' : `<button type="button" class="recette-prep-edit" title="Modifier la préparation" aria-label="Modifier la préparation" onclick="startBlockPrepEdit()">✎</button>`}</div>` +
+        `<div class="recette-prep-body">${renderEtapesHtml(b.preparation)}</div>` +
+      `</div>`;
+  } else if (!b.pseudo) {
+    prepHtml =
+      `<div class="recette-prep-card">` +
+        `<div class="recette-prep-head"><h3>📝 Préparation</h3></div>` +
+        `<button type="button" class="prep-add-btn" onclick="startBlockPrepEdit()">＋ Ajouter les étapes</button>` +
+      `</div>`;
+  } else {
+    prepHtml = '';
+  }
   box.innerHTML =
-    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeBlockFiche()">‹</button><span class="icon">${iconRecette({ categorie: b.categorie })}</span><span class="vtitle">${esc(b.titre || b.categorie || 'Bloc recette')}</span><button class="iconbtn" title="Modifier le bloc" aria-label="Modifier le bloc" onclick="openBlockHead('${jsStr(bKey)}')">✎</button>${b.pseudo ? '' : `<button class="iconbtn" title="Supprimer le bloc" aria-label="Supprimer le bloc" onclick="askDeleteBlock('${jsStr(bKey)}')">🗑</button>`}</div>` +
+    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeBlockFiche()">‹</button>${catBtnHtml}${titleHtml}${headBtnsHtml}</div>` +
+    catMenuHtml +
     `<div class="recette-subbar"><div class="rmeta-list">${badges.join('')}</div></div>` +
-    `<div class="ingtoprow">${persHtml}<button class="newbtn" title="Ajouter un ingrédient au bloc" aria-label="Ajouter un ingrédient au bloc" onclick="openAddEventItemToBlock('${jsStr(bKey)}')">＋</button></div>` +
+    `<div class="ingtoprow">${persHtml}<button class="newbtn" title="Ajouter un ingrédient au bloc" aria-label="Ajouter un ingrédient au bloc" onclick="openAddEventItemToBlock('${jsStr(bKey)}')">＋</button>${cookBtnHtml}</div>` +
     itemsHtml +
     prepHtml;
   box.style.display = '';
+  if (blockPrepEditing && $('blockFicheEtapes')) {
+    initEtapesEditor('blockFicheEtapes');
+    if (blockPrepWasVisual) toggleEtapesEditor('blockFicheEtapes');
+  }
   if (editingItemNameId !== null) {
     const inp = $('itemNameInput'); if (inp) { inp.focus(); inp.select(); }
+  }
+  if (cookState && cookState.blocKey) renderCook();
+}
+
+// ---------- Édition en place de la fiche bloc (4e série) ----------
+function toggleBlockCatMenu() {
+  blockCatMenuOpen = !blockCatMenuOpen;
+  renderBlockFiche();
+}
+async function setBlockCategorie(key, cat) {
+  blockCatMenuOpen = false;
+  const b = resolveBlockKey_(key);
+  if (!b || b.pseudo || !RECETTE_CATS.includes(cat) || b.categorie === cat) { renderBlockFiche(); return; }
+  try {
+    await updateDoc(doc(db, 'eventRecipeBlocks', b.id), { categorie: cat, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventRecipeBlocks/${b.id}`);
+    errorToast('Erreur : type non enregistré.');
+    renderBlockFiche();
+  }
+}
+async function saveBlockTitle(key) {
+  const inp = $('blockTitleInput'); if (!inp) return;
+  const b = resolveBlockKey_(key); if (!b || b.pseudo) return;
+  const v = inp.value.trim().slice(0, 200);
+  if (!v) { inp.value = b.titre || ''; return; }
+  if (v === (b.titre || '')) return;
+  try {
+    await updateDoc(doc(db, 'eventRecipeBlocks', b.id), { titre: v, updatedAt: serverTimestamp() });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventRecipeBlocks/${b.id}`);
+    errorToast('Erreur : titre non enregistré.');
+    renderBlockFiche();
+  }
+}
+function startBlockPrepEdit() {
+  const b = resolveBlockKey_(blockFicheKey); if (!b || b.pseudo) return;
+  blockPrepEditing = true;
+  blockPrepDraft = b.preparation || '';
+  renderBlockFiche();
+  const ta = $('blockFicheEtapes');
+  if (ta) ta.focus();
+}
+function cancelBlockPrepEdit() {
+  blockPrepEditing = false;
+  blockPrepDraft = null;
+  renderBlockFiche();
+}
+async function saveBlockPrep(key) {
+  const b = resolveBlockKey_(key); if (!b || b.pseudo) return;
+  syncEtapesEditor('blockFicheEtapes');
+  const ta = $('blockFicheEtapes');
+  const val = ta ? ta.value.slice(0, 10000) : '';
+  blockPrepEditing = false;
+  blockPrepDraft = null;
+  try {
+    await updateDoc(doc(db, 'eventRecipeBlocks', b.id), { preparation: val, updatedAt: serverTimestamp() });
+    msg('Préparation enregistrée');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `eventRecipeBlocks/${b.id}`);
+    errorToast('Erreur : préparation non enregistrée.');
+    renderBlockFiche();
   }
 }
 
@@ -4225,38 +4569,48 @@ function togglePartCollapse(p) {
 }
 function setCurPart(p) { curPart = p; renderEvents(); }
 function quickFocusPart(p) { openAddEventItem(p); }
-function pickDay(iso) { evShowAllDays = false; curDay = iso; if (isCatMeal()) curMeal = 'Dîner'; render(); }
+function pickDay(iso) { evShowAllDays = false; evCatFilter = ''; curDay = iso; if (isCatMeal()) curMeal = 'Dîner'; render(); }
 function pickMeal(m) { curMeal = m; render(); }
 
 // Filtres d'affichage de la vue événement (3e série) : catégorie hors
 // repas sélectionnée (chips sous les jours, comme avant) et mode « Tous »
 // qui affiche tous les jours avec leurs repas, comme le calendrier.
+// 4e série : la sélection d'un jour et celle d'une catégorie sont
+// EXCLUSIVES — sélectionner l'un désélectionne l'autre (et le mode
+// « Tous » désélectionne la catégorie).
 let evCatFilter = '';
 let evShowAllDays = false;
 
 function pickEvCat(cat) {
   evCatFilter = evCatFilter === cat ? '' : cat;
+  if (evCatFilter) evShowAllDays = false;
   render();
 }
 function pickAllDays() {
+  evCatFilter = '';
   evShowAllDays = true;
   render();
 }
 
-// Libellé de la quantité structurée d'un article d'événement (même
-// composition que les articles de courses : « 500 g », « 2 bouteilles »…).
+// Libellé de la quantité d'un article d'événement : la quantité
+// structurée des courses (« 500 g », « 2 bouteilles »…) quand elle est
+// renseignée ; à défaut, le compte hérité des imports (×N) en simple
+// texte — le stepper +/− a été retiré (4e série), la quantité s'édite
+// via les champs nombre/unité de la fiche article.
 function eventItemQtyLabel_(it) {
   if (!it) return '';
   if (typeof it.qteNombre === 'number' || (it.qteUnite != null && it.qteUnite !== '')) {
     return composeQuantite(it.qteNombre, it.qteUnite || '');
   }
+  if (Number(it.quantite) > 1) return `×${it.quantite}`;
   return '';
 }
 
 function renderEvents() {
-  // Glisser d'un bloc en cours : ne pas reconstruire la liste sous le
-  // doigt ; le rendu est rattrapé à la fin du geste (dragPointerUp_).
-  if (_drag && _drag.active && _drag.kind === 'block') { _eventsRenderDeferred = true; return; }
+  // Geste de glisser d'un bloc en attente ou en cours : ne pas
+  // reconstruire la liste sous le doigt ; le rendu est rattrapé à la fin
+  // du geste (dragPointerUp_).
+  if (_drag && _drag.kind === 'block') { _eventsRenderDeferred = true; return; }
   if (!initialLoaded.events || !initialLoaded.eventItems) {
     $('listEventItems').innerHTML = skeletonHtml(4);
     if ($('printMealBtn')) $('printMealBtn').style.display = 'none';
@@ -4291,7 +4645,7 @@ function renderEvents() {
     ? `<button class="daychip${evShowAllDays ? ' on' : ''}" onclick="pickAllDays()"><span class="daydate">Tous</span><small>les jours</small></button>` +
       days.map((iso) => {
         const cnt = curItems().filter((it) => it.jour === iso && !it.achete).length;
-        return `<button class="daychip${!evShowAllDays && curDay === iso ? ' on' : ''}" data-droptarget="evday" data-jour="${iso}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
+        return `<button class="daychip${!evShowAllDays && !evCatFilter && curDay === iso ? ' on' : ''}" data-droptarget="evday" data-jour="${iso}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
       }).join('')
     : '<div class="sub" style="padding:4px 2px">Sans dates : catégories seulement.</div>';
   // Catégories hors repas (3e série) : remises sous les jours, au niveau
@@ -4336,7 +4690,7 @@ function renderEvents() {
     const nameHtml = editingItemNameId === it.id
       ? `<input class="nameInput" id="itemNameInput" value="${esc(it.name)}" onblur="saveItemName('${jsStr(it.id)}')" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){window.cancelItemName()}">`
       : `<div class="name" title="Toucher pour renommer" style="${it.achete && !selectingEvent ? 'text-decoration:line-through;color:#8a9a8a' : ''}" onclick="editItemName('${jsStr(it.id)}')">${esc(it.name)}</div>${qteLabel ? `<div class="sub">${esc(qteLabel)}</div>` : ''}${q ? `<div class="sub">${esc(slotLabel(it.jour, it.repas || 'À classer'))}</div>` : ''}${it.commentaire ? `<div class="cmt">${esc(it.commentaire)}</div>` : ''}`;
-    return `<div class="item${_newKeys['e' + it.id] ? ' newitem' : ''}">${left}${thumb}<div class="grow">${nameHtml}</div><span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('${jsStr(it.id)}',${it.quantite - 1})">−</button><span class="n">${it.quantite}</span><button aria-label="Augmenter" onclick="setEventQty('${jsStr(it.id)}',${it.quantite + 1})">+</button></span><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
+    return `<div class="item${_newKeys['e' + it.id] ? ' newitem' : ''}">${left}${thumb}<div class="grow">${nameHtml}</div><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
   }
 
   // Retour de test : tous les repas du jour sélectionné sont affichés en
@@ -4347,7 +4701,12 @@ function renderEvents() {
   function evSlotSectionHtml(jour, repas, forceOpen) {
     const sItems = slotItemsOf_(jour, repas);
     const blocks = blocksForSlot(jour, repas);
-    if (!sItems.length && !blocks.length) return '';
+    // 4e série (régression corrigée) : une section de CATÉGORIE (sans
+    // jour) s'affiche même vide — sinon, une fois la catégorie vidée, il
+    // n'existait plus aucun moyen d'y ajouter un article (la section
+    // entière disparaissait, bouton « ＋ Article libre » compris). Les
+    // repas d'un jour, eux, restent masqués quand ils sont vides.
+    if (!sItems.length && !blocks.length && jour) return '';
     const key = evMealKey_(jour, repas);
     const open = forceOpen === true || _evMealOpen[key] === true;
     const names = blocks.map((b) => b.titre || b.categorie).filter(Boolean);
@@ -4364,26 +4723,20 @@ function renderEvents() {
       blocks.forEach((b) => {
         const bItems = blockItems_(b, sItems);
         bItems.forEach((it) => claimed.add(it.id));
-        const cKey = blockCollapseKey_(b);
-        const collapsed = !!_collapsedParts[cKey];
         const bKey = blockKey_(b);
-        out += `<div class="blockcard"><div class="blockhead" onpointerdown="dragPointerDown(event,'block','${jsStr(bKey)}')">` +
-          `<button type="button" class="part-toggle-btn" title="${collapsed ? 'Déplier' : 'Replier'}" aria-label="${collapsed ? 'Déplier' : 'Replier'} le bloc" aria-expanded="${!collapsed}" onclick="event.stopPropagation();toggleBlockCollapse('${jsStr(cKey)}')">${collapsed ? '▸' : '▾'}</button>` +
-          `<span class="pn block-open" title="Ouvrir la fiche de la recette" onclick="openBlockFiche('${jsStr(bKey)}')">${iconRecette({ categorie: b.categorie })} ${esc(b.categorie)}</span>` +
-          `<span class="pt block-open${b.titre ? '' : ' empty'}" title="Ouvrir la fiche de la recette" onclick="openBlockFiche('${jsStr(bKey)}')">${b.titre ? esc(b.titre) : '— sans titre'}</span>` +
+        // 4e série : la ligne du bloc ne porte PLUS aucun bouton (ni
+        // déplier, ni ＋, ni ✎/⇄/🗑) — comme une ligne de placement du
+        // calendrier, le toucher ouvre la fiche du bloc, où vivent toutes
+        // les actions ; l'appui long continue de la saisir pour la
+        // déplacer. Les ingrédients du bloc ne s'affichent donc plus dans
+        // la section : ils sont dans la fiche (cochables, comme avant).
+        out += `<div class="blockcard"><div class="blockhead" data-dragkey="block:${esc(bKey)}" title="Ouvrir la fiche de la recette" onclick="openBlockFiche('${jsStr(bKey)}')" onpointerdown="dragPointerDown(event,'block','${jsStr(bKey)}')">` +
+          `<span class="pn">${iconRecette({ categorie: b.categorie })} ${esc(b.categorie)}</span>` +
+          `<span class="pt${b.titre ? '' : ' empty'}">${b.titre ? esc(b.titre) : '— sans titre'}</span>` +
           (b.personnes ? `<span class="part-cnt">👥 ${b.personnes}</span>` : '') +
           (bItems.length ? `<span class="part-cnt">${bItems.length}</span>` : '') +
-          (b.pseudo ? '<span class="part-cnt" title="Ancien titre de repas : touche ✎ pour le convertir en bloc">titre</span>' : '') +
-          `<button type="button" class="part-add-btn" title="Ajouter un article dans ce bloc" aria-label="Ajouter un article dans ce bloc" onclick="event.stopPropagation();openAddEventItemToBlock('${jsStr(bKey)}')">＋</button>` +
-          `<button type="button" class="editbtn" title="Modifier le bloc" aria-label="Modifier le bloc" onclick="event.stopPropagation();openBlockHead('${jsStr(bKey)}')">✎</button>` +
-          `<button type="button" class="editbtn" title="Déplacer le bloc" aria-label="Déplacer le bloc" onclick="event.stopPropagation();openBlockMove('${jsStr(bKey)}')">⇄</button>` +
-          `<button type="button" class="delbtn" title="Supprimer le bloc et ses articles" aria-label="Supprimer le bloc" onclick="event.stopPropagation();askDeleteBlock('${jsStr(bKey)}')">🗑</button>` +
-          `</div>` +
-          // 3e série : déplié, le bloc ne montre que ses ingrédients
-          // (c'est pour faire les courses) — la préparation vit dans la
-          // fiche du bloc, ouverte en touchant la ligne de la recette.
-          (collapsed ? '' : bItems.map(eventItemRowHtml).join('')) +
-        `</div>`;
+          (b.pseudo ? '<span class="part-cnt" title="Ancien titre de repas : la fiche permet de le convertir en bloc">titre</span>' : '') +
+          `</div></div>`;
       });
       const free = sItems.filter((it) => !claimed.has(it.id));
       DATA.themes.forEach((rayon) => {
@@ -6557,6 +6910,7 @@ document.addEventListener('visibilitychange', () => {
 
 const OVERLAY_CLOSERS = {
   cookOverlay: closeCook,
+  planAddOverlay: closePlanAdd,
   confirmOverlay: closeConfirm,
   ingEditOverlay: closeIngEdit,
   recapPickOverlay: closeRecapPick,
@@ -6725,9 +7079,13 @@ Object.assign(window, {
   pickBlockMoveDay, toggleEvMeal, openEvAddRecette, closeEvAddRecette, chooseEvAddMeal,
   openFindItemTo, evAddFreeItem,
   toggleRecetteCatMenu, setRecetteCategorie, saveRecetteTitle,
-  ficheEditField, ficheFieldDone, saveRecetteJour, saveRecetteOccasion,
+  ficheEditField, saveRecetteOccasion,
   startFicheEtapesEdit, cancelFicheEtapes, saveFicheEtapes,
+  openPlanAddFromFiche, closePlanAdd, choosePlanAddMeal,
   openBlockFiche, closeBlockFiche, blockFicheStepPers,
+  toggleBlockCatMenu, setBlockCategorie, saveBlockTitle,
+  startBlockPrepEdit, cancelBlockPrepEdit, saveBlockPrep,
+  openCookBlock,
   pickEvCat, pickAllDays,
 });
 

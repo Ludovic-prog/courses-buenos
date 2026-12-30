@@ -236,6 +236,14 @@
   <div id="planMoveList" class="plan-type-list"></div>
   <button class="grey" onclick="closePlanMove()">Annuler</button>
 </div></div>
+<div class="overlay center" id="planAddOverlay" style="z-index:62" onclick="if(event.target===this)closePlanAdd()"><div class="sheet">
+  <h2 id="planAddTitle">Ajouter au semainier</h2>
+  <div class="flabel" style="padding-left:0">Date</div>
+  <input type="date" id="planAddDate" aria-label="Date de l’occurrence">
+  <div class="sub" style="margin-top:10px">Choisis le repas : l’occurrence est créée dans le semainier (le repas est créé au besoin).</div>
+  <div id="planAddTypes" class="plan-type-list"></div>
+  <button class="grey" onclick="closePlanAdd()">Annuler</button>
+</div></div>
 <div class="overlay center" id="blockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockEditor()"><div class="sheet">
   <h2 id="blockEditorTitle">Bloc recette</h2>
   <div class="flabel" style="padding-left:0">Titre du bloc</div>
