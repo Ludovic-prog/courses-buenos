@@ -65,6 +65,7 @@
   <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="chips" id="chipsEvents"></div><div id="eventSummary" class="eventsummary-inline" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div><button type="button" id="toggleFiltersEvents" class="ev-filter-btn" onclick="foldFilters()">Filtres ▾</button><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
   <div id="eventTop">
     <div class="chips" id="chipsDays" style="padding-top:4px"></div>
+    <div class="chips" id="chipsEvCats" style="padding-top:2px"></div>
   </div>
 </div>
 </div>
@@ -185,6 +186,10 @@
   <h2 id="editItemTitle">Modifier l'article</h2>
   <div class="flabel" style="padding-left:0">Nom</div>
   <input id="editItemName">
+  <div class="flabel" style="padding-left:0">Quantité (nombre)</div>
+  <input id="editItemQteNombre" type="text" inputmode="decimal" placeholder="Ex. 500, 1, 1,5…">
+  <div class="flabel" style="padding-left:0">Unité</div>
+  <select id="editItemQteUnite"></select>
   <div class="flabel" style="padding-left:0">Rayon</div>
   <select id="editItemRayon"></select>
   <div class="flabel" style="padding-left:0">Repas ou catégorie</div>
@@ -360,6 +365,8 @@
     <label class="wide" style="font-size:13px;color:#5a6b5a">Article *<input id="aeName" placeholder="Ex. Tomates cerises" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
     <label style="font-size:13px;color:#5a6b5a">Quantité<input id="aeQty" type="number" min="1" max="999" value="1" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
     <label style="font-size:13px;color:#5a6b5a">Rayon<select id="aeRayon" style="margin-top:4px"></select></label>
+    <label style="font-size:13px;color:#5a6b5a">Quantité (nombre)<input id="aeQteNombre" type="text" inputmode="decimal" placeholder="Ex. 500, 1, 1,5…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Unité<select id="aeQteUnite" style="margin-top:4px"></select></label>
     <label class="wide" style="font-size:13px;color:#5a6b5a">Commentaire<input id="aeComment" placeholder="Précision, taille, quantité…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
   </div>
   <button type="button" onclick="saveAddEventItem()">Ajouter</button>
