@@ -1217,6 +1217,7 @@ async function toggleRecette(id, v) {
 }
 
 async function addRecette() {
+  syncEtapesEditor('nrEtapes');
   const name = $('nrNom').value.trim();
   if (!name) { msg('Nom de la recette manquant'); $('nrNom').focus(); return; }
   const payload = {
@@ -1318,7 +1319,7 @@ function editRecette(id, focusFieldId) {
     `<label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="eJour" type="date" value="${esc(r.jour || '')}" style="margin-top:4px"></label>` +
     field('eOccasion', 'Occasion', r.occasion) +
     `<label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="eEtapes" rows="6" style="margin-top:4px">${esc(r.etapes || '')}</textarea></label>` +
-    `<div class="wide etapes-tools"><div class="etapes-hint">Mise en forme possible : &lt;h4&gt;Titre&lt;/h4&gt;, &lt;strong&gt;gras&lt;/strong&gt;, &lt;em&gt;italique&lt;/em&gt;, listes &lt;ul&gt;&lt;li&gt;…&lt;/li&gt;&lt;/ul&gt;. Sans balises, chaque paragraphe — ou chaque ligne si le texte n'en forme qu'un — devient une étape numérotée.</div><div class="etapes-preview-label">Aperçu</div><div class="recette-prep-body etapes-preview" id="eEtapesPreview"></div></div>` +
+    `<div class="wide etapes-tools"><div class="etapes-hint">Chaque ligne ou paragraphe devient une étape numérotée ; un titre &lt;h4&gt;…&lt;/h4&gt; ouvre une section (non numérotée). Mise en forme : &lt;strong&gt;gras&lt;/strong&gt;, &lt;em&gt;italique&lt;/em&gt;, listes &lt;ul&gt;&lt;li&gt;…&lt;/li&gt;&lt;/ul&gt; — ou utilisez le bouton « Éditeur visuel » pour écrire sans balises.</div><div class="etapes-preview-label">Aperçu</div><div class="recette-prep-body etapes-preview" id="eEtapesPreview"></div></div>` +
     checkField('eAcheter', 'À acheter', r.aAcheter === true);
   const delWrap = $('editDeleteWrap');
   if (delWrap) delWrap.style.display = 'none';
@@ -1332,6 +1333,7 @@ function editRecette(id, focusFieldId) {
     etaEl.addEventListener('input', updPreview);
     updPreview();
   }
+  initEtapesEditor('eEtapes');
   if (focusFieldId) {
     setTimeout(() => {
       const target = $(focusFieldId);
@@ -1373,6 +1375,7 @@ async function saveEdit() {
       errorToast('Erreur : modification non enregistrée.');
     }
   } else if (editingRecetteId) {
+    syncEtapesEditor('eEtapes');
     const recette = $('eNom').value.trim();
     if (!recette) { msg('Nom de la recette manquant'); return; }
     const id = editingRecetteId;
@@ -1659,43 +1662,70 @@ function stripTags_(html) {
 // - Avec balises HTML : assainies, puis un élément de bloc (titre, paragraphe, liste) par étape.
 // - Texte brut : un paragraphe (ligne vide) par étape ; si le texte n'a qu'un bloc,
 //   une ligne par étape ; une suite de lignes « - … » devient une liste.
-function etapesStepsList(text) {
+// Découpe un déroulement en blocs : titres de section (title: true, jamais
+// numérotés) et étapes. Retours de test du 2026-12-30 pris en compte :
+// - les espaces autour des balises en ligne sont PRÉSERVÉS (aucun trim des
+//   nœuds texte, seuls les bords du bloc final sont rognés) ;
+// - un <h3>/<h4> est un titre de section, pas une étape ;
+// - le texte libre hors balises de bloc est découpé PAR LIGNE (une ligne =
+//   une étape), au lieu d'être regroupé en un seul bloc.
+// - Texte brut : une ligne = une étape (lignes vides = simples séparateurs) ;
+//   une suite de lignes « - … » devient une étape-liste.
+function etapesBlocks(text) {
   const t = String(text || '').trim();
   if (!t) return [];
   if (/<\/?[a-z][^>]*>/i.test(t)) {
     const tmp = document.createElement('div');
     tmp.innerHTML = sanitizeEtapesHtml(t);
-    const steps = [];
-    let buf = '';
-    const flush = () => { if (buf.trim()) { steps.push(buf); buf = ''; } };
+    const blocks = [];
+    let line = '';
+    const flushLine = () => {
+      const s = line.trim();
+      if (s) blocks.push({ title: false, html: s });
+      line = '';
+    };
+    const pushText = (txt) => {
+      String(txt).split('\n').forEach((part, i) => {
+        if (i > 0) flushLine();
+        if (part) line += esc(part);
+      });
+    };
     tmp.childNodes.forEach((ch) => {
-      if (ch.nodeType === 1 && ['H3', 'H4', 'P', 'UL', 'OL'].includes(ch.tagName)) {
-        flush();
-        steps.push(ch.outerHTML);
-      } else if (ch.nodeType === 1) {
-        buf += ch.outerHTML;
-      } else if (ch.nodeType === 3 && ch.textContent.trim()) {
-        buf += esc(ch.textContent.trim());
+      if (ch.nodeType === 3) { pushText(ch.textContent); return; }
+      if (ch.nodeType !== 1) return;
+      const tag = ch.tagName;
+      if (tag === 'H3' || tag === 'H4') {
+        flushLine();
+        blocks.push({ title: true, html: ch.outerHTML });
+      } else if (tag === 'P' || tag === 'UL' || tag === 'OL') {
+        flushLine();
+        blocks.push({ title: false, html: ch.outerHTML });
+      } else if (tag === 'BR') {
+        flushLine();
+      } else {
+        line += ch.outerHTML;
       }
     });
-    flush();
-    return steps.length ? steps : [tmp.innerHTML];
+    flushLine();
+    return blocks.length ? blocks : [{ title: false, html: tmp.innerHTML }];
   }
-  let blocks = t.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
-  if (blocks.length <= 1) {
-    const linesAll = t.split('\n').map((b) => b.trim()).filter(Boolean);
-    if (linesAll.length > 1 && linesAll.every((l) => /^[-•]\s+/.test(l))) {
-      return [`<ul>${linesAll.map((l) => `<li>${esc(l.replace(/^[-•]\s+/, ''))}</li>`).join('')}</ul>`];
-    }
-    blocks = linesAll;
+  // Texte brut : une ligne = une étape (les lignes vides ne sont que des
+  // séparateurs) ; une suite de lignes « - … » devient une étape-liste.
+  const lines = t.split('\n').map((l) => l.trim()).filter(Boolean);
+  const out = [];
+  let listBuf = [];
+  const flushList = () => {
+    if (!listBuf.length) return;
+    if (listBuf.length === 1) out.push({ title: false, html: esc(listBuf[0]) });
+    else out.push({ title: false, html: `<ul>${listBuf.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` });
+    listBuf = [];
+  };
+  for (const l of lines) {
+    if (/^[-•]\s+/.test(l)) listBuf.push(l.replace(/^[-•]\s+/, ''));
+    else { flushList(); out.push({ title: false, html: esc(l) }); }
   }
-  return blocks.map((b) => {
-    const lines = b.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length > 1 && lines.every((l) => /^[-•]\s+/.test(l))) {
-      return `<ul>${lines.map((l) => `<li>${esc(l.replace(/^[-•]\s+/, ''))}</li>`).join('')}</ul>`;
-    }
-    return lines.map((l) => esc(l)).join('<br>');
-  });
+  flushList();
+  return out;
 }
 
 // ---------- #110 : mode cuisine (plein écran, écran allumé, suivi au toucher) ----------
@@ -1792,13 +1822,18 @@ function renderCook() {
       return `<button type="button" class="cook-ing${done ? ' done' : ''}" onclick="toggleCookIng('${jsStr(ing.id)}')"><span class="cook-check">${done ? '✓' : ''}</span><span class="cook-ing-name">${esc(ing.name)}</span><span class="cook-ing-qty">${fmtQty(q)}${unitStr}</span></button>`;
     }).join('')
     : '<div class="cook-empty">Aucun ingrédient.</div>';
-  const steps = etapesStepsList(r.etapes);
-  const firstOpen = steps.findIndex((_, i) => !cookState.steps[i]);
-  const stepsHtml = steps.length
-    ? steps.map((s, i) => {
-      const done = !!cookState.steps[i];
-      const cls = `cook-step${done ? ' done' : ''}${i === firstOpen ? ' current' : ''}`;
-      return `<div class="${cls}" onclick="toggleCookStep(${i})"><span class="cook-step-num">${done ? '✓' : i + 1}</span><div class="cook-step-body">${s}</div></div>`;
+  const blocks = etapesBlocks(r.etapes);
+  const stepTotal = blocks.filter((b) => !b.title).length;
+  let firstOpenStep = -1;
+  { let k = -1; for (const b of blocks) { if (b.title) continue; k += 1; if (!cookState.steps[k]) { firstOpenStep = k; break; } } }
+  let stepIdx = -1;
+  const stepsHtml = stepTotal
+    ? blocks.map((b) => {
+      if (b.title) return `<div class="cook-section">${b.html}</div>`;
+      stepIdx += 1;
+      const done = !!cookState.steps[stepIdx];
+      const cls = `cook-step${done ? ' done' : ''}${stepIdx === firstOpenStep ? ' current' : ''}`;
+      return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${b.html}</div></div>`;
     }).join('')
     : '<div class="cook-empty">Aucune étape — ajoutez le déroulement depuis la fiche recette.</div>';
   box.innerHTML =
@@ -1806,12 +1841,131 @@ function renderCook() {
     `<h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div>`;
 }
 
-// Rendu du déroulement pour la fiche recette : étapes numérotées dès qu'il y en a plusieurs.
+// Rendu du déroulement pour la fiche recette : les titres de section sont
+// affichés tels quels (non numérotés), les étapes sont numérotées dès qu'il
+// y en a plusieurs.
 function renderEtapesHtml(text) {
-  const steps = etapesStepsList(text);
-  if (!steps.length) return '';
-  if (steps.length === 1) return `<div class="prep-plain">${steps[0]}</div>`;
-  return `<div class="prep-steps">${steps.map((s, i) => `<div class="prep-step"><span class="prep-step-num">${i + 1}</span><div class="prep-step-body">${s}</div></div>`).join('')}</div>`;
+  const blocks = etapesBlocks(text);
+  if (!blocks.length) return '';
+  const nbSteps = blocks.filter((b) => !b.title).length;
+  let n = 0;
+  return `<div class="prep-flow">${blocks.map((b) => {
+    if (b.title) return `<div class="prep-section">${b.html}</div>`;
+    n += 1;
+    if (nbSteps <= 1) return `<div class="prep-plain">${b.html}</div>`;
+    return `<div class="prep-step"><span class="prep-step-num">${n}</span><div class="prep-step-body">${b.html}</div></div>`;
+  }).join('')}</div>`;
+}
+
+// ---------- #111 : éditeur visuel (WYSIWYG) du déroulement ----------
+// Bascule entre le textarea (source lue à l'enregistrement) et un éditeur
+// contenteditable muni d'une barre d'outils (Section, Gras, Italique, Liste).
+// Rien n'est converti tant que le mode visuel n'est pas activé ; à la
+// désactivation et avant chaque enregistrement, le HTML de l'éditeur est
+// recopié dans le textarea. Dans l'éditeur, « Entrée » crée un nouveau
+// paragraphe, donc une nouvelle étape ; « Section » crée un titre <h4>.
+const etapesEditors_ = {}; // textareaId -> { ta, rich, toolbar, btn, active }
+
+function etapesTextToRich_(text) {
+  const t = String(text || '').trim();
+  if (!t) return '<p><br></p>';
+  // Passe par etapesBlocks pour les deux cas (texte et HTML) : chaque étape
+  // devient un vrai paragraphe de l'éditeur, chaque titre reste un <h4>.
+  return etapesBlocks(t).map((b) => {
+    if (b.title) return b.html;
+    if (/^<(ul|ol|p)[ >]/i.test(b.html)) return b.html;
+    return `<p>${b.html}</p>`;
+  }).join('');
+}
+
+function etapesRichToStored_(rich) {
+  const parts = [];
+  let buf = '';
+  const flush = () => { const s = buf.trim(); if (s) parts.push(`<p>${s}</p>`); buf = ''; };
+  rich.childNodes.forEach((ch) => {
+    if (ch.nodeType === 3) {
+      String(ch.textContent).split('\n').forEach((part, i) => {
+        if (i > 0) flush();
+        if (part) buf += esc(part);
+      });
+      return;
+    }
+    if (ch.nodeType !== 1) return;
+    if (['H3', 'H4', 'P', 'UL', 'OL', 'DIV'].includes(ch.tagName)) { flush(); parts.push(ch.outerHTML); }
+    else if (ch.tagName === 'BR') { flush(); }
+    else { buf += ch.outerHTML; }
+  });
+  flush();
+  return parts.join('\n').slice(0, 10000);
+}
+
+function initEtapesEditor(textareaId) {
+  const ta = $(textareaId);
+  if (!ta || ta.dataset.wysiwygInit) return;
+  ta.dataset.wysiwygInit = '1';
+  const anchor = ta.closest('label') || ta;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'etapes-toggle';
+  btn.textContent = '✏️ Éditeur visuel';
+  btn.addEventListener('click', () => toggleEtapesEditor(textareaId));
+  const toolbar = document.createElement('div');
+  toolbar.className = 'etapes-toolbar';
+  toolbar.style.display = 'none';
+  toolbar.innerHTML =
+    '<button type="button" data-cmd="h4">Section</button>' +
+    '<button type="button" data-cmd="bold"><strong>Gras</strong></button>' +
+    '<button type="button" data-cmd="italic"><em>Italique</em></button>' +
+    '<button type="button" data-cmd="list">Liste</button>' +
+    '<span class="etapes-toolbar-hint">Entrée = nouvelle étape</span>';
+  toolbar.querySelectorAll('button').forEach((b) => {
+    b.addEventListener('mousedown', (ev) => { ev.preventDefault(); etapesCmd(textareaId, b.dataset.cmd); });
+  });
+  const rich = document.createElement('div');
+  rich.className = 'etapes-rich recette-prep-body';
+  rich.contentEditable = 'true';
+  rich.style.display = 'none';
+  anchor.insertAdjacentElement('afterend', rich);
+  anchor.insertAdjacentElement('afterend', toolbar);
+  anchor.insertAdjacentElement('afterend', btn);
+  etapesEditors_[textareaId] = { ta, rich, toolbar, btn, active: false };
+}
+
+function toggleEtapesEditor(textareaId) {
+  const ed = etapesEditors_[textareaId];
+  if (!ed) return;
+  if (!ed.active) {
+    ed.rich.innerHTML = etapesTextToRich_(ed.ta.value);
+    ed.ta.style.display = 'none';
+    ed.toolbar.style.display = '';
+    ed.rich.style.display = '';
+    ed.btn.textContent = '⌨️ Mode texte (balises)';
+    ed.active = true;
+    ed.rich.focus();
+  } else {
+    syncEtapesEditor(textareaId);
+    ed.ta.style.display = '';
+    ed.toolbar.style.display = 'none';
+    ed.rich.style.display = 'none';
+    ed.btn.textContent = '✏️ Éditeur visuel';
+    ed.active = false;
+    ed.ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+function syncEtapesEditor(textareaId) {
+  const ed = etapesEditors_[textareaId];
+  if (ed && ed.active) ed.ta.value = etapesRichToStored_(ed.rich);
+}
+
+function etapesCmd(textareaId, cmd) {
+  const ed = etapesEditors_[textareaId];
+  if (!ed || !ed.active) return;
+  ed.rich.focus();
+  if (cmd === 'h4') document.execCommand('formatBlock', false, 'H4');
+  else if (cmd === 'bold') document.execCommand('bold', false, null);
+  else if (cmd === 'italic') document.execCommand('italic', false, null);
+  else if (cmd === 'list') document.execCommand('insertUnorderedList', false, null);
 }
 
 function renderRecetteDetail() {
@@ -4780,6 +4934,7 @@ Object.assign(window, {
 
 applyFiltersUi();
 updateFabVisibility();
+initEtapesEditor('nrEtapes');
 
 // Bootstrap auth state listener
 if (!normalizeLocalhostForAuth()) {

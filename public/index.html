@@ -446,7 +446,7 @@
     <label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="nrJour" type="date" style="margin-top:4px"></label>
     <label style="font-size:13px;color:#5a6b5a">Occasion<input id="nrOccasion" placeholder="Ex. Dimanche midi" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addRecette()}"></label>
     <label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="nrEtapes" rows="4" placeholder="Étapes de préparation…" style="margin-top:4px"></textarea></label>
-    <div class="wide etapes-hint">Mise en forme possible : &lt;h4&gt;Titre&lt;/h4&gt;, &lt;strong&gt;gras&lt;/strong&gt;, &lt;em&gt;italique&lt;/em&gt;, listes &lt;ul&gt;&lt;li&gt;…&lt;/li&gt;&lt;/ul&gt;. Sans balises, chaque paragraphe — ou chaque ligne si le texte n'en forme qu'un — devient une étape numérotée.</div>
+    <div class="wide etapes-hint">Chaque ligne ou paragraphe devient une étape numérotée ; un titre &lt;h4&gt;…&lt;/h4&gt; ouvre une section (non numérotée). Mise en forme : &lt;strong&gt;gras&lt;/strong&gt;, &lt;em&gt;italique&lt;/em&gt;, listes &lt;ul&gt;&lt;li&gt;…&lt;/li&gt;&lt;/ul&gt; — ou utilisez le bouton « Éditeur visuel » pour écrire sans balises.</div>
     <label class="wide" style="display:flex;align-items:center;gap:8px;font-size:15px;color:#1c2b1c;padding-top:4px"><input type="checkbox" id="nrAcheter" style="width:22px;height:22px"> À acheter (ajouter au récap)</label>
   </div>
   <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button>
