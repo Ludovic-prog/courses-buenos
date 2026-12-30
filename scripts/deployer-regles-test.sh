@@ -69,7 +69,7 @@ fi
 
 echo "== Vérification =="
 curl -s -H "Authorization: Bearer $TOKEN" -H "X-Goog-User-Project: $PROJECT" "$API/releases/cloud.firestore/$DB" > /tmp/get-resp.json
-python3 - "$RULESET" << 'PYEOF'
+python3 - "$RULESET" "$DB" << 'PYEOF'
 import json, sys
 attendu = sys.argv[1]
 try:
@@ -78,7 +78,7 @@ except Exception:
     d = {}
 print(json.dumps(d, indent=2)[:600])
 if d.get('rulesetName') == attendu:
-    print("SUCCÈS : la base de test applique bien les règles du dépôt.")
+    print(f"SUCCÈS : la base {sys.argv[2]} applique bien les règles du dépôt.")
 else:
     print("ÉCHEC : la release ne pointe pas sur le ruleset créé — envoie une capture de cette sortie à Lia.")
 PYEOF
