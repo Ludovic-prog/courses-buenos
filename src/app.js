@@ -3360,7 +3360,7 @@ function backToRecapFromPane() { recetteReturnTo = 'list'; _recapHistPushed = fa
 let curEventId = null, selectingCourses = false, courseSel = {}, lastCourseIds = [];
 let selectingEvent = false, eventSel = {}, editingItemId = null, editingItemNameId = null;
 let curDay = '', curMeal = 'À classer', curPart = 'Plat', editingPart = null, editItemPart = 'Plat';
-let _recapOpen = {}, _swapFrom = null, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null;
+let _recapOpen = {}, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null;
 let _findOpen = {}, _findPending = {}, _collapsedParts = {}, _addEventItemPart = '', _lastEventRayon = '';
 let dupTargetId = null, _evMenuDocBound = false;
 
@@ -3419,7 +3419,12 @@ function blockItems_(block, slotItems) {
   return slotItems.filter((it) => it.blocId === block.id);
 }
 function blockCollapseKey_(block) {
-  return `${curEventId || ''}|blk|${block.pseudo ? 'mt' : 'b'}|${block.id}`;
+  // Les pseudo-blocs partagent leur « id » (mt:<partie>) entre créneaux : la
+  // clé d'état embarque jour + repas pour ne pas les confondre quand
+  // plusieurs repas d'un jour sont affichés ensemble.
+  return block.pseudo
+    ? `${curEventId || ''}|blk|mt|${block.jour || ''}|${block.repas}|${block.partie}`
+    : `${curEventId || ''}|blk|b|${block.id}`;
 }
 function toggleBlockCollapse(key) {
   _collapsedParts[key] = !_collapsedParts[key];
@@ -3428,19 +3433,92 @@ function toggleBlockCollapse(key) {
 function slotItems_() {
   return curItems().filter((it) => it.repas === curMeal && (isCatMeal() || it.jour === curDay));
 }
-function resolveBlockKey_(key) {
-  if (String(key).startsWith('mt:')) {
-    const partie = String(key).slice(3);
-    return blocksForSlot(isCatMeal() ? '' : curDay, curMeal).find((b) => b.pseudo && b.partie === partie) || null;
+function slotItemsOf_(jour, repas) {
+  if (jour) return curItems().filter((it) => it.repas === repas && it.jour === jour);
+  // Créneau sans jour : pour un type de repas, seuls les articles sans jour
+  // (héritage des anciennes catégories) ; pour une catégorie, tous les siens.
+  if (MEAL_TYPES.includes(repas)) return curItems().filter((it) => it.repas === repas && !(it.jour || ''));
+  return curItems().filter((it) => it.repas === repas);
+}
+
+// Sections de repas de la page événement : ouvertes/fermées par créneau
+// (fermées par défaut, noms des recettes visibles quand c'est fermé).
+let _evMealOpen = {};
+function evMealKey_(jour, repas) { return `${curEventId || ''}|evm|${jour || ''}|${repas}`; }
+function toggleEvMeal(key) {
+  _evMealOpen[key] = _evMealOpen[key] !== true;
+  renderEvents();
+}
+function openFindItemTo(jour, repas) {
+  if (jour) curDay = jour;
+  curMeal = repas;
+  openFindItem();
+}
+function evAddFreeItem(jour, repas) {
+  if (jour) curDay = jour;
+  curMeal = repas;
+  openAddEventItem(jour ? 'Plat' : '');
+}
+
+// --- ＋ de la ligne de date : ajouter une recette en choisissant le repas
+// concerné (créé au besoin), puis l'éditeur de bloc s'ouvre sur ce repas. ---
+function openEvAddRecette() {
+  const ev = curEvent(); if (!ev) return;
+  const days = eventDays(ev);
+  $('evAddRecetteTitle').textContent = days.length
+    ? `Ajouter une recette — ${fmtDay(curDay).j} ${fmtDay(curDay).s}`
+    : 'Ajouter une recette';
+  let html = '';
+  if (days.length) {
+    MEAL_TYPES.forEach((m) => {
+      const cnt = blocksForSlot(curDay, m).length;
+      html += `<button type="button" class="plan-type-btn" onclick="chooseEvAddMeal('${jsStr(curDay)}','${jsStr(m)}')">${MEAL_ICONS[m] || ''} ${esc(m)}${cnt ? ` (${cnt})` : ''}</button>`;
+    });
+    html += '<div class="rayonhead">Sans jour (catégories)</div>';
   }
-  return DATA.eventBlocks.find((b) => b.id === key) || null;
+  EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => {
+    const cnt = blocksForSlot('', c).length;
+    html += `<button type="button" class="plan-type-btn" onclick="chooseEvAddMeal('','${jsStr(c)}')">${MEAL_ICONS[c] || '📦'} ${esc(c)}${cnt ? ` (${cnt})` : ''}</button>`;
+  });
+  if (!days.length) {
+    EVENT_CATS.filter((c) => MEAL_TYPES.includes(c)).forEach((c) => {
+      const cnt = blocksForSlot('', c).length;
+      html += `<button type="button" class="plan-type-btn" onclick="chooseEvAddMeal('','${jsStr(c)}')">${MEAL_ICONS[c] || '📦'} ${esc(c)}${cnt ? ` (${cnt})` : ''}</button>`;
+    });
+  }
+  $('evAddRecetteList').innerHTML = html || '<div class="sub">Aucun repas disponible.</div>';
+  $('evAddRecetteOverlay').style.display = 'flex';
+}
+function closeEvAddRecette() { $('evAddRecetteOverlay').style.display = 'none'; }
+function chooseEvAddMeal(jour, repas) {
+  closeEvAddRecette();
+  if (jour) curDay = jour;
+  curMeal = repas;
+  openNewBlock();
+}
+function blockKey_(b) {
+  return b.pseudo ? `mt:${b.jour || ''}|${b.repas}|${b.partie}` : b.id;
+}
+function resolveBlockKey_(key) {
+  const k = String(key);
+  if (k.startsWith('mt:')) {
+    const parts = k.slice(3).split('|');
+    const partie = parts.pop();
+    const repas = parts.pop();
+    const jour = parts.join('|');
+    return blocksForSlot(jour, repas).find((b) => b.pseudo && b.partie === partie) || null;
+  }
+  return DATA.eventBlocks.find((b) => b.id === k) || null;
 }
 
 let _addEventItemBlocId = '';
 function openAddEventItemToBlock(key) {
   if (String(key).startsWith('mt:')) {
+    const b = resolveBlockKey_(key); if (!b) return;
+    curDay = b.jour || curDay;
+    curMeal = b.repas;
     _addEventItemBlocId = '';
-    openAddEventItem(String(key).slice(3));
+    openAddEventItem(b.partie);
     return;
   }
   _addEventItemBlocId = key;
@@ -3451,7 +3529,15 @@ function openAddEventItemToBlock(key) {
 }
 
 function openBlockHead(key) {
-  if (String(key).startsWith('mt:')) { openPart(String(key).slice(3)); return; }
+  const b = resolveBlockKey_(key); if (!b) return;
+  if (b.pseudo) {
+    // L'ancien éditeur de titre travaille sur le créneau courant : on
+    // l'ancre sur le créneau du pseudo-bloc touché.
+    curDay = b.jour || curDay;
+    curMeal = b.repas;
+    openPart(b.partie);
+    return;
+  }
   openBlockEditor(key);
 }
 
@@ -3613,6 +3699,7 @@ async function saveBlockEditor() {
       });
     }
     await batch.commit();
+    _evMealOpen[evMealKey_(jour, repas)] = true; // montrer le bloc créé/modifié
     msg(added ? `Bloc enregistré · ${added} ingrédient(s) importé(s)` : 'Bloc enregistré');
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'eventRecipeBlocks');
@@ -3661,24 +3748,53 @@ async function convertPartToBlock() {
 }
 
 // --- Déplacement d'un bloc (inter-repas / inter-jours) ---
+// Pop-up en deux temps (retour de test) : d'abord le jour, puis le repas
+// de ce jour — le repas d'origine y est présélectionné (mis en avant).
 let moveBlockKey = null;
+let moveBlockDay; // undefined = choix du jour ; sinon ISO du jour choisi
 function openBlockMove(key) {
   moveBlockKey = key;
+  moveBlockDay = undefined;
   const b = resolveBlockKey_(key); if (!b) return;
   $('moveBlockTitle').textContent = `Déplacer « ${b.titre || b.categorie} » vers…`;
-  let html = '';
-  eventDays(curEvent()).forEach((iso) => MEAL_TYPES.forEach((m) => {
-    if (iso === (b.jour || '') && m === b.repas) return;
-    html += `<button type="button" class="plan-type-btn" onclick="doBlockMove('${jsStr(iso)}','${jsStr(m)}')">${fmtDay(iso).j} ${fmtDay(iso).s} · ${MEAL_ICONS[m] || ''} ${esc(m)}</button>`;
-  }));
-  EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => {
-    if (b.repas === c && !(b.jour || '')) return;
-    html += `<button type="button" class="plan-type-btn" onclick="doBlockMove('','${jsStr(c)}')">${MEAL_ICONS[c] || '📦'} ${esc(c)}</button>`;
-  });
-  $('moveBlockList').innerHTML = html || '<div class="sub">Aucune autre destination.</div>';
+  renderBlockMove_();
   $('moveBlockOverlay').style.display = 'flex';
 }
-function closeBlockMove() { $('moveBlockOverlay').style.display = 'none'; moveBlockKey = null; }
+function pickBlockMoveDay(iso) {
+  moveBlockDay = iso === null ? undefined : iso;
+  renderBlockMove_();
+}
+function renderBlockMove_() {
+  const b = resolveBlockKey_(moveBlockKey); if (!b) return;
+  const list = $('moveBlockList'); if (!list) return;
+  let html = '';
+  if (moveBlockDay === undefined) {
+    html += '<div class="rayonhead">Choisir un jour</div>';
+    eventDays(curEvent()).forEach((iso) => {
+      const actuel = iso === (b.jour || '');
+      html += `<button type="button" class="plan-type-btn${actuel ? ' on' : ''}" onclick="pickBlockMoveDay('${jsStr(iso)}')">${fmtDay(iso).j} ${fmtDay(iso).s}${actuel ? ' (jour actuel)' : ''}</button>`;
+    });
+    const cats = EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c));
+    if (cats.length) {
+      html += '<div class="rayonhead">Sans jour (catégories)</div>';
+      cats.forEach((c) => {
+        if (b.repas === c && !(b.jour || '')) return;
+        html += `<button type="button" class="plan-type-btn" onclick="doBlockMove('','${jsStr(c)}')">${MEAL_ICONS[c] || '📦'} ${esc(c)}</button>`;
+      });
+    }
+  } else {
+    const iso = moveBlockDay;
+    html += `<button type="button" class="plan-type-btn ghost" onclick="pickBlockMoveDay(null)">‹ Autre jour</button>`;
+    html += `<div class="rayonhead">${fmtDay(iso).j} ${fmtDay(iso).s} — quel repas ?</div>`;
+    MEAL_TYPES.forEach((m) => {
+      const isOriginMeal = m === b.repas;
+      const isCurrent = isOriginMeal && iso === (b.jour || '');
+      html += `<button type="button" class="plan-type-btn${isOriginMeal && !isCurrent ? ' on' : ''}" ${isCurrent ? 'disabled' : ''} onclick="doBlockMove('${jsStr(iso)}','${jsStr(m)}')">${MEAL_ICONS[m] || ''} ${esc(m)}${isCurrent ? ' (actuel)' : (isOriginMeal ? ' (repas d’origine)' : '')}</button>`;
+    });
+  }
+  list.innerHTML = html || '<div class="sub">Aucune autre destination.</div>';
+}
+function closeBlockMove() { $('moveBlockOverlay').style.display = 'none'; moveBlockKey = null; moveBlockDay = undefined; }
 async function doBlockMove(destJour, destRepas) {
   const key = moveBlockKey;
   const b = resolveBlockKey_(key);
@@ -3707,7 +3823,7 @@ async function doBlockMove(destJour, destRepas) {
         updatedAt: serverTimestamp(),
       });
       if (b.titleId) batch.delete(doc(db, 'mealTitles', b.titleId));
-      blockItems_(b, slotItems_()).forEach((it) => {
+      blockItems_(b, slotItemsOf_(b.jour || '', b.repas)).forEach((it) => {
         batch.update(doc(db, 'eventItems', it.id), { jour: destJour, repas: destRepas, blocId: ref.id, partie: '', updatedAt: serverTimestamp() });
       });
     } else {
@@ -3717,6 +3833,7 @@ async function doBlockMove(destJour, destRepas) {
       });
     }
     await batch.commit();
+    _evMealOpen[evMealKey_(destJour, destRepas)] = true; // montrer la destination
     msg('Bloc déplacé');
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'eventRecipeBlocks');
@@ -3726,7 +3843,7 @@ async function doBlockMove(destJour, destRepas) {
 
 function askDeleteBlock(key) {
   const b = resolveBlockKey_(key); if (!b) return;
-  const items = blockItems_(b, slotItems_());
+  const items = blockItems_(b, slotItemsOf_(b.jour || '', b.repas));
   confirmCallback = async () => {
     try {
       const batch = writeBatch(db);
@@ -3794,27 +3911,22 @@ function renderEvents() {
   $('chipsDays').innerHTML = days.length
     ? days.map((iso) => {
       const cnt = curItems().filter((it) => it.jour === iso && !it.achete).length;
-      return `<button class="daychip${curDay === iso && !isCatMeal() ? ' on' : ''}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
+      return `<button class="daychip${curDay === iso ? ' on' : ''}" data-droptarget="evday" data-jour="${iso}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
     }).join('')
     : '<div class="sub" style="padding:4px 2px">Sans dates : catégories seulement.</div>';
-  $('chipsMeals').innerHTML = (days.length ? MEALS.concat(EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c))) : EVENT_CATS).map((m) => {
-    const cnt = m === 'À classer' ? curItems().filter((it) => it.repas === m).length : 0;
-    return `<button class="chip${curMeal === m ? ' on' : ''}${m === 'À classer' ? ' inbox' : ''}" onclick="pickMeal('${jsStr(m)}')">${MEAL_ICONS[m] || '📦'} ${esc(m)}${cnt ? ' (' + cnt + ')' : ''}</button>`;
-  }).join('');
-  $('printMealBtn').style.display = (ev && !isCatMeal()) ? '' : 'none';
+  // Retour de test : les repas ne sont plus un filtre — tous les repas du
+  // jour sélectionné s'affichent en sections rétractables (voir plus bas).
+  $('printMealBtn').style.display = (ev && days.length) ? '' : 'none';
 
   const q = findNorm(($('evSearch').value || '').trim());
-  const items = q
-    ? curItems().filter((it) => findNorm(it.name).includes(q))
-    : curItems().filter((it) => it.repas === curMeal && (isCatMeal() || it.jour === curDay));
+  const items = q ? curItems().filter((it) => findNorm(it.name).includes(q)) : [];
   let html = '';
   if (!ev) html = '<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
   else if (q) html = `<div class="rayonhead">🔎 ${items.length} résultat(s) dans l'événement</div>`;
   else {
-    const catAddBtn = isCatMeal()
-      ? `<button type="button" class="slot-add-btn" title="Ajouter un article dans ${esc(curMeal)}" aria-label="Ajouter un article dans ${esc(curMeal)}" onclick="openAddEventItem('')">＋</button>`
-      : '';
-    html = `<div class="rayonhead slothead"><span>${MEAL_ICONS[curMeal] || '📦'} ${esc(slotLabel(curDay, curMeal))}</span><div class="slothead-actions"><button type="button" class="findbtn" title="Déplacer des articles vers ce créneau" aria-label="Déplacer des articles vers ce créneau" onclick="openFindItem()">${MOVE_ICON_SVG}</button>${catAddBtn}</div></div>`;
+    // Ligne de la date : le ＋ ajoute une recette (choix du repas, créé au
+    // besoin) — il remplace l'ancien bouton « Nouveau bloc recette ».
+    html = `<div class="rayonhead slothead"><span>📅 ${days.length ? fmtDay(curDay).j + ' ' + fmtDay(curDay).s : 'Sans dates'}</span><div class="slothead-actions">${userRole !== 'event_guest' ? `<button type="button" class="slot-add-btn" title="Ajouter une recette" aria-label="Ajouter une recette" onclick="openEvAddRecette()">＋</button>` : ''}</div></div>`;
   }
 
   function eventItemRowHtml(it) {
@@ -3828,49 +3940,77 @@ function renderEvents() {
     return `<div class="item${_newKeys['e' + it.id] ? ' newitem' : ''}">${left}${thumb}<div class="grow">${nameHtml}</div><span class="hstep"><button aria-label="Diminuer" onclick="setEventQty('${jsStr(it.id)}',${it.quantite - 1})">−</button><span class="n">${it.quantite}</span><button aria-label="Augmenter" onclick="setEventQty('${jsStr(it.id)}',${it.quantite + 1})">+</button></span><button class="editbtn" title="Modifier" onclick="openEditItem('${jsStr(it.id)}')">✎</button><button class="delbtn" data-del="e${esc(it.id)}" title="Supprimer" onclick="askDeleteEventItem('${jsStr(it.id)}')">🗑</button></div>`;
   }
 
-  // #122 : le créneau affiche d'abord ses blocs recette (rétractables), puis
-  // les articles libres groupés par rayon.
-  const slotBlocks = (ev && !q) ? blocksForSlot(isCatMeal() ? '' : curDay, curMeal) : [];
-  if (ev && !q) {
-    const claimed = new Set();
-    slotBlocks.forEach((b) => {
-      const bItems = blockItems_(b, items);
-      bItems.forEach((it) => claimed.add(it.id));
-      const key = blockCollapseKey_(b);
-      const collapsed = !!_collapsedParts[key];
-      const bKey = b.pseudo ? `mt:${b.partie}` : b.id;
-      html += `<div class="blockcard"><div class="blockhead">` +
-        `<button type="button" class="part-toggle-btn" title="${collapsed ? 'Déplier' : 'Replier'}" aria-label="${collapsed ? 'Déplier' : 'Replier'} le bloc" aria-expanded="${!collapsed}" onclick="event.stopPropagation();toggleBlockCollapse('${jsStr(key)}')">${collapsed ? '▸' : '▾'}</button>` +
-        `<span class="pn">${iconRecette({ categorie: b.categorie })} ${esc(b.categorie)}</span>` +
-        `<span class="pt${b.titre ? '' : ' empty'}">${b.titre ? esc(b.titre) : '— sans titre'}</span>` +
-        (b.personnes ? `<span class="part-cnt">👥 ${b.personnes}</span>` : '') +
-        (bItems.length ? `<span class="part-cnt">${bItems.length}</span>` : '') +
-        (b.pseudo ? '<span class="part-cnt" title="Ancien titre de repas : touche ✎ pour le convertir en bloc">titre</span>' : '') +
-        `<button type="button" class="part-add-btn" title="Ajouter un article dans ce bloc" aria-label="Ajouter un article dans ce bloc" onclick="event.stopPropagation();openAddEventItemToBlock('${jsStr(bKey)}')">＋</button>` +
-        `<button type="button" class="editbtn" title="Modifier le bloc" aria-label="Modifier le bloc" onclick="event.stopPropagation();openBlockHead('${jsStr(bKey)}')">✎</button>` +
-        `<button type="button" class="editbtn" title="Déplacer le bloc" aria-label="Déplacer le bloc" onclick="event.stopPropagation();openBlockMove('${jsStr(bKey)}')">⇄</button>` +
-        `<button type="button" class="delbtn" title="Supprimer le bloc et ses articles" aria-label="Supprimer le bloc" onclick="event.stopPropagation();askDeleteBlock('${jsStr(bKey)}')">🗑</button>` +
-        `</div>` +
-        (collapsed ? '' : (b.preparation ? `<div class="blockprep">${esc(b.preparation)}</div>` : '') + bItems.map(eventItemRowHtml).join('')) +
+  // Retour de test : tous les repas du jour sélectionné sont affichés en
+  // sections rétractables — rétractées par défaut, avec les noms des
+  // recettes visibles quand c'est fermé — puis les catégories sans jour.
+  // Chaque section contient ses blocs recette (#122) puis ses articles
+  // libres groupés par rayon.
+  function evSlotSectionHtml(jour, repas) {
+    const sItems = slotItemsOf_(jour, repas);
+    const blocks = blocksForSlot(jour, repas);
+    if (!sItems.length && !blocks.length) return '';
+    const key = evMealKey_(jour, repas);
+    const open = _evMealOpen[key] === true;
+    const names = blocks.map((b) => b.titre || b.categorie).filter(Boolean);
+    const summary = names.length ? names.join(' · ') : `${sItems.length} article(s)`;
+    let out = `<div class="evmeal${open ? '' : ' closed'}" data-droptarget="evmeal" data-jour="${esc(jour)}" data-repas="${esc(repas)}">` +
+      `<div class="evmeal-head">` +
+        `<button type="button" class="evmeal-toggle" onclick="toggleEvMeal('${jsStr(key)}')" aria-expanded="${open}"><span class="evmeal-title">${MEAL_ICONS[repas] || '📦'} ${esc(repas)}</span>` +
+        (open ? '' : `<span class="evmeal-names">${esc(summary)}</span>`) +
+        `<span class="plan-day-chev">${open ? '▾' : '▸'}</span></button>` +
+        `<button type="button" class="findbtn" title="Déplacer des articles vers ce repas" aria-label="Déplacer des articles vers ce repas" onclick="openFindItemTo('${jsStr(jour)}','${jsStr(repas)}')">${MOVE_ICON_SVG}</button>` +
       `</div>`;
-    });
-    const free = items.filter((it) => !claimed.has(it.id));
-    DATA.themes.forEach((rayon) => {
-      const sub = free.filter((it) => it.rayon === rayon);
-      if (!sub.length) return;
-      html += `<div class="rayonhead">${RAYON_ICONS[rayon] || ''} ${esc(rayon)}</div>` + sub.map(eventItemRowHtml).join('');
-    });
-    if (userRole !== 'event_guest') {
-      html += `<button type="button" class="slot-add-block" onclick="openNewBlock()">🧱 Nouveau bloc recette</button>`;
+    if (open) {
+      const claimed = new Set();
+      blocks.forEach((b) => {
+        const bItems = blockItems_(b, sItems);
+        bItems.forEach((it) => claimed.add(it.id));
+        const cKey = blockCollapseKey_(b);
+        const collapsed = !!_collapsedParts[cKey];
+        const bKey = blockKey_(b);
+        out += `<div class="blockcard"><div class="blockhead" onpointerdown="dragPointerDown(event,'block','${jsStr(bKey)}')">` +
+          `<button type="button" class="part-toggle-btn" title="${collapsed ? 'Déplier' : 'Replier'}" aria-label="${collapsed ? 'Déplier' : 'Replier'} le bloc" aria-expanded="${!collapsed}" onclick="event.stopPropagation();toggleBlockCollapse('${jsStr(cKey)}')">${collapsed ? '▸' : '▾'}</button>` +
+          `<span class="pn">${iconRecette({ categorie: b.categorie })} ${esc(b.categorie)}</span>` +
+          `<span class="pt${b.titre ? '' : ' empty'}">${b.titre ? esc(b.titre) : '— sans titre'}</span>` +
+          (b.personnes ? `<span class="part-cnt">👥 ${b.personnes}</span>` : '') +
+          (bItems.length ? `<span class="part-cnt">${bItems.length}</span>` : '') +
+          (b.pseudo ? '<span class="part-cnt" title="Ancien titre de repas : touche ✎ pour le convertir en bloc">titre</span>' : '') +
+          `<button type="button" class="part-add-btn" title="Ajouter un article dans ce bloc" aria-label="Ajouter un article dans ce bloc" onclick="event.stopPropagation();openAddEventItemToBlock('${jsStr(bKey)}')">＋</button>` +
+          `<button type="button" class="editbtn" title="Modifier le bloc" aria-label="Modifier le bloc" onclick="event.stopPropagation();openBlockHead('${jsStr(bKey)}')">✎</button>` +
+          `<button type="button" class="editbtn" title="Déplacer le bloc" aria-label="Déplacer le bloc" onclick="event.stopPropagation();openBlockMove('${jsStr(bKey)}')">⇄</button>` +
+          `<button type="button" class="delbtn" title="Supprimer le bloc et ses articles" aria-label="Supprimer le bloc" onclick="event.stopPropagation();askDeleteBlock('${jsStr(bKey)}')">🗑</button>` +
+          `</div>` +
+          (collapsed ? '' : (b.preparation ? `<div class="blockprep">${esc(b.preparation)}</div>` : '') + bItems.map(eventItemRowHtml).join('')) +
+        `</div>`;
+      });
+      const free = sItems.filter((it) => !claimed.has(it.id));
+      DATA.themes.forEach((rayon) => {
+        const sub = free.filter((it) => it.rayon === rayon);
+        if (!sub.length) return;
+        out += `<div class="rayonhead">${RAYON_ICONS[rayon] || ''} ${esc(rayon)}</div>` + sub.map(eventItemRowHtml).join('');
+      });
+      out += `<button type="button" class="evmeal-addfree" onclick="evAddFreeItem('${jsStr(jour)}','${jsStr(repas)}')">＋ Article libre</button>`;
     }
+    return out + '</div>';
+  }
+
+  if (ev && !q) {
+    let sectionsHtml = '';
+    if (days.length) {
+      MEAL_TYPES.forEach((m) => { sectionsHtml += evSlotSectionHtml(curDay, m); });
+      EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
+    } else {
+      EVENT_CATS.forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
+    }
+    html += sectionsHtml || `<div class="count">${days.length ? 'Rien ce jour-là : touche ＋ pour ajouter une recette.' : 'Rien ici pour le moment : touche ＋ pour ajouter une recette.'}</div>`;
   } else if (ev) {
     DATA.themes.forEach((rayon) => {
       const sub = items.filter((it) => it.rayon === rayon);
       if (!sub.length) return;
       html += `<div class="rayonhead">${RAYON_ICONS[rayon] || ''} ${esc(rayon)}</div>` + sub.map(eventItemRowHtml).join('');
     });
+    if (!items.length) html += '<div class="count">Aucun article trouvé.</div>';
   }
-  if (ev && !items.length && !slotBlocks.length) html += `<div class="count">${q ? 'Aucun article trouvé.' : 'Rien ici : touche ＋ pour ajouter un article ou ⇄ pour déplacer.'}</div>`;
   $('listEventItems').innerHTML = html;
   if (editingItemNameId !== null) {
     const inp = $('itemNameInput'); if (inp) { inp.focus(); inp.select(); }
@@ -4711,13 +4851,13 @@ function recapMealBodyHtml(m) {
 function renderEventRecap() {
   const sections = recapSections(); let html = '';
   if (sections.some((sec) => !sec.cats)) {
-    html += '<div class="recaplegend">⇄ échange le menu complet, titre et ingrédients, avec un autre repas.<br>🧹 ou ↔️ balayage sur un repas : déplacer ses ingrédients vers un autre repas, ou les supprimer (avec confirmation).</div>';
+    html += '<div class="recaplegend">🧹 ou ↔️ balayage sur un repas : déplacer ses ingrédients vers un autre repas, ou les supprimer (avec confirmation).</div>';
   }
   sections.forEach((sec) => {
     html += `<div class="recapday">${esc(sec.day)}</div>`;
     sec.meals.forEach((m) => {
       const isOpen = !!_recapOpen[m.key];
-      html += `<div class="recapmeal"${m.isMeal ? ` ontouchstart="recapTouchStart(event)" ontouchend="recapTouchEnd(event,'${jsStr(m.jour)}','${jsStr(m.repas)}')"` : ''}><div class="recaprow"><button class="recaphead" onclick="toggleRecap('${jsStr(m.key)}')"><b>${esc(m.title)}</b><span class="count">${m.items.length} article(s)</span><span class="chev">${isOpen ? '▴' : '▾'}</span></button>${m.isMeal ? `<button class="recapact" title="Échanger ce menu" onclick="openSwapMeal('${jsStr(m.jour)}','${jsStr(m.repas)}')">⇄</button><button class="recapact danger" title="Déplacer ou supprimer les ingrédients" onclick="openMealActions('${jsStr(m.jour)}','${jsStr(m.repas)}')">🧹</button>` : ''}</div>${isOpen ? `<div class="recapbody">${(m.isMeal || blocksForSlot(m.jour || '', m.repas).length) ? recapMealBodyHtml(m) : (m.items.length ? '<ul>' + m.items.map(recapItemLi).join('') + '</ul>' : '<span class="sub">à prévoir</span>')}</div>` : ''}</div>`;
+      html += `<div class="recapmeal"${m.isMeal ? ` ontouchstart="recapTouchStart(event)" ontouchend="recapTouchEnd(event,'${jsStr(m.jour)}','${jsStr(m.repas)}')"` : ''}><div class="recaprow"><button class="recaphead" onclick="toggleRecap('${jsStr(m.key)}')"><b>${esc(m.title)}</b><span class="count">${m.items.length} article(s)</span><span class="chev">${isOpen ? '▴' : '▾'}</span></button>${m.isMeal ? `<button class="recapact danger" title="Déplacer ou supprimer les ingrédients" onclick="openMealActions('${jsStr(m.jour)}','${jsStr(m.repas)}')">🧹</button>` : ''}</div>${isOpen ? `<div class="recapbody">${(m.isMeal || blocksForSlot(m.jour || '', m.repas).length) ? recapMealBodyHtml(m) : (m.items.length ? '<ul>' + m.items.map(recapItemLi).join('') + '</ul>' : '<span class="sub">à prévoir</span>')}</div>` : ''}</div>`;
     });
   });
   $('recapBody').innerHTML = html || '<div class="sub">Événement vide.</div>';
@@ -4730,47 +4870,8 @@ function mealSlotLabel(jour, repas) {
   const t = mealTitle(jour, repas);
   return `${fmtDay(jour).j} ${fmtDay(jour).s} ${MEAL_ICONS[repas]} ${repas}${t ? ' — ' + t : ''}`;
 }
-function openSwapMeal(jour, repas) {
-  _swapFrom = { jour, repas };
-  $('swapTitle').textContent = `Échanger « ${mealSlotLabel(jour, repas)} »`;
-  let html = '';
-  eventDays(curEvent()).forEach((iso) => MEALS.forEach((m) => {
-    if (iso === jour && m === repas) return;
-    html += `<button onclick="doSwapMeal('${jsStr(iso)}','${jsStr(m)}')">${esc(mealSlotLabel(iso, m))}</button>`;
-  }));
-  $('swapDests').innerHTML = html || '<div class="sub">Aucun autre repas.</div>';
-  $('swapOverlay').style.display = 'flex';
-}
-function closeSwapMeal() { $('swapOverlay').style.display = 'none'; _swapFrom = null; }
-async function doSwapMeal(jour, repas) {
-  const a = _swapFrom, b = { jour, repas }; closeSwapMeal(); if (!a || !curEventId) return;
-  try {
-    if (userRole === 'event_guest') {
-      await invitedGuestAction('POST', `/api/invited-events/${encodeURIComponent(curEventId)}/meals/swap`, {
-        aJour: a.jour, aRepas: a.repas, bJour: b.jour, bRepas: b.repas,
-      });
-      return;
-    }
-    const batch = writeBatch(db);
-    DATA.eventItems.filter((it) => it.eventId === curEventId).forEach((it) => {
-      if (it.jour === a.jour && it.repas === a.repas) batch.update(doc(db, 'eventItems', it.id), { jour: b.jour, repas: b.repas, modifiePar: currentUserName, updatedAt: serverTimestamp() });
-      else if (it.jour === b.jour && it.repas === b.repas) batch.update(doc(db, 'eventItems', it.id), { jour: a.jour, repas: a.repas, modifiePar: currentUserName, updatedAt: serverTimestamp() });
-    });
-    DATA.mealTitles.filter((t) => t.eventId === curEventId).forEach((t) => {
-      if (t.jour === a.jour && t.repas === a.repas) batch.update(doc(db, 'mealTitles', t.id), { jour: b.jour, repas: unmapMealType(b.repas), updatedAt: serverTimestamp() });
-      else if (t.jour === b.jour && t.repas === b.repas) batch.update(doc(db, 'mealTitles', t.id), { jour: a.jour, repas: unmapMealType(a.repas), updatedAt: serverTimestamp() });
-    });
-    // #122 : les blocs recette du créneau échangé suivent leurs articles.
-    DATA.eventBlocks.filter((bl) => bl.eventId === curEventId).forEach((bl) => {
-      if (bl.jour === a.jour && bl.repas === a.repas) batch.update(doc(db, 'eventRecipeBlocks', bl.id), { jour: b.jour, repas: b.repas, updatedAt: serverTimestamp() });
-      else if (bl.jour === b.jour && bl.repas === b.repas) batch.update(doc(db, 'eventRecipeBlocks', bl.id), { jour: a.jour, repas: a.repas, updatedAt: serverTimestamp() });
-    });
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'eventItems');
-    errorToast('Erreur lors de l’échange des repas.');
-  }
-}
+// L'échange de menus (swap) a été retiré du récap orga (retour de test) :
+// il reste le déplacement (🧹 / balayage), pas d'échange avec un autre repas.
 function recapTouchStart(e) { _recapTouchX = e.changedTouches ? e.changedTouches[0].clientX : null; }
 function recapTouchEnd(e, jour, repas) {
   if (_recapTouchX === null || !e.changedTouches) return;
@@ -6028,7 +6129,6 @@ const OVERLAY_CLOSERS = {
   partOverlay: closePart,
   importRecetteOverlay: closeImportRecette,
   eventEditOverlay: closeEventEdit,
-  swapOverlay: closeSwapMeal,
   clearMealOverlay: closeClearMeal,
   mealActionsOverlay: closeMealActions,
   moveOverlay: closeMoveMeal,
@@ -6157,7 +6257,6 @@ Object.assign(window, {
   openImportRecetteFromPart, closeImportRecette, clearImportRecetteSearch, renderImportRecetteModal,
   selectImportRecette, setImportRecettePart, stepImportRecettePers, setImportRecetteReplace, confirmImportRecette,
   recapEvent, closeRecap, toggleRecap, setRecapAll,
-  openSwapMeal, closeSwapMeal, doSwapMeal,
   recapTouchStart, recapTouchEnd, openMealActions, closeMealActions, mealActionsMove, mealActionsClear,
   openMoveMeal, closeMoveMeal, doMoveMeal, openClearMeal, closeClearMeal, confirmClearMeal,
   openFindItem, closeFindItem, onFindQuery, clearFindQuery, toggleFindSec,
@@ -6183,6 +6282,8 @@ Object.assign(window, {
   toggleBlockCollapse, openBlockHead, openAddEventItemToBlock,
   openNewBlock, openBlockEditor, closeBlockEditor, blockStepPers, pickBlockRecette, renderBlockEditor_, saveBlockEditor,
   convertPartToBlock, openBlockMove, closeBlockMove, doBlockMove, askDeleteBlock,
+  pickBlockMoveDay, toggleEvMeal, openEvAddRecette, closeEvAddRecette, chooseEvAddMeal,
+  openFindItemTo, evAddFreeItem,
 });
 
 applyFiltersUi();
