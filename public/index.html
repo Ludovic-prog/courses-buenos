@@ -106,13 +106,31 @@
   <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
 </div>
 <div class="overlay" id="editOverlay" onclick="if(event.target===this)closeEdit()"><div class="sheet">
-  <h2 id="editTitle">Modifier</h2>
+  <div class="edit-head">
+    <h2 id="editTitle">Modifier</h2>
+    <div id="editNbBox" class="ingstepper edit-nb" style="display:none" title="Nb à acheter">
+      <button type="button" aria-label="Diminuer le nombre à acheter" onclick="editStepNb(-1)">−</button>
+      <span class="nb" id="editNbVal">0</span>
+      <button type="button" aria-label="Augmenter le nombre à acheter" onclick="editStepNb(1)">+</button>
+    </div>
+  </div>
   <div class="grid" id="editFields"></div>
   <button onclick="saveEdit()">Enregistrer les modifications</button>
   <button class="grey" onclick="closeEdit()">Annuler</button>
   <div id="editDeleteWrap" class="edit-delete-wrap" style="display:none">
     <button type="button" id="editDeleteBtn" class="danger" onclick="deleteCourseFromEdit()">🗑 Supprimer cet article</button>
   </div>
+</div></div>
+<div class="overlay" id="cookOverlay" style="z-index:70"><div class="sheet cook-sheet">
+  <div class="cook-head">
+    <h2 id="cookTitle">Recette</h2>
+    <button type="button" class="cook-close" onclick="closeCook()" aria-label="Quitter le mode cuisine">✕</button>
+  </div>
+  <div class="cook-sub">
+    <div class="persStepper"><span>👥</span><button type="button" aria-label="Moins de personnes" onclick="cookStepPersons(-1)">−</button><span id="cookPers">4</span><button type="button" aria-label="Plus de personnes" onclick="cookStepPersons(1)">+</button></div>
+    <button type="button" class="grey cook-reset" onclick="resetCook()">↺ Recommencer</button>
+  </div>
+  <div id="cookBody" class="cook-body"></div>
 </div></div>
 <div class="overlay" id="confirmOverlay" style="z-index:65" onclick="if(event.target===this)closeConfirm()"><div class="sheet">
   <h2 id="confirmTitle">Supprimer ?</h2>
@@ -408,7 +426,8 @@
   <h2 id="courseFormTitle">Nouvel article</h2>
   <div class="grid">
     <label class="wide" style="font-size:13px;color:#5a6b5a">Article *<input id="nArticle" placeholder="Ex. Lait demi-écrémé" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
-    <label style="font-size:13px;color:#5a6b5a">Quantité<input id="nQuantite" placeholder="Ex. 1 L, 500 g…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Quantité (nombre)<input id="nQteNombre" type="text" inputmode="decimal" placeholder="Ex. 500, 1, 1,5…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Unité<select id="nQteUnite" style="margin-top:4px"></select></label>
     <label style="font-size:13px;color:#5a6b5a">Rayon<select id="nTheme" style="margin-top:4px"></select></label>
     <label style="font-size:13px;color:#5a6b5a">Fréquence<select id="nFreq" style="margin-top:4px"><option>Non définie</option><option>Récurrent</option><option>Rare</option></select></label>
     <label style="font-size:13px;color:#5a6b5a">Panier<select id="nPanier" style="margin-top:4px"><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select></label>
@@ -427,6 +446,7 @@
     <label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="nrJour" type="date" style="margin-top:4px"></label>
     <label style="font-size:13px;color:#5a6b5a">Occasion<input id="nrOccasion" placeholder="Ex. Dimanche midi" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addRecette()}"></label>
     <label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="nrEtapes" rows="4" placeholder="Étapes de préparation…" style="margin-top:4px"></textarea></label>
+    <div class="wide etapes-hint">Chaque ligne ou paragraphe devient une étape numérotée ; un titre &lt;h4&gt;…&lt;/h4&gt; ouvre une section (non numérotée). Mise en forme : &lt;strong&gt;gras&lt;/strong&gt;, &lt;em&gt;italique&lt;/em&gt;, listes &lt;ul&gt;&lt;li&gt;…&lt;/li&gt;&lt;/ul&gt; — ou utilisez le bouton « Éditeur visuel » pour écrire sans balises.</div>
     <label class="wide" style="display:flex;align-items:center;gap:8px;font-size:15px;color:#1c2b1c;padding-top:4px"><input type="checkbox" id="nrAcheter" style="width:22px;height:22px"> À acheter (ajouter au récap)</label>
   </div>
   <button id="recetteSubmit" onclick="addRecette()">Ajouter la recette</button>

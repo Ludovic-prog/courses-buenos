@@ -633,6 +633,13 @@ app.get('/api/health', (req, res) => {
   res.json(payload);
 });
 
+// #112 : identifiant de la révision Cloud Run en service. La page le lit au
+// chargement puis le relit périodiquement : s'il change, une nouvelle version
+// a été déployée et la bannière de mise à jour s'affiche.
+app.get('/api/version', (req, res) => {
+  res.json({ revision: process.env.K_REVISION || 'dev' });
+});
+
 app.get('/', (req, res) => {
   if (req.query && req.query.mode === 'invite') {
     return res.sendFile(path.join(__dirname, 'public', 'invite.html'));

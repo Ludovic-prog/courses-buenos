@@ -37,6 +37,69 @@ const DEFAULT_EVENT_CATS = [
 const MEALS = ['Midi', 'Soir'];
 const PARTS = ['Entrée', 'Plat', 'Dessert'];
 const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', ''];
+// #109 : unités des articles de courses — liste contrôlée alignée sur les ingrédients,
+// complétée des unités propres aux articles (miroir de COURSE_UNITS dans agent-api.js).
+const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', 'paquet', 'sachet', 'tranche', ''];
+const QTE_PLURALS_ = {
+  gousses: 'gousse', bouteilles: 'bouteille', bocaux: 'bocal', bottes: 'botte', pincées: 'pincée',
+  laitues: 'laitue', pains: 'pain', noisettes: 'noisette', lamelles: 'lamelle', pièces: 'pièce',
+  grammes: 'g', gramme: 'g', litres: 'l', litre: 'l', kilos: 'kg', kilo: 'kg',
+  paquets: 'paquet', sachets: 'sachet', tranches: 'tranche',
+};
+
+// #109 : analyse un libellé de quantité libre (« 500 g », « ×6 », « 1 paquet », « botte »)
+// vers { n, u } structuré. Renvoie { n: null, u: '' } si rien d'exploitable.
+function parseQuantiteTexte(txt) {
+  const t = String(txt || '').trim();
+  if (!t) return { n: null, u: '' };
+  let m = t.match(/^[×x]\s*(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (m) return { n: Number(m[1].replace(',', '.')), u: (m[2] || '').trim().toLowerCase() };
+  m = t.match(/^(\d+)\s*\/\s*(\d+)\s*(.*)$/);
+  if (m) return { n: Number(m[1]) / Number(m[2]), u: (m[3] || '').trim().toLowerCase() };
+  m = t.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (m) {
+    const rest = (m[2] || '').trim().toLowerCase().replace(/[.,;]$/, '');
+    if (!rest) return { n: Number(m[1].replace(',', '.')), u: 'pièce' };
+    return { n: Number(m[1].replace(',', '.')), u: QTE_PLURALS_[rest] || rest };
+  }
+  const low = t.toLowerCase();
+  return { n: null, u: QTE_PLURALS_[low] || low };
+}
+
+// #109 : quantité structurée d'un article — champs qteNombre/qteUnite d'abord,
+// repli sur l'analyse du libellé libre pour les articles pas encore migrés.
+function courseQtyOf(r) {
+  if (!r) return { n: null, u: '' };
+  if (typeof r.qteNombre === 'number' || (r.qteUnite != null && r.qteUnite !== '')) {
+    return { n: typeof r.qteNombre === 'number' ? r.qteNombre : null, u: r.qteUnite || '' };
+  }
+  return parseQuantiteTexte(r.quantite);
+}
+
+// #109 : compose le libellé `quantite` à partir du nombre et de l'unité structurés.
+function composeQuantite(qteNombre, qteUnite) {
+  if (qteNombre == null) return qteUnite || '';
+  const n = fmtQty(qteNombre);
+  return qteUnite ? `${n} ${qteUnite}` : n;
+}
+
+// #109 : lit un champ de saisie « nombre » (virgule ou point, vide -> null).
+function parseQteInput_(v) {
+  const t = String(v == null ? '' : v).trim().replace(',', '.');
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.min(1000000, Math.round(n * 100) / 100);
+}
+
+// #108/#109 : libellé de quantité affiché pour un article (composé si structuré,
+// libellé libre historique sinon).
+function fmtCourseQty(r) {
+  if (r && (typeof r.qteNombre === 'number' || (r.qteUnite != null && r.qteUnite !== ''))) {
+    return composeQuantite(r.qteNombre, r.qteUnite || '');
+  }
+  return (r && r.quantite) || '';
+}
 const RAYON_ICONS = {
   'Fruits et légumes': '🥦', 'Viandes et poissons': '🍖', 'Crèmerie et œufs': '🧀',
   'Boulangerie': '🥖', 'Épicerie salée': '🥫', 'Épicerie sucrée': '🍪',
@@ -320,6 +383,8 @@ function mapCourse(docSnap) {
     nb: Math.max(0, Math.min(999, Math.round(Number(d.nb) || 0))),
     article: d.article || '',
     quantite: d.quantite || '',
+    qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
+    qteUnite: d.qteUnite || '',
     panier: d.panier || 'Vide',
     theme: d.theme || 'Autre',
     frequence: d.frequence || 'Non définie',
@@ -728,6 +793,12 @@ function refreshThemeControls() {
     sel.innerHTML = DATA.themes.map((t) => `<option>${esc(t)}</option>`).join('');
     if (DATA.themes.includes(current)) sel.value = current;
   }
+  const uSel = $('nQteUnite');
+  if (uSel) {
+    const curU = uSel.value;
+    uSel.innerHTML = COURSE_UNITS.map((u) => `<option value="${esc(u)}">${u ? esc(u) : '—'}</option>`).join('');
+    if (COURSE_UNITS.includes(curU)) uSel.value = curU;
+  }
   if (F.rayon !== 'Tous' && !DATA.themes.includes(F.rayon)) F.rayon = 'Tous';
   if (!EVENT_CATS.includes(curMeal) && !MEALS.includes(curMeal)) curMeal = 'À classer';
   buildChips();
@@ -998,7 +1069,7 @@ function render() {
         : nb === 0
           ? `<button class="cartbtn" title="Ajouter" aria-label="Ajouter" onclick="setNb('${jsStr(r.id)}',1)">🛒</button>`
           : `<span class="stepper"><button aria-label="Augmenter" onclick="setNb('${jsStr(r.id)}',${nb + 1})">+</button><span class="n">${nb}</span><button aria-label="Diminuer" onclick="setNb('${jsStr(r.id)}',${nb - 1})">−</button></span>`;
-      const subtitleParts = [r.quantite, th === 'Tous' ? '' : r.theme, r.frequence !== 'Non définie' ? r.frequence : ''].filter(Boolean);
+      const subtitleParts = [fmtCourseQty(r), th === 'Tous' ? '' : r.theme, r.frequence !== 'Non définie' ? r.frequence : ''].filter(Boolean);
       if (!subtitleParts.length && r.frequence) subtitleParts.push(r.frequence);
       const noteText = String(r.notes || '').trim();
       const growAction = selectingCourses
@@ -1104,11 +1175,15 @@ async function setPanier(id, v) {
 async function addCourse() {
   const article = $('nArticle').value.trim();
   if (!article) { msg('Nom de l’article manquant'); $('nArticle').focus(); return; }
+  const qteN = parseQteInput_($('nQteNombre').value);
+  const qteU = $('nQteUnite').value;
   const payload = {
     householdId: HOUSEHOLD_ID,
     nb: Math.max(0, Math.min(999, Math.round(Number($('nNb').value) || 0))),
     article: article.slice(0, 200),
-    quantite: $('nQuantite').value.trim().slice(0, 100),
+    quantite: composeQuantite(qteN, qteU).slice(0, 100),
+    qteNombre: qteN,
+    qteUnite: qteU,
     panier: $('nPanier').value,
     theme: validRayon($('nTheme').value),
     frequence: $('nFreq').value,
@@ -1119,7 +1194,7 @@ async function addCourse() {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  $('nArticle').value = ''; $('nQuantite').value = ''; $('nNotes').value = ''; $('nNb').value = 1;
+  $('nArticle').value = ''; $('nQteNombre').value = ''; $('nQteUnite').value = ''; $('nNotes').value = ''; $('nNb').value = 1;
   closeAddCourse();
   try {
     await addDoc(collection(db, 'courses'), payload);
@@ -1142,6 +1217,7 @@ async function toggleRecette(id, v) {
 }
 
 async function addRecette() {
+  syncEtapesEditor('nrEtapes');
   const name = $('nrNom').value.trim();
   if (!name) { msg('Nom de la recette manquant'); $('nrNom').focus(); return; }
   const payload = {
@@ -1182,21 +1258,48 @@ function checkField(id, label, checked) {
   return `<label style="align-self:end;padding-bottom:10px"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} style="width:auto"> ${label}</label>`;
 }
 function openEdit() { $('editOverlay').style.display = 'flex'; }
-function closeEdit() { $('editOverlay').style.display = 'none'; editingCourseId = null; editingRecetteId = null; }
+function closeEdit() {
+  $('editOverlay').style.display = 'none';
+  editingCourseId = null; editingRecetteId = null;
+  const nbBox = $('editNbBox');
+  if (nbBox) nbBox.style.display = 'none';
+}
+
+// #108 : stepper « Nb à acheter » en haut à droite de la pop-up d'édition.
+// La valeur est écrite immédiatement (même fonction que le stepper de la liste).
+let editNbCurrent = 0;
+function editStepNb(d) {
+  if (!editingCourseId) return;
+  const v = Math.max(0, Math.min(999, editNbCurrent + d));
+  if (v === editNbCurrent) return;
+  editNbCurrent = v;
+  const val = $('editNbVal');
+  if (val) val.textContent = String(v);
+  setNb(editingCourseId, v);
+}
 
 function editCourse(id) {
   const r = DATA.courses.find((x) => x.id === id);
   if (!r) return;
   editingCourseId = id; editingRecetteId = null;
   $('editTitle').textContent = 'Modifier l’article';
+  const q = courseQtyOf(r);
+  const unitOptions = COURSE_UNITS.includes(q.u) ? COURSE_UNITS : [q.u, ...COURSE_UNITS];
   $('editFields').innerHTML =
     field('eArticle', 'Article *', r.article, true) +
-    field('eQuantite', 'Quantité', r.quantite) +
+    `<label style="font-size:13px;color:#5a6b5a">Quantité (nombre)<input id="eQteNombre" type="text" inputmode="decimal" value="${q.n == null ? '' : esc(fmtQty(q.n))}" style="margin-top:4px"></label>` +
+    selectField('eQteUnite', 'Unité', unitOptions, q.u) +
     selectField('eTheme', 'Rayon', DATA.themes, r.theme) +
     selectField('eFreq', 'Fréquence', ['Non définie', 'Récurrent', 'Rare'], r.frequence) +
     selectField('ePanier', 'Panier', ['Vide', 'Panier Auchan', 'Panier Leclerc'], r.panier) +
-    `<label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="eNb" type="number" min="0" value="${Number(r.nb) || 0}" style="margin-top:4px"></label>` +
-    field('eNotes', 'Notes', r.notes, true);
+    `<label class="wide" style="font-size:13px;color:#5a6b5a">Notes<textarea id="eNotes" rows="3" style="margin-top:4px;resize:vertical">${esc(r.notes || '')}</textarea></label>`;
+  editNbCurrent = Number(r.nb) || 0;
+  const nbBox = $('editNbBox');
+  if (nbBox) {
+    nbBox.style.display = '';
+    const val = $('editNbVal');
+    if (val) val.textContent = String(editNbCurrent);
+  }
   const delWrap = $('editDeleteWrap');
   if (delWrap) delWrap.style.display = 'block';
   openEdit();
@@ -1206,6 +1309,8 @@ function editRecette(id, focusFieldId) {
   const r = DATA.recettes.find((x) => x.id === id);
   if (!r) return;
   editingRecetteId = id; editingCourseId = null;
+  const nbBoxR = $('editNbBox');
+  if (nbBoxR) nbBoxR.style.display = 'none';
   $('editTitle').textContent = 'Modifier la recette';
   $('editFields').innerHTML =
     field('eNom', 'Recette *', r.recette, true) +
@@ -1214,10 +1319,21 @@ function editRecette(id, focusFieldId) {
     `<label style="font-size:13px;color:#5a6b5a">Jour prévu<input id="eJour" type="date" value="${esc(r.jour || '')}" style="margin-top:4px"></label>` +
     field('eOccasion', 'Occasion', r.occasion) +
     `<label class="wide" style="font-size:13px;color:#5a6b5a">Étapes<textarea id="eEtapes" rows="6" style="margin-top:4px">${esc(r.etapes || '')}</textarea></label>` +
+    `<div class="wide etapes-tools"><div class="etapes-hint">Chaque ligne ou paragraphe devient une étape numérotée ; un titre &lt;h4&gt;…&lt;/h4&gt; ouvre une section (non numérotée). Mise en forme : &lt;strong&gt;gras&lt;/strong&gt;, &lt;em&gt;italique&lt;/em&gt;, listes &lt;ul&gt;&lt;li&gt;…&lt;/li&gt;&lt;/ul&gt; — ou utilisez le bouton « Éditeur visuel » pour écrire sans balises.</div><div class="etapes-preview-label">Aperçu</div><div class="recette-prep-body etapes-preview" id="eEtapesPreview"></div></div>` +
     checkField('eAcheter', 'À acheter', r.aAcheter === true);
   const delWrap = $('editDeleteWrap');
   if (delWrap) delWrap.style.display = 'none';
   openEdit();
+  const etaEl = $('eEtapes');
+  if (etaEl) {
+    const updPreview = () => {
+      const pv = $('eEtapesPreview');
+      if (pv) pv.innerHTML = renderEtapesHtml(etaEl.value) || '<span class="etapes-preview-empty">Aucune étape pour le moment.</span>';
+    };
+    etaEl.addEventListener('input', updPreview);
+    updPreview();
+  }
+  initEtapesEditor('eEtapes');
   if (focusFieldId) {
     setTimeout(() => {
       const target = $(focusFieldId);
@@ -1234,13 +1350,20 @@ async function saveEdit() {
     const article = $('eArticle').value.trim();
     if (!article) { msg('Nom de l’article manquant'); return; }
     const id = editingCourseId;
+    const qteN = parseQteInput_($('eQteNombre').value);
+    const qteU = $('eQteUnite').value;
+    // Le nb est géré par le stepper de la pop-up (écriture immédiate) ; on ne
+    // l'écrit plus ici. Si le nb courant vaut 0, le panier reste « Vide »
+    // (même règle que setNb).
+    const curCourse = DATA.courses.find((x) => x.id === id);
     const data = {
-      nb: Math.max(0, Math.min(999, Math.round(Number($('eNb').value) || 0))),
       article: article.slice(0, 200),
-      quantite: $('eQuantite').value.trim().slice(0, 100),
+      quantite: composeQuantite(qteN, qteU).slice(0, 100),
+      qteNombre: qteN,
+      qteUnite: qteU,
       theme: validRayon($('eTheme').value),
       frequence: $('eFreq').value,
-      panier: $('ePanier').value,
+      panier: curCourse && (Number(curCourse.nb) || 0) === 0 ? 'Vide' : $('ePanier').value,
       notes: $('eNotes').value.trim().slice(0, 1000),
       updatedAt: serverTimestamp(),
     };
@@ -1252,6 +1375,7 @@ async function saveEdit() {
       errorToast('Erreur : modification non enregistrée.');
     }
   } else if (editingRecetteId) {
+    syncEtapesEditor('eEtapes');
     const recette = $('eNom').value.trim();
     if (!recette) { msg('Nom de la recette manquant'); return; }
     const id = editingRecetteId;
@@ -1498,6 +1622,352 @@ function closeRecette() {
   render();
   syncModalHistory();
 }
+// ---------- #111 : déroulement des recettes par étapes, avec mise en forme HTML ----------
+// Assainissement : liste blanche stricte de balises, aucun attribut conservé ;
+// les balises dangereuses (script, style, iframe…) sont supprimées avec leur contenu,
+// les autres balises inconnues sont « déballées » (leur texte est conservé).
+const ETAPES_TAGS_OK_ = new Set(['H3', 'H4', 'STRONG', 'B', 'EM', 'I', 'U', 'UL', 'OL', 'LI', 'P', 'BR']);
+const ETAPES_TAGS_DROP_ = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEXTAREA', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'FORM', 'SVG', 'MATH', 'LINK', 'META', 'BASE']);
+
+function sanitizeEtapesHtml(html) {
+  const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const walk = (node, out) => {
+    node.childNodes.forEach((ch) => {
+      if (ch.nodeType === 3) { out.appendChild(document.createTextNode(ch.textContent)); return; }
+      if (ch.nodeType !== 1) return;
+      const tag = ch.tagName;
+      if (ETAPES_TAGS_DROP_.has(tag)) return;
+      const mapped = (tag === 'H1' || tag === 'H2' || tag === 'H5' || tag === 'H6') ? 'H4' : tag;
+      if (ETAPES_TAGS_OK_.has(mapped)) {
+        const el = document.createElement(mapped.toLowerCase());
+        walk(ch, el);
+        out.appendChild(el);
+      } else {
+        walk(ch, out);
+      }
+    });
+  };
+  const root = document.createElement('div');
+  walk(parsed.body, root);
+  return root.innerHTML;
+}
+
+function stripTags_(html) {
+  const tmp = document.createElement('div');
+  tmp.innerHTML = sanitizeEtapesHtml(html);
+  return (tmp.textContent || '').trim();
+}
+
+// Découpe un déroulement en étapes (fragments HTML sûrs, un par étape).
+// - Avec balises HTML : assainies, puis un élément de bloc (titre, paragraphe, liste) par étape.
+// - Texte brut : un paragraphe (ligne vide) par étape ; si le texte n'a qu'un bloc,
+//   une ligne par étape ; une suite de lignes « - … » devient une liste.
+// Découpe un déroulement en blocs : titres de section (title: true, jamais
+// numérotés) et étapes. Retours de test du 2026-12-30 pris en compte :
+// - les espaces autour des balises en ligne sont PRÉSERVÉS (aucun trim des
+//   nœuds texte, seuls les bords du bloc final sont rognés) ;
+// - un <h3>/<h4> est un titre de section, pas une étape ;
+// - le texte libre hors balises de bloc est découpé PAR LIGNE (une ligne =
+//   une étape), au lieu d'être regroupé en un seul bloc.
+// - Texte brut : une ligne = une étape (lignes vides = simples séparateurs) ;
+//   une suite de lignes « - … » devient une étape-liste.
+function etapesBlocks(text) {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  if (/<\/?[a-z][^>]*>/i.test(t)) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = sanitizeEtapesHtml(t);
+    const blocks = [];
+    let line = '';
+    const flushLine = () => {
+      const s = line.trim();
+      if (s) blocks.push({ title: false, html: s });
+      line = '';
+    };
+    const pushText = (txt) => {
+      String(txt).split('\n').forEach((part, i) => {
+        if (i > 0) flushLine();
+        if (part) line += esc(part);
+      });
+    };
+    tmp.childNodes.forEach((ch) => {
+      if (ch.nodeType === 3) { pushText(ch.textContent); return; }
+      if (ch.nodeType !== 1) return;
+      const tag = ch.tagName;
+      if (tag === 'H3' || tag === 'H4') {
+        flushLine();
+        blocks.push({ title: true, html: ch.outerHTML });
+      } else if (tag === 'P' || tag === 'UL' || tag === 'OL') {
+        flushLine();
+        blocks.push({ title: false, html: ch.outerHTML });
+      } else if (tag === 'BR') {
+        flushLine();
+      } else {
+        line += ch.outerHTML;
+      }
+    });
+    flushLine();
+    return blocks.length ? blocks : [{ title: false, html: tmp.innerHTML }];
+  }
+  // Texte brut : une ligne = une étape (les lignes vides ne sont que des
+  // séparateurs) ; une suite de lignes « - … » devient une étape-liste.
+  const lines = t.split('\n').map((l) => l.trim()).filter(Boolean);
+  const out = [];
+  let listBuf = [];
+  const flushList = () => {
+    if (!listBuf.length) return;
+    if (listBuf.length === 1) out.push({ title: false, html: esc(listBuf[0]) });
+    else out.push({ title: false, html: `<ul>${listBuf.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` });
+    listBuf = [];
+  };
+  for (const l of lines) {
+    if (/^[-•]\s+/.test(l)) listBuf.push(l.replace(/^[-•]\s+/, ''));
+    else { flushList(); out.push({ title: false, html: esc(l) }); }
+  }
+  flushList();
+  return out;
+}
+
+// ---------- #110 : mode cuisine (plein écran, écran allumé, suivi au toucher) ----------
+let cookState = null; // { rid, ings: {ingId: true}, steps: {index: true} }
+let cookWakeWasDesired = false;
+
+function cookStorageKey_(rid) { return 'cook:' + rid; }
+
+function loadCookState_(rid) {
+  try {
+    const raw = localStorage.getItem(cookStorageKey_(rid));
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && typeof p === 'object') return { rid, ings: p.ings || {}, steps: p.steps || {} };
+    }
+  } catch (_) { /* stockage indisponible : état en mémoire seulement */ }
+  return { rid, ings: {}, steps: {} };
+}
+
+function saveCookState_() {
+  if (!cookState) return;
+  try {
+    localStorage.setItem(cookStorageKey_(cookState.rid), JSON.stringify({ ings: cookState.ings, steps: cookState.steps }));
+  } catch (_) { /* idem */ }
+}
+
+function openCook(rid) {
+  const r = DATA.recettes.find((x) => x.id === rid);
+  if (!r) return;
+  cookState = loadCookState_(rid);
+  cookWakeWasDesired = wakeLockDesired;
+  wakeLockDesired = true;
+  acquireWakeLock(true);
+  const ov = $('cookOverlay');
+  if (ov) ov.style.display = 'flex';
+  renderCook();
+}
+
+function closeCook() {
+  const ov = $('cookOverlay');
+  if (ov) ov.style.display = 'none';
+  cookState = null;
+  if (!cookWakeWasDesired) releaseWakeLock(true);
+  renderRecetteDetail();
+}
+
+function toggleCookIng(ingId) {
+  if (!cookState) return;
+  if (cookState.ings[ingId]) delete cookState.ings[ingId];
+  else cookState.ings[ingId] = true;
+  saveCookState_();
+  renderCook();
+}
+
+function toggleCookStep(idx) {
+  if (!cookState) return;
+  if (cookState.steps[idx]) delete cookState.steps[idx];
+  else cookState.steps[idx] = true;
+  saveCookState_();
+  renderCook();
+}
+
+function resetCook() {
+  if (!cookState) return;
+  cookState.ings = {};
+  cookState.steps = {};
+  saveCookState_();
+  renderCook();
+}
+
+function cookStepPersons(d) {
+  if (!cookState) return;
+  const r = DATA.recettes.find((x) => x.id === cookState.rid);
+  if (!r) return;
+  setPersons(r.id, personsOf(r) + d);
+}
+
+function renderCook() {
+  const box = $('cookBody');
+  if (!box || !cookState) return;
+  const r = DATA.recettes.find((x) => x.id === cookState.rid);
+  if (!r) { closeCook(); return; }
+  const pers = personsOf(r);
+  const title = $('cookTitle');
+  if (title) title.textContent = r.recette;
+  const persEl = $('cookPers');
+  if (persEl) persEl.textContent = String(pers);
+  const ings = ingsOf(r.id);
+  const ingsHtml = ings.length
+    ? ings.map((ing) => {
+      const done = !!cookState.ings[ing.id];
+      const q = ingQty(r, ing);
+      const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
+      return `<button type="button" class="cook-ing${done ? ' done' : ''}" onclick="toggleCookIng('${jsStr(ing.id)}')"><span class="cook-check">${done ? '✓' : ''}</span><span class="cook-ing-name">${esc(ing.name)}</span><span class="cook-ing-qty">${fmtQty(q)}${unitStr}</span></button>`;
+    }).join('')
+    : '<div class="cook-empty">Aucun ingrédient.</div>';
+  const blocks = etapesBlocks(r.etapes);
+  const stepTotal = blocks.filter((b) => !b.title).length;
+  let firstOpenStep = -1;
+  { let k = -1; for (const b of blocks) { if (b.title) continue; k += 1; if (!cookState.steps[k]) { firstOpenStep = k; break; } } }
+  let stepIdx = -1;
+  const stepsHtml = stepTotal
+    ? blocks.map((b) => {
+      if (b.title) return `<div class="cook-section">${b.html}</div>`;
+      stepIdx += 1;
+      const done = !!cookState.steps[stepIdx];
+      const cls = `cook-step${done ? ' done' : ''}${stepIdx === firstOpenStep ? ' current' : ''}`;
+      return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${b.html}</div></div>`;
+    }).join('')
+    : '<div class="cook-empty">Aucune étape — ajoutez le déroulement depuis la fiche recette.</div>';
+  box.innerHTML =
+    `<h3 class="cook-h">Ingrédients <span class="cook-h-sub">pour ${pers} pers.</span></h3><div class="cook-ings">${ingsHtml}</div>` +
+    `<h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div>`;
+}
+
+// Rendu du déroulement pour la fiche recette : les titres de section sont
+// affichés tels quels (non numérotés), les étapes sont numérotées dès qu'il
+// y en a plusieurs.
+function renderEtapesHtml(text) {
+  const blocks = etapesBlocks(text);
+  if (!blocks.length) return '';
+  const nbSteps = blocks.filter((b) => !b.title).length;
+  let n = 0;
+  return `<div class="prep-flow">${blocks.map((b) => {
+    if (b.title) return `<div class="prep-section">${b.html}</div>`;
+    n += 1;
+    if (nbSteps <= 1) return `<div class="prep-plain">${b.html}</div>`;
+    return `<div class="prep-step"><span class="prep-step-num">${n}</span><div class="prep-step-body">${b.html}</div></div>`;
+  }).join('')}</div>`;
+}
+
+// ---------- #111 : éditeur visuel (WYSIWYG) du déroulement ----------
+// Bascule entre le textarea (source lue à l'enregistrement) et un éditeur
+// contenteditable muni d'une barre d'outils (Section, Gras, Italique, Liste).
+// Rien n'est converti tant que le mode visuel n'est pas activé ; à la
+// désactivation et avant chaque enregistrement, le HTML de l'éditeur est
+// recopié dans le textarea. Dans l'éditeur, « Entrée » crée un nouveau
+// paragraphe, donc une nouvelle étape ; « Section » crée un titre <h4>.
+const etapesEditors_ = {}; // textareaId -> { ta, rich, toolbar, btn, active }
+
+function etapesTextToRich_(text) {
+  const t = String(text || '').trim();
+  if (!t) return '<p><br></p>';
+  // Passe par etapesBlocks pour les deux cas (texte et HTML) : chaque étape
+  // devient un vrai paragraphe de l'éditeur, chaque titre reste un <h4>.
+  return etapesBlocks(t).map((b) => {
+    if (b.title) return b.html;
+    if (/^<(ul|ol|p)[ >]/i.test(b.html)) return b.html;
+    return `<p>${b.html}</p>`;
+  }).join('');
+}
+
+function etapesRichToStored_(rich) {
+  const parts = [];
+  let buf = '';
+  const flush = () => { const s = buf.trim(); if (s) parts.push(`<p>${s}</p>`); buf = ''; };
+  rich.childNodes.forEach((ch) => {
+    if (ch.nodeType === 3) {
+      String(ch.textContent).split('\n').forEach((part, i) => {
+        if (i > 0) flush();
+        if (part) buf += esc(part);
+      });
+      return;
+    }
+    if (ch.nodeType !== 1) return;
+    if (['H3', 'H4', 'P', 'UL', 'OL', 'DIV'].includes(ch.tagName)) { flush(); parts.push(ch.outerHTML); }
+    else if (ch.tagName === 'BR') { flush(); }
+    else { buf += ch.outerHTML; }
+  });
+  flush();
+  return parts.join('\n').slice(0, 10000);
+}
+
+function initEtapesEditor(textareaId) {
+  const ta = $(textareaId);
+  if (!ta || ta.dataset.wysiwygInit) return;
+  ta.dataset.wysiwygInit = '1';
+  const anchor = ta.closest('label') || ta;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'etapes-toggle';
+  btn.textContent = '✏️ Éditeur visuel';
+  btn.addEventListener('click', () => toggleEtapesEditor(textareaId));
+  const toolbar = document.createElement('div');
+  toolbar.className = 'etapes-toolbar';
+  toolbar.style.display = 'none';
+  toolbar.innerHTML =
+    '<button type="button" data-cmd="h4">Section</button>' +
+    '<button type="button" data-cmd="bold"><strong>Gras</strong></button>' +
+    '<button type="button" data-cmd="italic"><em>Italique</em></button>' +
+    '<button type="button" data-cmd="list">Liste</button>' +
+    '<span class="etapes-toolbar-hint">Entrée = nouvelle étape</span>';
+  toolbar.querySelectorAll('button').forEach((b) => {
+    b.addEventListener('mousedown', (ev) => { ev.preventDefault(); etapesCmd(textareaId, b.dataset.cmd); });
+  });
+  const rich = document.createElement('div');
+  rich.className = 'etapes-rich recette-prep-body';
+  rich.contentEditable = 'true';
+  rich.style.display = 'none';
+  anchor.insertAdjacentElement('afterend', rich);
+  anchor.insertAdjacentElement('afterend', toolbar);
+  anchor.insertAdjacentElement('afterend', btn);
+  etapesEditors_[textareaId] = { ta, rich, toolbar, btn, active: false };
+}
+
+function toggleEtapesEditor(textareaId) {
+  const ed = etapesEditors_[textareaId];
+  if (!ed) return;
+  if (!ed.active) {
+    ed.rich.innerHTML = etapesTextToRich_(ed.ta.value);
+    ed.ta.style.display = 'none';
+    ed.toolbar.style.display = '';
+    ed.rich.style.display = '';
+    ed.btn.textContent = '⌨️ Mode texte (balises)';
+    ed.active = true;
+    ed.rich.focus();
+  } else {
+    syncEtapesEditor(textareaId);
+    ed.ta.style.display = '';
+    ed.toolbar.style.display = 'none';
+    ed.rich.style.display = 'none';
+    ed.btn.textContent = '✏️ Éditeur visuel';
+    ed.active = false;
+    ed.ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+function syncEtapesEditor(textareaId) {
+  const ed = etapesEditors_[textareaId];
+  if (ed && ed.active) ed.ta.value = etapesRichToStored_(ed.rich);
+}
+
+function etapesCmd(textareaId, cmd) {
+  const ed = etapesEditors_[textareaId];
+  if (!ed || !ed.active) return;
+  ed.rich.focus();
+  if (cmd === 'h4') document.execCommand('formatBlock', false, 'H4');
+  else if (cmd === 'bold') document.execCommand('bold', false, null);
+  else if (cmd === 'italic') document.execCommand('italic', false, null);
+  else if (cmd === 'list') document.execCommand('insertUnorderedList', false, null);
+}
+
 function renderRecetteDetail() {
   const box = $('viewRecetteDetail');
   if (!box) return;
@@ -1545,17 +2015,18 @@ function renderRecetteDetail() {
     `<div class="recette-prep-card">` +
       `<div class="recette-prep-head"><h3>📝 Préparation</h3>${etapesText ? `<button type="button" class="recette-prep-edit" onclick="editRecette('${jsStr(r.id)}','eEtapes')">✎ Modifier</button>` : ''}</div>` +
       (etapesText
-        ? `<div class="recette-prep-body">${esc(etapesText)}</div>`
+        ? `<div class="recette-prep-body">${renderEtapesHtml(etapesText)}</div>`
         : `<button type="button" class="prep-add-btn" onclick="editRecette('${jsStr(r.id)}','eEtapes')">＋ Ajouter les étapes</button>`) +
     `</div>`;
 
   box.innerHTML =
     `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><span class="icon">${iconRecette(r)}</span><span class="vtitle">${esc(r.recette)}</span><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('${jsStr(r.id)}')">✎</button><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
     subbarHtml +
-    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button></div>` +
+    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button></div>` +
     ingsHtml +
     prepHtml;
   box.style.display = '';
+  if (cookState) renderCook();
 }
 async function setPersons(id, n) {
   n = Math.max(1, Math.min(99, Math.round(Number(n) || 1)));
@@ -1782,7 +2253,9 @@ function buildRecapData() {
     const name = c.article.trim();
     const nk = name.toLowerCase();
     const panier = c.panier || 'Vide';
-    const p = parseCourseQty_(c.quantite);
+    const p = (typeof c.qteNombre === 'number' && c.qteNombre > 0)
+      ? { qty: c.qteNombre, unit: c.qteUnite || 'pièce' }
+      : parseCourseQty_(c.quantite);
     let done = false;
     if (p) {
       const candidates = byName[nk] || [];
@@ -2078,11 +2551,11 @@ function renderRecapNb() {
   if (!c) { closeRecapNb(); return; }
   const nb = Number(c.nb) || 0;
   $('recapNbTitle').textContent = c.article;
-  $('recapNbUnit').textContent = c.quantite || '—';
+  $('recapNbUnit').textContent = fmtCourseQty(c) || '—';
   $('recapNbVal').textContent = nb;
   $('recapNbTotal').textContent = _recapNbUnitQty != null
     ? `Total : ${fmtQty(_recapNbUnitQty * nb)} ${_recapNbLineUnit}`
-    : `Total : ${c.quantite ? c.quantite + ' · ' : ''}×${nb}`;
+    : `Total : ${fmtCourseQty(c) ? fmtCourseQty(c) + ' · ' : ''}×${nb}`;
 }
 async function recapNbStep(dir) {
   const c = DATA.courses.find((x) => x.id === _recapNbId); if (!c) return;
@@ -2928,7 +3401,7 @@ async function confirmImportRecette() {
     const batch = writeBatch(db);
     if (shouldWriteTitle) {
       const titre = String(sel.recette || '').trim().slice(0, 200);
-      const preparation = String(sel.etapes || '').slice(0, 10000);
+      const preparation = stripTags_(String(sel.etapes || '')).slice(0, 10000);
       if (existingDoc) {
         batch.update(doc(db, 'mealTitles', existingDoc.id), {
           titre,
@@ -4006,7 +4479,7 @@ function buildAccountAiPrompt(target) {
     `1. Contexte & valeurs valides : GET /me`,
     `2. Courses :`,
     `   - GET /courses?q=lait&aAcheter=true&rayon=...&panier=...`,
-    `   - POST /courses/bulk  { "items": [{ "article": "Lait demi-écrémé", "nb": 2, "mode": "add", "quantite": "1 L", "theme": "Produits laitiers", "panier": "Panier Auchan", "frequence": "Récurrent" }] }`,
+    `   - POST /courses/bulk  { "items": [{ "article": "Lait demi-écrémé", "nb": 2, "mode": "add", "qteNombre": 1, "qteUnite": "l", "theme": "Produits laitiers", "panier": "Panier Auchan", "frequence": "Récurrent" }] }`,
     `   - PATCH /courses/{id}  (mettre "nb": 0 pour rayer un article acheté)`,
     `   - DELETE /courses/{id} (uniquement sur demande explicite)`,
     `3. Récapitulatif par rayon : GET /recap`,
@@ -4025,6 +4498,7 @@ function buildAccountAiPrompt(target) {
     `- panier : "Vide" | "Panier Auchan" | "Panier Leclerc"`,
     `- frequence : "Non définie" | "Récurrent" | "Rare"`,
     `- categorie (recettes) : "Apéro" | "Entrée" | "Plat" | "Dessert" | "Boisson"`,
+    `- qteUnite (articles) : valeur de unitesArticles renvoyée par GET /me. La quantité d'un article se donne en nombre + unité ("qteNombre": 500, "qteUnite": "g") ; le libellé "quantite" est alors composé automatiquement.`,
     `- repas : "Midi" | "Soir" | catégorie de eventCats`,
     `- partie : "Entrée" | "Plat" | "Dessert"`,
     ``,
@@ -4275,7 +4749,33 @@ async function confirmSaveAdmin() {
 
 function onVersionBannerTap() { window.location.reload(); }
 
+// #112 : surveillance de version — la révision Cloud Run lue au chargement est
+// relue périodiquement (et au retour au premier plan) ; si elle change, une
+// nouvelle version a été déployée : on affiche la bannière pour proposer le
+// rechargement, au lieu de laisser l'utilisateur sur une version périmée.
+let appRevisionSeen_ = null;
+async function checkAppRevision_(first) {
+  try {
+    const res = await fetch('/api/version', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const rev = data && data.revision;
+    if (!rev || rev === 'dev') return;
+    if (first || appRevisionSeen_ == null) { appRevisionSeen_ = rev; return; }
+    if (rev !== appRevisionSeen_) {
+      const b = $('versionBanner');
+      if (b) b.style.display = 'block';
+    }
+  } catch (_) { /* hors-ligne : nouvel essai au prochain cycle */ }
+}
+checkAppRevision_(true);
+setInterval(() => checkAppRevision_(false), 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkAppRevision_(false);
+});
+
 const OVERLAY_CLOSERS = {
+  cookOverlay: closeCook,
   confirmOverlay: closeConfirm,
   ingEditOverlay: closeIngEdit,
   recapPickOverlay: closeRecapPick,
@@ -4428,10 +4928,13 @@ Object.assign(window, {
   setAccountPromptTarget, updateAccountPrompt, copyAccountPrompt, copyAccountMcpConfig,
   openEventAccess, closeEventAccess, addEventMember, removeEventMember,
   onVersionBannerTap,
+  editStepNb,
+  openCook, closeCook, toggleCookIng, toggleCookStep, resetCook, cookStepPersons,
 });
 
 applyFiltersUi();
 updateFabVisibility();
+initEtapesEditor('nrEtapes');
 
 // Bootstrap auth state listener
 if (!normalizeLocalhostForAuth()) {

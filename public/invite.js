@@ -802,6 +802,31 @@
   }
   function onVersionBannerTap() { window.location.reload(); }
 
+  // #112 : même surveillance de version que l'application principale — la
+  // révision Cloud Run lue au chargement est relue périodiquement ; si elle
+  // change, la bannière de mise à jour s'affiche.
+  var inviteRevisionSeen_ = null;
+  function checkInviteRevision_(first) {
+    if (!window.fetch) return;
+    fetch('/api/version', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) return null;
+      return res.json();
+    }).then(function (data) {
+      var rev = data && data.revision;
+      if (!rev || rev === 'dev') return;
+      if (first || inviteRevisionSeen_ == null) { inviteRevisionSeen_ = rev; return; }
+      if (rev !== inviteRevisionSeen_) {
+        var b = $('versionBanner');
+        if (b) b.style.display = 'block';
+      }
+    }).catch(function () { /* hors-ligne : nouvel essai au prochain cycle */ });
+  }
+  checkInviteRevision_(true);
+  setInterval(function () { checkInviteRevision_(false); }, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') checkInviteRevision_(false);
+  });
+
   var OVERLAY_CLOSERS = {
     confirmOverlay: closeConfirm,
     partOverlay: closePart,
