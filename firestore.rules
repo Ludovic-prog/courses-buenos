@@ -58,6 +58,11 @@ rules_version = '2';
 //   date (YYYY-MM-DD, dénormalisée depuis le repas, doit être égale à la date du repas),
 //   recetteId (string 1..128 single-segment, immutable FK -> /recettes),
 //   personnes (int 1..99), aAcheter (bool), ordre (number 0..100000),
+//   ingredientsExclus (optionnel, 6e série : liste d'identifiants d'ingrédients
+//   de la recette exclus du récap pour ce placement, liste de chaînes
+//   dédoublonnée, 0..200 éléments non vides, longueur totale bornée par
+//   isValidStringList — borne 128 nominale par élément, appliquée en
+//   moyenne via la longueur jointe, réserve de l'audit de la 6e série),
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /eventRecipeBlocks/{blockId} (événements #122)
 //   fields: householdId ('famille-bueno'), eventId (string 1..128 single-segment, immutable FK -> /events),
@@ -323,7 +328,7 @@ service cloud.firestore {
 
     function isValidPlanningPlacement(data) {
       return hasRequiredFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'repasId', 'date', 'recetteId', 'personnes', 'aAcheter', 'ordre', 'ingredientsExclus', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && isSingleSegmentId(data.repasId)
         && isValidDateRequired(data.date)
@@ -331,6 +336,7 @@ service cloud.firestore {
         && data.personnes is int && data.personnes >= 1 && data.personnes <= 99
         && data.aAcheter is bool
         && data.ordre is number && data.ordre >= 0 && data.ordre <= 100000
+        && (!('ingredientsExclus' in data) || isValidStringList(data.ingredientsExclus, 0, 200, 128))
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

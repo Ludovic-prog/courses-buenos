@@ -106,7 +106,7 @@
   <div id="listEventItems"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recapEvent()">Récap des repas</button>
   <button class="extractbtn" onclick="openExtractChoice()">Extraire les courses</button>
-  <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer le repas (PDF)</button>
+  <button class="extractbtn" id="printMealBtn" style="display:none;background:#28511f;color:#fff" onclick="printMeal()">🖨️ Imprimer les repas (PDF)</button>
 </div>
 <div class="overlay" id="editOverlay" onclick="if(event.target===this)closeEdit()"><div class="sheet">
   <div class="edit-head">
@@ -246,6 +246,13 @@
   <div id="planAddTypes" class="plan-type-list"></div>
   <button class="grey" onclick="closePlanAdd()">Annuler</button>
 </div></div>
+<div class="overlay center" id="planIngsOverlay" style="z-index:62" onclick="if(event.target===this)closePlanIngs()"><div class="sheet">
+  <h2 id="planIngsTitle">Ingrédients à acheter</h2>
+  <div class="sub" id="planIngsSub" style="margin-bottom:10px"></div>
+  <div class="chips" style="padding:2px 0 8px"><button type="button" class="chip" onclick="setAllPlanIngs(true)">Tout cocher</button><button type="button" class="chip" onclick="setAllPlanIngs(false)">Tout décocher</button></div>
+  <div id="planIngsList"></div>
+  <button class="grey" onclick="closePlanIngs()">Fermer</button>
+</div></div>
 <div class="overlay center" id="blockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockEditor()"><div class="sheet">
   <h2 id="blockEditorTitle">Bloc recette</h2>
   <div class="flabel" style="padding-left:0">Titre du bloc</div>
@@ -371,14 +378,24 @@
 <div class="overlay" id="addEventItemOverlay" style="z-index:60" onclick="if(event.target===this)closeAddEventItem()"><div class="sheet">
   <h2>＋ Ajouter un article</h2>
   <div class="sub" id="addEventItemSub" style="margin-bottom:10px"></div>
-  <div class="grid">
-    <label class="wide" style="font-size:13px;color:#5a6b5a">Article *<input id="aeName" placeholder="Ex. Tomates cerises" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
-    <label style="font-size:13px;color:#5a6b5a">Quantité<input id="aeQty" type="number" min="1" max="999" value="1" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
-    <label style="font-size:13px;color:#5a6b5a">Rayon<select id="aeRayon" style="margin-top:4px"></select></label>
-    <label style="font-size:13px;color:#5a6b5a">Quantité (nombre)<input id="aeQteNombre" type="text" inputmode="decimal" placeholder="Ex. 500, 1, 1,5…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
-    <label style="font-size:13px;color:#5a6b5a">Unité<select id="aeQteUnite" style="margin-top:4px"></select></label>
-    <label class="wide" style="font-size:13px;color:#5a6b5a">Commentaire<input id="aeComment" placeholder="Précision, taille, quantité…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
+  <div class="flabel" style="padding-left:0">Nom</div>
+  <input id="aeName" placeholder="Ex. Tomates cerises" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}">
+  <div class="flabel" style="padding-left:0">Quantité (nombre)</div>
+  <input id="aeQteNombre" type="text" inputmode="decimal" placeholder="Ex. 500, 1, 1,5…" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}">
+  <div class="flabel" style="padding-left:0">Unité</div>
+  <select id="aeQteUnite"></select>
+  <div class="flabel" style="padding-left:0">Rayon</div>
+  <select id="aeRayon"></select>
+  <div id="aePartWrap" style="display:none">
+    <div class="flabel" style="padding-left:0">Partie du repas</div>
+    <div class="seg">
+      <button type="button" id="aeSgEntree" onclick="setAddItemPart('Entrée')">🥗 Entrée</button>
+      <button type="button" id="aeSgPlat" onclick="setAddItemPart('Plat')">🍽️ Plat</button>
+      <button type="button" id="aeSgDessert" onclick="setAddItemPart('Dessert')">🍰 Dessert</button>
+    </div>
   </div>
+  <div class="flabel" style="padding-left:0">Commentaire</div>
+  <input id="aeComment" placeholder="Précision, quantité…" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}">
   <button type="button" onclick="saveAddEventItem()">Ajouter</button>
   <button type="button" class="grey" onclick="closeAddEventItem()">Annuler</button>
 </div></div>

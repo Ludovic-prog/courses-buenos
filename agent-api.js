@@ -7,13 +7,14 @@ const PANIERS = ['Vide', 'Panier Auchan', 'Panier Leclerc'];
 const FREQUENCES = ['Non définie', 'Récurrent', 'Rare'];
 const RECETTE_CATS = ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'];
 const RECETTE_STATUTS = ['Idée', 'Dans le panier'];
-const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', ''];
-// Unités des articles de courses (#109) : liste contrôlée alignée sur les ingrédients,
-// complétée de l'unité propre aux articles (tranche). Revue du 2026-12-30 (#115) :
-// gousse, lamelle, bocal, botte, pincée, noisette, laitue, pain, paquet et sachet
-// retirées (remplacées surtout par « pièce », ou par le nom pour gousse/pincée) ;
-// « boîte » ajoutée.
+// Unités des articles de courses (#109) : liste contrôlée. Revue du
+// 2026-12-30 (#115) : gousse, lamelle, bocal, botte, pincée, noisette,
+// laitue, pain, paquet et sachet retirées (remplacées surtout par
+// « pièce », ou par le nom pour gousse/pincée) ; « boîte » ajoutée.
+// 6e série : référentiel UNIQUE partagé articles + ingrédients —
+// ING_UNITS EST COURSE_UNITS (« tranche » comprise), comme dans l'app.
 const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', 'tranche', ''];
+const ING_UNITS = COURSE_UNITS;
 
 // Types de repas du semainier (#118) : liste unique et ordonnée, partagée avec
 // les événements (#122). Dans les événements, l'ancien libellé « Soir » est
@@ -43,6 +44,20 @@ function cleanPersonnes(v, def) {
   const n = Math.round(Number(v));
   if (!Number.isFinite(n) || n < 1 || n > 99) return null;
   return n;
+}
+
+// Liste d'identifiants (6e série : ingredientsExclus des placements) —
+// mêmes bornes que les règles Firestore (isValidStringList 0..200,
+// éléments de 1..128 caractères, sans doublon). Renvoie null si la
+// valeur fournie n'est pas une liste valide.
+function cleanIdList(v) {
+  if (!Array.isArray(v)) return null;
+  const out = [];
+  for (const x of v) {
+    if (typeof x !== 'string' || x.length < 1 || x.length > 128) return null;
+    if (!out.includes(x)) out.push(x);
+  }
+  return out.length <= 200 ? out : null;
 }
 
 function cleanQteNombre(v) {
@@ -454,6 +469,11 @@ function createAgentModule(deps) {
       categorie: rec && RECETTE_CATS.includes(rec.categorie) ? rec.categorie : 'Plat',
       personnes: Math.max(1, Math.min(99, Math.round(Number(d.personnes) || 4))),
       aAcheter: d.aAcheter === true,
+      // 6e série : ingrédients exclus du récap pour ce placement
+      // (identifiants d'ingrédients de la recette) — défaut : aucun.
+      ingredientsExclus: Array.isArray(d.ingredientsExclus)
+        ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
+        : [],
       ordre: Number(d.ordre) || 0,
     };
   }
@@ -1009,7 +1029,10 @@ function createAgentModule(deps) {
       for (const doc of ingSnap.docs) {
         const ing = doc.data() || {};
         if (!ingsByRecette.has(ing.recetteId)) ingsByRecette.set(ing.recetteId, []);
-        ingsByRecette.get(ing.recetteId).push(ing);
+        // L'identifiant du document est joint : la sélection
+        // d'ingrédients d'un placement (ingredientsExclus, 6e série)
+        // référence les ingrédients par leur identifiant.
+        ingsByRecette.get(ing.recetteId).push({ ...ing, id: doc.id });
       }
       for (const doc of planPlSnap.docs) {
         const p = doc.data() || {};
@@ -1019,7 +1042,11 @@ function createAgentModule(deps) {
         const meal = mealById.get(p.repasId) || {};
         const pers = Math.max(1, Math.min(99, Math.round(Number(p.personnes) || 4)));
         const label = `${rec.recette || ''} · ${meal.date || p.date || ''} ${meal.type || ''}`.trim();
+        // 6e série : seuls les ingrédients NON exclus du placement
+        // entrent dans le récap (même calcul que l'app cliente).
+        const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
         for (const ing of ingsByRecette.get(p.recetteId) || []) {
+          if (excl.includes(ing.id)) continue;
           const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * pers;
           if (Math.round(q * 1e6) <= 0) continue;
           addLine(ing, q, { type: 'planning', name: label, qty: Math.round(q * 100) / 100 });
@@ -1532,6 +1559,11 @@ function createAgentModule(deps) {
       if (!repasId || !recetteId) throw httpError(400, 'repasId et recetteId sont requis.');
       const personnes = cleanPersonnes(body.personnes, 4);
       if (personnes === null) throw httpError(400, 'Nombre de personnes invalide (1 à 99).');
+      let ingredientsExclus;
+      if (body.ingredientsExclus !== undefined) {
+        ingredientsExclus = cleanIdList(body.ingredientsExclus);
+        if (ingredientsExclus === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
+      }
       const [mealSnap, recSnap] = await Promise.all([
         db.collection('planningMeals').doc(repasId).get(),
         db.collection('recettes').doc(recetteId).get(),
@@ -1549,6 +1581,7 @@ function createAgentModule(deps) {
         recetteId,
         personnes,
         aAcheter: body.aAcheter === true,
+        ...(ingredientsExclus !== undefined ? { ingredientsExclus } : {}),
         ordre,
         createdByUid: `agent:${agent.id}`.slice(0, 128),
         createdAt: now,
@@ -1574,6 +1607,11 @@ function createAgentModule(deps) {
         upd.personnes = p;
       }
       if (fields.aAcheter !== undefined) upd.aAcheter = fields.aAcheter === true;
+      if (fields.ingredientsExclus !== undefined) {
+        const list = cleanIdList(fields.ingredientsExclus);
+        if (list === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
+        upd.ingredientsExclus = list;
+      }
       if (fields.ordre !== undefined) {
         const o = Number(fields.ordre);
         if (!Number.isFinite(o) || o < 0 || o > 100000) throw httpError(400, 'Ordre invalide.');
@@ -1912,7 +1950,7 @@ function createAgentModule(deps) {
         '/recap': {
           get: {
             operationId: 'getRecap',
-            summary: 'Récapitulatif fusionné par rayon (courses à acheter + recettes cochées du catalogue + placements du semainier cochés, cumulés sans dédoublonnage)',
+            summary: 'Récapitulatif fusionné par rayon (courses à acheter + recettes cochées du catalogue + placements du semainier cochés, hors ingrédients exclus par placement, cumulés sans dédoublonnage)',
             responses: { '200': { description: 'OK' } },
           },
         },
@@ -1986,7 +2024,7 @@ function createAgentModule(deps) {
         '/planning/placements': {
           post: {
             operationId: 'createPlacement',
-            summary: 'Placer une recette dans un repas du semainier (personnes, aAcheter)',
+            summary: 'Placer une recette dans un repas du semainier (personnes, aAcheter, ingredientsExclus optionnel)',
             requestBody: {
               required: true,
               content: {
@@ -1999,6 +2037,7 @@ function createAgentModule(deps) {
                       recetteId: { type: 'string' },
                       personnes: { type: 'integer', minimum: 1, maximum: 99 },
                       aAcheter: { type: 'boolean' },
+                      ingredientsExclus: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Identifiants des ingrédients de la recette à exclure du récap pour ce placement (défaut : aucun).' },
                     },
                   },
                 },
@@ -2010,7 +2049,7 @@ function createAgentModule(deps) {
         '/planning/placements/{id}': {
           patch: {
             operationId: 'updatePlacement',
-            summary: 'Modifier un placement (personnes, aAcheter, ordre)',
+            summary: 'Modifier un placement (personnes, aAcheter, ordre, ingredientsExclus)',
             parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
             responses: { '200': { description: 'OK' } },
           },
@@ -2323,7 +2362,7 @@ function createAgentModule(deps) {
     {
       name: 'get_recap',
       scope: 'full',
-      description: 'Calcule le récapitulatif de courses fusionné par rayon (articles nb > 0 + ingrédients des recettes cochées du catalogue + ingrédients des placements du semainier cochés, cumulés sans dédoublonnage).',
+      description: 'Calcule le récapitulatif de courses fusionné par rayon (articles nb > 0 + ingrédients des recettes cochées du catalogue + ingrédients des placements du semainier cochés, hors ingrédients exclus par placement via ingredientsExclus, cumulés sans dédoublonnage).',
       inputSchema: { type: 'object', properties: {} },
     },
     {
@@ -2360,7 +2399,7 @@ function createAgentModule(deps) {
     {
       name: 'add_placement',
       scope: 'full',
-      description: 'Place une recette dans un repas du semainier, avec un nombre de personnes propre au placement et une coche « à acheter » propre au placement (cumulée avec la coche du catalogue dans le récapitulatif).',
+      description: 'Place une recette dans un repas du semainier, avec un nombre de personnes propre au placement et une coche « à acheter » propre au placement (cumulée avec la coche du catalogue dans le récapitulatif). ingredientsExclus (optionnel) : identifiants des ingrédients de la recette à exclure du récap pour ce placement.',
       inputSchema: {
         type: 'object',
         required: ['repasId', 'recetteId'],
@@ -2369,13 +2408,14 @@ function createAgentModule(deps) {
           recetteId: { type: 'string' },
           personnes: { type: 'integer', minimum: 1, maximum: 99 },
           aAcheter: { type: 'boolean' },
+          ingredientsExclus: { type: 'array', items: { type: 'string' } },
         },
       },
     },
     {
       name: 'update_placement',
       scope: 'full',
-      description: 'Modifie un placement du semainier (personnes, aAcheter, ordre).',
+      description: 'Modifie un placement du semainier (personnes, aAcheter, ordre, ingredientsExclus).',
       inputSchema: {
         type: 'object',
         required: ['id'],
@@ -2384,6 +2424,7 @@ function createAgentModule(deps) {
           personnes: { type: 'integer', minimum: 1, maximum: 99 },
           aAcheter: { type: 'boolean' },
           ordre: { type: 'number' },
+          ingredientsExclus: { type: 'array', items: { type: 'string' } },
         },
       },
     },

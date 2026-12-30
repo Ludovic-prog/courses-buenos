@@ -48,11 +48,16 @@ function unmapMealType(s) { return s === 'Dîner' ? 'Soir' : s; }
 function mealTypeIdx(t) { const i = MEAL_TYPES.indexOf(t); return i < 0 ? MEAL_TYPES.length : i; }
 function recetteCatIdx(c) { const i = RECETTE_CATS.indexOf(c); return i < 0 ? RECETTE_CATS.length : i; }
 const PARTS = ['Entrée', 'Plat', 'Dessert'];
-const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', ''];
-// #109 : unités des articles de courses — liste contrôlée alignée sur les ingrédients,
-// complétée de l'unité propre aux articles, « tranche » (miroir de COURSE_UNITS dans
-// agent-api.js). Revue du 2026-12-30 (#115) : 10 unités retirées, « boîte » ajoutée.
+// #109 : unités des articles de courses — liste contrôlée (miroir de
+// COURSE_UNITS dans agent-api.js). Revue du 2026-12-30 (#115) : 10 unités
+// retirées, « boîte » ajoutée.
+// 6e série de retours : référentiel UNIQUE partagé par les articles et les
+// ingrédients des recettes — ING_UNITS EST COURSE_UNITS (même liste, « tranche »
+// comprise). Avant, la liste ingrédients, privée de « tranche », affichait en
+// outre l'unité vide '' sous le libellé « pièce », d'où un « pièce » en double
+// dans le sélecteur d'unité d'un ingrédient (capture de Ludovic).
 const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', 'tranche', ''];
+const ING_UNITS = COURSE_UNITS;
 const QTE_PLURALS_ = {
   gousses: 'gousse', bouteilles: 'bouteille', bocaux: 'bocal', bottes: 'botte', pincées: 'pincée',
   laitues: 'laitue', pains: 'pain', noisettes: 'noisette', lamelles: 'lamelle', pièces: 'pièce',
@@ -544,6 +549,11 @@ function mapPlanningPlacement(docSnap) {
     recetteId: d.recetteId || '',
     personnes: Math.max(1, Math.min(99, Math.round(Number(d.personnes) || 4))),
     aAcheter: d.aAcheter === true,
+    // 6e série : ingrédients exclus du panier pour CE placement
+    // (identifiants d'ingrédients de la recette) — absents = tous pris.
+    ingredientsExclus: Array.isArray(d.ingredientsExclus)
+      ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x)
+      : [],
     ordre: Number(d.ordre) || 0,
     createdByUid: d.createdByUid || '',
   };
@@ -2486,11 +2496,18 @@ function openIngEdit(id) {
   const ing = id ? DATA.recetteIngs.find((x) => x.id === id) : null;
   if (id && !ing) return;
   $('ingEditTitle').textContent = ing ? 'Modifier l’ingrédient' : 'Nouvel ingrédient';
-  $('giUnit').innerHTML = ING_UNITS.map((u) => `<option value="${esc(u)}">${esc(u || 'pièce')}</option>`).join('');
+  // 6e série : même référentiel que les articles (ING_UNITS = COURSE_UNITS) et
+  // libellé « — » pour l'unité vide — l'ancien libellé « pièce » pour ''
+  // doublonnait le vrai « pièce » dans le sélecteur. Une unité héritée hors
+  // liste est PRÉSERVÉE en tête de liste (même traitement que les articles,
+  // cf. editCourse) : elle s'affiche telle quelle, sans écrasement silencieux.
+  const curIngU = ing ? (ing.unit || '') : '';
+  const ingUnitOptions = ING_UNITS.includes(curIngU) ? ING_UNITS : [curIngU, ...ING_UNITS];
+  $('giUnit').innerHTML = ingUnitOptions.map((u) => `<option value="${esc(u)}">${u ? esc(u) : '—'}</option>`).join('');
   $('giRayon').innerHTML = DATA.themes.map((t) => `<option>${esc(t)}</option>`).join('');
   $('giNom').value = ing ? ing.name : '';
   $('giBase').value = ing ? ing.base : '';
-  if (ing) { $('giUnit').value = ing.unit || ''; $('giRayon').value = ing.rayon; }
+  if (ing) { $('giUnit').value = curIngU; $('giRayon').value = ing.rayon; }
   $('ingEditOverlay').style.display = 'flex';
 }
 function closeIngEdit() { $('ingEditOverlay').style.display = 'none'; editingIngId = null; }
@@ -2618,6 +2635,24 @@ function planPlacementsOfMeal(mealId) {
 }
 function planMealById_(id) { return DATA.planningMeals.find((m) => m.id === id) || null; }
 
+// Filtre « à acheter » de la vue calendrier (6e série, même principe que
+// celui de la vue liste) : Toutes / Oui (à acheter seulement) / Non (pas
+// à acheter). Règle posée par Ludovic : le passé n'est JAMAIS « à
+// acheter » — un placement d'un jour passé ne compte pas comme à
+// acheter, même s'il est coché.
+let planBuyFilter = 'Toutes';
+function setPlanBuyFilter(v) {
+  planBuyFilter = ['Toutes', 'Oui', 'Non'].includes(v) ? v : 'Toutes';
+  render();
+}
+function planIsBuy_(p, iso, today) { return p.aAcheter === true && iso >= today; }
+function planVisiblePlacements_(mealId, iso, today) {
+  const pls = planPlacementsOfMeal(mealId);
+  if (planBuyFilter === 'Toutes') return pls;
+  const want = planBuyFilter === 'Oui';
+  return pls.filter((p) => planIsBuy_(p, iso, today) === want);
+}
+
 function setRecettesMode(m) {
   recettesMode = m === 'calendrier' ? 'calendrier' : 'liste';
   try { localStorage.setItem(PLAN_MODE_KEY, recettesMode); } catch (_) {}
@@ -2628,13 +2663,19 @@ function setRecettesMode(m) {
 function planDaySummary_(iso) {
   const meals = planMealsOfDay(iso);
   if (!meals.length) return 'Rien de planifié';
-  return meals.map((m) => {
-    const names = planPlacementsOfMeal(m.id).map((p) => {
+  const today = todayIso_();
+  const filtering = planBuyFilter !== 'Toutes';
+  const parts = [];
+  meals.forEach((m) => {
+    const names = planVisiblePlacements_(m.id, iso, today).map((p) => {
       const r = DATA.recettes.find((x) => x.id === p.recetteId);
       return r ? r.recette : '?';
     });
-    return `${MEAL_ICONS[m.type] || ''} ${m.type}${names.length ? ' : ' + names.join(', ') : ''}`;
-  }).join(' · ');
+    // Filtre actif : un repas sans placement visible sort du résumé.
+    if (filtering && !names.length) return;
+    parts.push(`${MEAL_ICONS[m.type] || ''} ${m.type}${names.length ? ' : ' + names.join(', ') : ''}`);
+  });
+  return parts.length ? parts.join(' · ') : 'Rien de planifié';
 }
 
 // Retour de test (3e série) : le « pris / pas pris » se lit d'un coup
@@ -2648,7 +2689,15 @@ function basketBtnHtml_(taken, onclickJs, title, small) {
 function planDayHtml_(iso, today) {
   const meals = planMealsOfDay(iso);
   const open = planOpenDays[iso] !== undefined ? planOpenDays[iso] : iso === today;
-  const allPl = meals.flatMap((m) => planPlacementsOfMeal(m.id));
+  // 6e série : filtre « à acheter » — les placements visibles sont ceux
+  // du filtre ; un jour qui ne contient plus rien après filtrage n'est
+  // pas affiché du tout (chaîne vide), et un repas sans placement
+  // visible est sauté. Sans filtre, visible = tout (comportement
+  // inchangé des séries précédentes).
+  const filtering = planBuyFilter !== 'Toutes';
+  const visByMeal = meals.map((m) => planVisiblePlacements_(m.id, iso, today));
+  const allPl = visByMeal.flat();
+  if (filtering && !allPl.length) return '';
   const allChecked = allPl.length > 0 && allPl.every((p) => p.aAcheter);
   let html = `<div class="plan-day${iso === today ? ' today' : ''}" id="plan-day-${iso}" data-droptarget="day" data-date="${iso}">` +
     `<div class="plan-day-head">` +
@@ -2661,8 +2710,11 @@ function planDayHtml_(iso, today) {
   } else if (!meals.length) {
     html += `<div class="count">Rien ce jour-là. Touche ＋ pour ajouter un repas.</div>`;
   } else {
-    meals.forEach((m) => {
-      const pls = planPlacementsOfMeal(m.id);
+    meals.forEach((m, mi) => {
+      const pls = visByMeal[mi];
+      // Filtre actif : un repas sans placement visible est sauté (il
+      // n'est pas « vide » pour autant — ni ligne d'ajout, ni corbeille).
+      if (filtering && !pls.length) return;
       html += `<div class="plan-meal" data-droptarget="meal" data-meal-id="${esc(m.id)}"><div class="plan-meal-head"><span class="plan-meal-title">${MEAL_ICONS[m.type] || ''} ${esc(m.type)}</span>` +
         `<button type="button" class="part-add-btn" title="Ajouter une recette" aria-label="Ajouter une recette" onclick="openPlanPick('${jsStr(m.id)}')">＋</button>` +
         (pls.length ? '' : `<button type="button" class="delbtn" title="Supprimer ce repas vide" aria-label="Supprimer ce repas vide" onclick="askDeletePlanMeal('${jsStr(m.id)}')">🗑</button>`) +
@@ -2676,9 +2728,17 @@ function planDayHtml_(iso, today) {
         // vivent les actions du placement (personnes, déplacer, retirer).
         // Appui long = glisser. 3e série : plus de type de plat affiché,
         // nombre de personnes à la suite du nom, sans le mot « pers. ».
+        // 6e série : placement au panier → bouton 🧾 en bout de ligne
+        // pour choisir LES ingrédients à mettre dans le panier (popup
+        // openPlanIngs) ; un compteur n/m signale une sélection partielle.
+        // C'est un <button> : le moteur de glisser ignore les boutons.
+        const pIngs = ingsOf(r.id);
+        const pExcl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
+        const pSel = pIngs.filter((i) => !pExcl.includes(i.id)).length;
         html += `<div class="item plan-row" data-dragkey="placement:${esc(p.id)}" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
           basketBtnHtml_(p.aAcheter, `togglePlacementBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du récap' : 'À acheter (récap)') +
           `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
+          (p.aAcheter ? `<button type="button" class="plan-ings-btn" title="Choisir les ingrédients à mettre dans le panier" aria-label="Choisir les ingrédients à mettre dans le panier" onclick="openPlanIngs('${jsStr(p.id)}')">🧾${pExcl.length ? `<span class="plan-ings-n">${pSel}/${pIngs.length}</span>` : ''}</button>` : '') +
         `</div>`;
       });
       html += '</div>';
@@ -2744,11 +2804,27 @@ function renderPlanning() {
       planTo = shiftIso_(target, 15);
     }
   }
-  let html = '<div class="plan-sentinel" id="planSentinelTop"></div>';
-  planDays_().forEach((iso) => { html += planDayHtml_(iso, today); });
+  // 6e série : rangée du filtre « à acheter » en tête du calendrier
+  // (trois états, comme la vue liste). Quand le filtre est actif et
+  // qu'aucun jour ne contient rien sur la fenêtre chargée, on n'arme
+  // PAS les sentinelles : la liste vide les rendrait toutes visibles et
+  // l'observateur étendrait la fenêtre en boucle.
+  let html = '<div class="chips plan-buy-chips" role="group" aria-label="Filtre à acheter">' +
+    [['Toutes', 'Toutes'], ['Oui', 'À acheter'], ['Non', 'Pas à acheter']].map(([v, l]) =>
+      `<button type="button" class="chip${planBuyFilter === v ? ' on' : ''}" onclick="setPlanBuyFilter('${v}')">${l}</button>`).join('') +
+    '</div><div class="plan-sentinel" id="planSentinelTop"></div>';
+  let renderedDays = 0;
+  planDays_().forEach((iso) => { const h = planDayHtml_(iso, today); if (h) renderedDays++; html += h; });
   html += '<div class="plan-sentinel" id="planSentinelBottom"></div>';
+  if (planBuyFilter !== 'Toutes' && !renderedDays) {
+    html += '<div class="count">Aucun jour à afficher avec ce filtre sur la période chargée.</div>';
+  }
   body.innerHTML = html;
-  bindPlanSentinels_();
+  if (planBuyFilter !== 'Toutes' && !renderedDays) {
+    if (_planObserver) { _planObserver.disconnect(); _planObserver = null; }
+  } else {
+    bindPlanSentinels_();
+  }
   if (restore) {
     planDidScroll = true;
     _planWasHidden = false;
@@ -3018,6 +3094,72 @@ async function togglePlanDayBuy(iso, v) {
   if (!n) return;
   try { await batch.commit(); }
   catch (err) { handleFirestoreError(err, OperationType.UPDATE, 'planningPlacements'); errorToast('Erreur de mise à jour de la journée.'); }
+}
+
+// ---------- Sélection des ingrédients d'un placement (6e série) ----------
+// Quand un placement est au panier, le bouton 🧾 en bout de ligne ouvre
+// cette popup : la liste des ingrédients de la recette (présentation
+// alignée sur la fiche : nom, quantité pour le nombre de personnes du
+// placement, rayon), chacun cochable. La sélection est propre au
+// placement et stockée en EXCLUSIONS (champ `ingredientsExclus` : les
+// identifiants des ingrédients à NE PAS mettre dans le panier) — défaut :
+// aucun exclu = tous pris, et un ingrédient ajouté plus tard à la recette
+// est inclus par défaut. Le récap (buildRecapData et API agents) ne
+// retient que les ingrédients non exclus.
+let planIngsId = null;
+function openPlanIngs(placementId) {
+  planIngsId = placementId;
+  renderPlanIngs();
+  const ov = $('planIngsOverlay');
+  if (ov) ov.style.display = 'flex';
+}
+function closePlanIngs() {
+  const ov = $('planIngsOverlay');
+  if (ov) ov.style.display = 'none';
+  planIngsId = null;
+}
+function renderPlanIngs() {
+  const p = DATA.planningPlacements.find((x) => x.id === planIngsId);
+  const box = $('planIngsList');
+  if (!p || !box) { closePlanIngs(); return; }
+  const r = DATA.recettes.find((x) => x.id === p.recetteId);
+  if (!r) { closePlanIngs(); return; }
+  const meal = planMealById_(p.repasId);
+  const title = $('planIngsTitle');
+  if (title) title.textContent = `Ingrédients — ${r.recette}`;
+  const sub = $('planIngsSub');
+  if (sub) sub.textContent = `${fmtRecetteDate(p.date)}${meal ? ' · ' + meal.type : ''} · 👥 ${p.personnes} pers. — coche les ingrédients à mettre dans le panier.`;
+  const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
+  const ings = ingsOf(r.id);
+  box.innerHTML = ings.length ? ings.map((ing) => {
+    const inc = !excl.includes(ing.id);
+    const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
+    const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
+    return `<label class="plan-ing-row"><input type="checkbox" ${inc ? 'checked' : ''} onchange="togglePlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',this.checked)"><span class="plan-ing-main"><span class="plan-ing-name">${esc(ing.name)}</span><span class="plan-ing-sub">${esc(ing.rayon)}</span></span><span class="plan-ing-qty">${fmtQty(q)}${unitStr}</span></label>`;
+  }).join('') : '<div class="count">Aucun ingrédient dans cette recette.</div>';
+}
+async function savePlanIngsExclus_(p, excl) {
+  try {
+    await updateDoc(doc(db, 'planningPlacements', p.id), { ingredientsExclus: excl, updatedAt: serverTimestamp() });
+    // Rafraîchissement optimiste de la popup (le snapshot Firestore
+    // remplacera DATA juste après ; la ligne du calendrier suit).
+    p.ingredientsExclus = excl;
+    if (planIngsId === p.id) renderPlanIngs();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `planningPlacements/${p.id}`);
+    errorToast('Erreur : sélection des ingrédients non enregistrée.');
+    if (planIngsId === p.id) renderPlanIngs();
+  }
+}
+async function togglePlanIng(placementId, ingId, included) {
+  const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
+  const excl = new Set(Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : []);
+  if (included) excl.delete(ingId); else excl.add(ingId);
+  await savePlanIngsExclus_(p, [...excl]);
+}
+async function setAllPlanIngs(included) {
+  const p = DATA.planningPlacements.find((x) => x.id === planIngsId); if (!p) return;
+  await savePlanIngsExclus_(p, included ? [] : ingsOf(p.recetteId).map((i) => i.id));
 }
 
 async function stepPlacementPers(id, d) {
@@ -3559,7 +3701,11 @@ function buildRecapData() {
     if (!r) return;
     const meal = planMealById[p.repasId] || {};
     const label = `${r.recette} · ${fmtRecetteDate(p.date)} ${meal.type || ''}`.trim();
+    // 6e série : sélection d'ingrédients propre au placement — seuls les
+    // ingrédients NON exclus entrent dans le récap (défaut : tous).
+    const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
     ingsOf(r.id).forEach((ing) => {
+      if (excl.includes(ing.id)) return;
       const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
       if (Math.round(q * 1e6) <= 0) return;
       const key = `${ing.name.trim().toLowerCase()}|${ing.unit}`;
@@ -4644,7 +4790,7 @@ function togglePartCollapse(p) {
 }
 function setCurPart(p) { curPart = p; renderEvents(); }
 function quickFocusPart(p) { openAddEventItem(p); }
-function pickDay(iso) { evShowAllDays = false; evCatFilter = ''; curDay = iso; if (isCatMeal()) curMeal = 'Dîner'; render(); }
+function pickDay(iso) { evShowAllDays = false; evShowAllCats = false; evCatFilter = ''; curDay = iso; if (isCatMeal()) curMeal = 'Dîner'; render(); }
 function pickMeal(m) { curMeal = m; render(); }
 
 // Filtres d'affichage de la vue événement (3e série) : catégorie hors
@@ -4653,23 +4799,32 @@ function pickMeal(m) { curMeal = m; render(); }
 // 4e série : la sélection d'un jour et celle d'une catégorie sont
 // EXCLUSIVES — sélectionner l'un désélectionne l'autre (et le mode
 // « Tous » désélectionne la catégorie).
+// 6e série : la puce de tête de la rangée des catégories s'appelle « Tout »
+// et devient un mode à part entière, EXCLUSIF des dates comme une
+// catégorie : l'activer désélectionne toute date (vue des seules
+// catégories, toutes affichées) ; sélectionner un jour, « Tous les
+// jours » ou une catégorie précise en sort.
 let evCatFilter = '';
 let evShowAllDays = false;
+let evShowAllCats = false;
 
 function pickEvCat(cat) {
   evCatFilter = evCatFilter === cat ? '' : cat;
-  if (evCatFilter) evShowAllDays = false;
+  if (evCatFilter) { evShowAllDays = false; evShowAllCats = false; }
   render();
 }
-// 5e série : puce « Toutes les catégories » — réinitialise le filtre
-// catégorie (la vue revient au jour courant / au mode en cours).
+// 5e série : puce « Toutes les catégories » en tête de ligne.
+// 6e série : renommée « Tout » — mode « toutes les catégories » exclusif
+// des dates (voir le commentaire d'état ci-dessus).
 function pickEvCatAll() {
-  if (!evCatFilter) return;
+  evShowAllCats = true;
   evCatFilter = '';
+  evShowAllDays = false;
   render();
 }
 function pickAllDays() {
   evCatFilter = '';
+  evShowAllCats = false;
   evShowAllDays = true;
   render();
 }
@@ -4729,7 +4884,7 @@ function renderEvents() {
     ? `<button class="daychip${evShowAllDays ? ' on' : ''}" onclick="pickAllDays()"><span class="daydate">Tous</span><small>les jours</small></button>` +
       days.map((iso) => {
         const cnt = curItems().filter((it) => it.jour === iso && !it.achete).length;
-        return `<button class="daychip${!evShowAllDays && !evCatFilter && curDay === iso ? ' on' : ''}" data-droptarget="evday" data-jour="${iso}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
+        return `<button class="daychip${!evShowAllDays && !evShowAllCats && !evCatFilter && curDay === iso ? ' on' : ''}" data-droptarget="evday" data-jour="${iso}" onclick="pickDay('${jsStr(iso)}')"><span class="daydate">${fmtDay(iso).j} ${fmtDay(iso).s}</span><small>${cnt} à prendre</small></button>`;
       }).join('')
     : '<div class="sub" style="padding:4px 2px">Sans dates : catégories seulement.</div>';
   // Catégories hors repas (3e série) : remises sous les jours, au niveau
@@ -4737,11 +4892,12 @@ function renderEvents() {
   // toucher sur la même la réaffiche entièrement.
   const catsBox = $('chipsEvCats');
   if (catsBox) {
-    // 5e série : « Toutes les catégories » en début de ligne — la puce
-    // de réinitialisation du filtre catégorie, analogue au « Tous les
-    // jours » de la rangée des jours.
+    // 5e série : puce de réinitialisation en début de ligne des
+    // catégories. 6e série : renommée « Tout » et devenue un mode
+    // exclusif des dates (toutes les catégories affichées, aucune date
+    // sélectionnée) — la puce est allumée dans ce mode-là seulement.
     catsBox.innerHTML = ev
-      ? `<button class="chip${!evCatFilter ? ' on' : ''}" onclick="pickEvCatAll()">Toutes les catégories</button>` +
+      ? `<button class="chip${evShowAllCats ? ' on' : ''}" onclick="pickEvCatAll()">Tout</button>` +
         EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).map((c) => {
           const cnt = curItems().filter((it) => (it.jour || '') === '' && it.repas === c).length;
           return `<button class="chip${evCatFilter === c ? ' on' : ''}" onclick="pickEvCat('${jsStr(c)}')">${MEAL_ICONS[c] || '📦'} ${esc(c)}${cnt ? ` (${cnt})` : ''}</button>`;
@@ -4757,11 +4913,12 @@ function renderEvents() {
   let html = '';
   if (!ev) html = '<div class="count">Aucun événement. Crée le premier avec le menu ☰.</div>';
   else if (q) html = `<div class="rayonhead">🔎 ${items.length} résultat(s) dans l'événement</div>`;
-  else if (evCatFilter) {
+  else if (evCatFilter || evShowAllCats) {
     // 5e série : pas de titre de catégorie en plus de la section — la
     // capture de Ludovic montrait la catégorie imbriquée dans elle-même
     // (un titre, puis la carte de la même catégorie dedans). L'en-tête
-    // de la section suffit.
+    // de la section suffit. 6e série : idem en mode « Tout » (toutes les
+    // catégories), qui n'a pas de ligne de date non plus.
     html = '';
   }
   else if (evShowAllDays && days.length) {
@@ -4870,6 +5027,11 @@ function renderEvents() {
       // Filtre catégorie : seule la catégorie choisie, dépliée d'office.
       sectionsHtml = evSlotSectionHtml('', evCatFilter, true)
         || `<div class="count">Rien dans « ${esc(evCatFilter)} » pour le moment.</div>`;
+    } else if (evShowAllCats) {
+      // Mode « Tout » (6e série) : toutes les catégories hors repas, sans
+      // aucune date — même ensemble que la rangée des puces (les types de
+      // repas Petit déjeuner/Goûter restent des repas, pas des catégories).
+      EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c)).forEach((c) => { sectionsHtml += evSlotSectionHtml('', c); });
     } else if (evShowAllDays && days.length) {
       // Mode « Tous » (3e série) : tous les jours s'enchaînent avec leurs
       // repas, comme dans la vue calendrier — mêmes sections rétractables,
@@ -4904,7 +5066,7 @@ function renderEvents() {
   if ($('recapOverlay') && $('recapOverlay').style.display === 'flex') renderEventRecap();
 }
 
-function pickEvent(id) { curEventId = id; eventSel = {}; editingItemNameId = null; curDay = ''; curMeal = 'À classer'; evCatFilter = ''; evShowAllDays = false; render(); }
+function pickEvent(id) { curEventId = id; eventSel = {}; editingItemNameId = null; curDay = ''; curMeal = 'À classer'; evCatFilter = ''; evShowAllDays = false; evShowAllCats = false; render(); }
 function toggleEvMenu(ev) {
   if (ev) ev.stopPropagation();
   const dd = $('evDropdown');
@@ -5139,11 +5301,28 @@ async function copyEventSel() {
   }
 }
 
+// 6e série : la fiche d'AJOUT d'article est alignée sur la fiche de
+// modification — mêmes champs (Nom, Quantité (nombre), Unité, Rayon,
+// Partie du repas quand elle s'applique, Commentaire), sans Jour ni
+// Repas/Catégorie puisqu'on sait déjà d'où l'on ajoute. La « Partie du
+// repas » y a donc son propre sélecteur segmenté (état _addEventItemPart).
+const ADD_PART_SEG_IDS = { 'Entrée': 'aeSgEntree', 'Plat': 'aeSgPlat', 'Dessert': 'aeSgDessert' };
+function setAddItemPart(p) {
+  _addEventItemPart = p;
+  PARTS.forEach((x) => { const b = $(ADD_PART_SEG_IDS[x]); if (b) b.className = x === p ? 'on' : ''; });
+}
+
 function openAddEventItem(part) {
   if (!curEventId) return;
   const isMeal = !isCatMeal();
   _addEventItemPart = isMeal ? (validPart(part) || curPart || 'Plat') : '';
   if (isMeal) curPart = _addEventItemPart;
+  // « Partie du repas » : uniquement pour un vrai repas et hors bloc
+  // recette (les articles d'un bloc n'ont pas de partie). Le sélecteur
+  // segmenté est synchronisé sur la partie du créneau d'origine.
+  const partWrap = $('aePartWrap');
+  if (partWrap) partWrap.style.display = (isMeal && !_addEventItemBlocId) ? '' : 'none';
+  if (isMeal) setAddItemPart(_addEventItemPart);
   const sel = $('aeRayon');
   if (sel) {
     sel.innerHTML = DATA.themes.map((t) => `<option value="${esc(t)}">${RAYON_ICONS[t] || ''} ${esc(t)}</option>`).join('');
@@ -5159,7 +5338,6 @@ function openAddEventItem(part) {
       : `${MEAL_ICONS[curMeal] || '📦'} ${slotLabel(curDay, curMeal)}`;
   }
   const nameInp = $('aeName'); if (nameInp) nameInp.value = '';
-  const qtyInp = $('aeQty'); if (qtyInp) qtyInp.value = '1';
   const cmtInp = $('aeComment'); if (cmtInp) cmtInp.value = '';
   const aeQN = $('aeQteNombre'); if (aeQN) aeQN.value = '';
   const aeQU = $('aeQteUnite');
@@ -5183,8 +5361,10 @@ async function saveAddEventItem() {
     if (nameInp) nameInp.focus();
     return;
   }
-  const qtyInp = $('aeQty');
-  const quantite = Math.max(1, Math.min(999, Math.round(Number(qtyInp ? qtyInp.value : 1) || 1)));
+  // 6e série : le champ « Quantité » (compte hérité) a disparu de la fiche
+  // d'ajout, comme de la fiche de modification — un article créé vaut 1,
+  // la quantité utile est la quantité structurée (nombre + unité).
+  const quantite = 1;
   const qteNombre = parseQteInput_($('aeQteNombre') ? $('aeQteNombre').value : '');
   const qteUnite = $('aeQteUnite') ? $('aeQteUnite').value : '';
   const rayon = validRayon($('aeRayon') ? $('aeRayon').value : 'Autre');
@@ -5306,7 +5486,12 @@ function setEditPart(p) {
 function editItemMealsForDay_(dayVal, curRepas) {
   if (!dayVal) {
     const cats = EVENT_CATS.filter((c) => !MEAL_TYPES.includes(c));
-    if (curRepas && !cats.includes(curRepas)) cats.push(curRepas);
+    // 6e série (bug, captures de Ludovic) : en repassant d'un jour à
+    // « Sans jour », le repas précédemment choisi (un type de repas,
+    // ex. « Dîner ») était RAJOUTÉ à la liste des catégories et restait
+    // sélectionné. Le rajout ne vaut que pour une catégorie héritée
+    // absente du référentiel — jamais pour un type de repas.
+    if (curRepas && !cats.includes(curRepas) && !MEAL_TYPES.includes(curRepas)) cats.push(curRepas);
     return cats.map((c) => ({ v: c, l: `${MEAL_ICONS[c] || '📦'} ${c}` }));
   }
   return MEAL_TYPES.map((m) => {
@@ -5329,7 +5514,13 @@ function onEditItemDayChange() {
 function onEditItemMealChange() {
   const repas = ($('editItemMeal') && $('editItemMeal').value) || '';
   const wrap = $('editItemPartWrap');
-  if (wrap) wrap.style.display = MEALS.includes(repas) ? '' : 'none';
+  // 6e série : « Partie du repas » ne s'affiche que pour un VRAI repas
+  // (un jour + un type de repas) — jamais pour une catégorie. Le seul
+  // test du repas ne suffit pas : « Goûter » et « Petit déjeuner » sont
+  // à la fois des types de repas et des catégories (capture : Partie
+  // affichée pour la catégorie Goûter, sans jour).
+  const dayVal = ($('editItemDay') && $('editItemDay').value) || '';
+  if (wrap) wrap.style.display = (dayVal && MEALS.includes(repas)) ? '' : 'none';
 }
 function openEditItem(id) {
   const it = curItems().find((x) => x.id === id); if (!it) return;
@@ -5372,7 +5563,10 @@ async function saveEditItem() {
   if (!v) { msg('Nom de l’article manquant'); return; }
   const dayVal = ($('editItemDay') && $('editItemDay').value) || '';
   const repas = validSlot(($('editItemMeal') && $('editItemMeal').value) || '');
-  const isMeal = MEALS.includes(repas);
+  // 6e série : même règle que l'affichage — un repas n'existe que rattaché
+  // à un jour ; une catégorie nommée comme un type de repas (« Goûter »)
+  // ne doit pas hériter d'une « partie » à l'enregistrement.
+  const isMeal = !!dayVal && MEALS.includes(repas);
   const id = editingItemId; closeEditItem();
   const fields = {
     name: v.slice(0, 200),
@@ -6237,18 +6431,81 @@ function printCourses() {
   $('printArea').innerHTML = html;
   setTimeout(() => window.print(), 50);
 }
-function printMeal() {
-  const e = curEvent(); if (!e || isCatMeal()) return;
-  const items = curItems().filter((it) => it.jour === curDay && it.repas === curMeal);
-  let html = `<h1>${esc(e.name)}</h1><div class="psub">${esc(slotLabel(curDay, curMeal))} — menu et recettes</div>`;
-  PARTS.forEach((p) => {
-    const t = mealPart(curDay, curMeal, p);
-    const sub = items.filter((it) => (it.partie || 'Plat') === p);
-    if (!t.titre && !sub.length && !t.preparation) return;
-    html += `<div class="pday">${PART_ICONS[p]} ${p}${t.titre ? ' — ' + esc(t.titre) : ''}</div>`;
-    if (sub.length) html += `<ul>${sub.map(recapItemLi).join('')}</ul>`;
-    if (t.preparation) html += `<div class="pprep">${esc(t.preparation)}</div>`;
+// Corps imprimé d'un repas du récap : blocs recette (titre, articles,
+// préparation), puis articles libres groupés par partie avec titres et
+// préparations des parties. Les parties couvertes par un pseudo-bloc
+// (ancien titre de repas) sont imprimées par le bloc : pas de doublon
+// de préparation dans la boucle des parties.
+function printMealBodyHtml_(m) {
+  let html = '';
+  const blocks = blocksForSlot(m.jour || '', m.repas);
+  const claimed = new Set();
+  const pseudoParts = new Set();
+  blocks.forEach((b) => {
+    const bItems = blockItems_(b, m.items);
+    bItems.forEach((it) => claimed.add(it.id));
+    if (b.pseudo) pseudoParts.add(b.partie);
+    if (!bItems.length && !b.titre && !b.preparation) return;
+    html += `<div class="pmeal" style="font-weight:600">🧱 ${esc(b.categorie)}${b.titre ? ' — ' + esc(b.titre) : ''}${b.personnes ? ' · 👥 ' + b.personnes : ''}</div>`;
+    if (bItems.length) html += `<ul>${bItems.map(recapItemLi).join('')}</ul>`;
+    if (b.preparation) html += `<div class="pprep">${esc(b.preparation)}</div>`;
   });
+  const free = m.items.filter((it) => !claimed.has(it.id));
+  if (m.isMeal) {
+    PARTS.forEach((p) => {
+      const sub = free.filter((it) => (it.partie || 'Plat') === p);
+      const t = pseudoParts.has(p) ? { titre: '', preparation: '' } : mealPart(m.jour, m.repas, p);
+      if (!sub.length && !t.titre && !t.preparation) return;
+      html += `<div class="pmeal" style="font-weight:600">${PART_ICONS[p]} ${p}${t.titre ? ' — ' + esc(t.titre) : ''}</div>`;
+      if (sub.length) html += `<ul>${sub.map(recapItemLi).join('')}</ul>`;
+      if (t.preparation) html += `<div class="pprep">${esc(t.preparation)}</div>`;
+    });
+  } else if (free.length) {
+    html += `<ul>${free.map(recapItemLi).join('')}</ul>`;
+  }
+  return html;
+}
+
+function printMeal() {
+  const e = curEvent(); if (!e) return;
+  // 6e série (bug « le bouton imprimer les repas ne fait plus rien ») :
+  // l'ancienne version imprimait le créneau courant (curDay/curMeal) et
+  // SORTAIT EN SILENCE dès que curMeal valait une catégorie — état
+  // courant dès qu'on a touché aux catégories, d'où un bouton mort.
+  // La vue événement n'a plus de « repas courant » : le bouton imprime
+  // les repas DE LA VUE ACTUELLE — la catégorie filtrée si un filtre
+  // catégorie est actif, le jour affiché sinon, tout l'événement en
+  // mode « Tous » — et ne se tait jamais (message si rien à imprimer).
+  const sections = recapSections();
+  let picked = sections;
+  let subtitle = 'tous les repas';
+  if (evCatFilter) {
+    picked = sections
+      .filter((sec) => sec.cats)
+      .map((sec) => ({ ...sec, meals: sec.meals.filter((m) => m.repas === evCatFilter) }))
+      .filter((sec) => sec.meals.length);
+    subtitle = evCatFilter;
+  } else if (evShowAllCats) {
+    picked = sections.filter((sec) => sec.cats);
+    subtitle = 'les catégories';
+  } else if (!evShowAllDays && curDay) {
+    const label = `${fmtDay(curDay).j} ${fmtDay(curDay).s}`;
+    picked = sections.filter((sec) => !sec.cats && sec.day === label);
+    subtitle = label;
+  }
+  let html = `<h1>${esc(e.name)}</h1><div class="psub">Repas — ${esc(subtitle)}</div>`;
+  let count = 0;
+  picked.forEach((sec) => {
+    html += `<div class="pday">${esc(sec.day)}</div>`;
+    sec.meals.forEach((m) => {
+      count++;
+      html += `<div class="pmeal">${esc(m.title)}</div>` + printMealBodyHtml_(m);
+    });
+  });
+  if (!count) {
+    msg('Aucun repas à imprimer dans la vue actuelle');
+    return;
+  }
   $('printArea').innerHTML = html;
   setTimeout(() => window.print(), 50);
 }
@@ -6723,7 +6980,7 @@ function buildAccountAiPrompt(target) {
       `2. Pour ajouter des courses : cherche d’abord avec list_courses (q) pour réutiliser les fiches existantes, puis utilise upsert_courses avec mode: "add" (déduplication automatique sans accents).`,
       `   Valeurs valides : panier ∈ ["Vide", "Panier Auchan", "Panier Leclerc"], frequence ∈ ["Non définie", "Récurrent", "Rare"].`,
       `3. Pour rayer un article acheté : mets nb à 0 via update_course (remet panier à "Vide"). N’utilise PAS delete_course sauf demande explicite.`,
-      `4. Pour la liste complète à acheter : appelle get_recap (articles nb > 0 + ingrédients des recettes cochées aAcheter: true + ingrédients des placements du semainier cochés, cumulés sans dédoublonnage).`,
+      `4. Pour la liste complète à acheter : appelle get_recap (articles nb > 0 + ingrédients des recettes cochées aAcheter: true + ingrédients des placements du semainier cochés, cumulés sans dédoublonnage). Un placement peut exclure certains ingrédients (ingredientsExclus : identifiants d'ingrédients de la recette) : seuls les ingrédients non exclus entrent dans le récap pour ce placement.`,
       `5. Pour les recettes : base = quantité par personne. Cocher aAcheter: true ajoute automatiquement les ingrédients au récap.`,
       `6. SEMAINIER : quand l’utilisateur parle des recettes de la semaine, des menus ou des repas à venir, PLACE les recettes dans le calendrier plutôt que de seulement cocher le catalogue : get_planning pour voir la semaine, create_planning_meal (date + type parmi mealTypes) si le repas n’existe pas, puis add_placement (repasId, recetteId, personnes, aAcheter). Chaque placement a son propre nombre de personnes et sa propre coche « à acheter », cumulée avec celle du catalogue dans le récap.`,
       `7. Pour les événements : appelle list_events puis get_event. Un article va soit sur un type de repas ("Petit déjeuner" | "Brunch" | "Midi" | "Goûter" | "Dîner" + jour "YYYY-MM-DD"), soit dans une catégorie hors repas (ex. "Apéro", "À classer"). L’ancien "Soir" se dit désormais "Dîner".`,
@@ -6785,7 +7042,7 @@ function buildAccountAiPrompt(target) {
     `- partie : "Entrée" | "Plat" | "Dessert"`,
     ``,
     `=== BONNES PRATIQUES ===`,
-    `- SEMAINIER : quand l’utilisateur parle des recettes de la semaine, des menus ou des repas à venir, PLACE les recettes dans le calendrier (POST /planning/meals puis POST /planning/placements) plutôt que de seulement cocher le catalogue. Chaque placement a son propre nombre de personnes et sa propre coche "aAcheter", cumulée avec la coche du catalogue dans GET /recap (aucun dédoublonnage entre les deux).`,
+    `- SEMAINIER : quand l’utilisateur parle des recettes de la semaine, des menus ou des repas à venir, PLACE les recettes dans le calendrier (POST /planning/meals puis POST /planning/placements) plutôt que de seulement cocher le catalogue. Chaque placement a son propre nombre de personnes et sa propre coche "aAcheter", cumulée avec la coche du catalogue dans GET /recap (aucun dédoublonnage entre les deux). Un placement peut aussi porter "ingredientsExclus" (identifiants d'ingrédients de la recette à NE PAS acheter pour ce placement) : GET /recap ne retient alors que les autres ingrédients du placement.`,
     `- Vérifie GET /courses?q=... avant d’ajouter pour éviter les doublons.`,
     `- Regroupe les ajouts dans un seul POST /courses/bulk avec "mode": "add".`,
     `- Pour une quantité, utilise uniquement les unités (unitesArticles / unitesIngredients) renvoyées par GET /me. Si l’unité voulue n’existe pas (ex. « sachet »), ne force pas une unité approchante : mets le mot de l’unité dans le nom de l’article ou de l’ingrédient, sans unité (ex. article « Sachet de salade », ingrédient « Gousse d’ail »).`,
@@ -7061,6 +7318,7 @@ document.addEventListener('visibilitychange', () => {
 const OVERLAY_CLOSERS = {
   cookOverlay: closeCook,
   planAddOverlay: closePlanAdd,
+  planIngsOverlay: closePlanIngs,
   confirmOverlay: closeConfirm,
   ingEditOverlay: closeIngEdit,
   recapPickOverlay: closeRecapPick,
@@ -7196,7 +7454,7 @@ Object.assign(window, {
   toggleSelectEvent, toggleEventSel, allEventSel, copyEventSel,
   openAddEventItem, closeAddEventItem, saveAddEventItem, togglePartCollapse,
   toggleEventItem, setEventQty, editItemName, cancelItemName, saveItemName,
-  setCurPart, quickFocusPart, setEditPart, onEditItemDayChange, onEditItemMealChange, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
+  setCurPart, quickFocusPart, setEditPart, setAddItemPart, onEditItemDayChange, onEditItemMealChange, openEditItem, closeEditItem, saveEditItem, askDeleteEventItem,
   pickDay, pickMeal, openPart, closePart, savePart,
   openImportRecetteFromPart, closeImportRecette, clearImportRecetteSearch, renderImportRecetteModal,
   selectImportRecette, setImportRecettePart, stepImportRecettePers, setImportRecetteReplace, confirmImportRecette,
@@ -7221,6 +7479,7 @@ Object.assign(window, {
   openPlanMealChooser, closePlanMealChooser, choosePlanMealType, askDeletePlanMeal,
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,
   togglePlacementBuy, stepPlacementPers, movePlacementOrdre,
+  setPlanBuyFilter, openPlanIngs, closePlanIngs, togglePlanIng, setAllPlanIngs,
   openPlanMove, closePlanMove, doPlanMove, askDeletePlacement, openRecetteFromPlanning,
   dragPointerDown,
   toggleBlockCollapse, openBlockHead, openAddEventItemToBlock,
