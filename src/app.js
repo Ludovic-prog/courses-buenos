@@ -2131,6 +2131,23 @@ function renderRecetteDetail() {
     metaBadges.push(`<span class="rmeta-badge plan">🗓️ Planifiée le ${esc(fmtRecetteDate(p.date))}${mt ? ' · ' + esc(mt.type) : ''} · 👥 ${p.personnes}</span>`);
   });
   if (mesPlacements.length > 4) metaBadges.push(`<span class="rmeta-badge plan">… +${mesPlacements.length - 4} autre(s)</span>`);
+  // Fiche ouverte depuis un placement du semainier : les actions du
+  // placement (personnes, déplacer, retirer) vivent ici — les lignes du
+  // calendrier n'ont plus de boutons (retour de test).
+  const planPlacement = (planCtx && planCtx.recetteId === r.id && planCtx.placementId)
+    ? DATA.planningPlacements.find((x) => x.id === planCtx.placementId) || null
+    : null;
+  let planCardHtml = '';
+  if (planPlacement) {
+    const mt = planMealByIdD[planPlacement.repasId];
+    planCardHtml =
+      `<div class="planctx-card"><div class="planctx-head">🗓️ Dans le semainier — ${esc(fmtRecetteDate(planPlacement.date))}${mt ? ' · ' + esc(mt.type) : ''}</div>` +
+      `<div class="planctx-actions">` +
+      `<div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="stepPlacementPers('${jsStr(planPlacement.id)}',-1)">−</button><span>${planPlacement.personnes}</span><button aria-label="Plus de personnes" onclick="stepPlacementPers('${jsStr(planPlacement.id)}',1)">+</button></div>` +
+      `<button type="button" class="newbtn" onclick="openPlanMove('${jsStr(planPlacement.id)}')">⇄ Déplacer</button>` +
+      `<button type="button" class="newbtn planctx-del" data-del="p${esc(planPlacement.id)}" onclick="askDeletePlacement('${jsStr(planPlacement.id)}')">🗑 Retirer</button>` +
+      `</div></div>`;
+  }
 
   const wakeBtnHtml = isWakeLockSupported()
     ? `<button type="button" class="wakelock-btn${wakeLockDesired ? ' on' : ''}" aria-pressed="${wakeLockDesired ? 'true' : 'false'}" onclick="toggleWakeLock()">☀️ Écran allumé</button>`
@@ -2171,7 +2188,8 @@ function renderRecetteDetail() {
   box.innerHTML =
     `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><span class="icon">${iconRecette(r)}</span><span class="vtitle">${esc(r.recette)}</span><input type="checkbox" ${r.aAcheter ? 'checked' : ''} title="Dans le récap" onchange="toggleRecette('${jsStr(r.id)}',this.checked)"><button class="iconbtn" title="Modifier" aria-label="Modifier" onclick="editRecette('${jsStr(r.id)}')">✎</button><button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
     subbarHtml +
-    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button>${planCtx && planCtx.recetteId === r.id ? `<button class="newbtn cookbtn plan" onclick="openCook('${jsStr(r.id)}',${planCtx.pers})">🍳 Cuisiner pour ${planCtx.pers} (placement)</button>` : ''}</div>` +
+    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" onclick="openIngEdit(null)">+ Nouveau</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button>${planCtx && planCtx.recetteId === r.id ? `<button class="newbtn cookbtn plan" onclick="openCook('${jsStr(r.id)}',${planPlacement ? planPlacement.personnes : planCtx.pers})">🍳 Cuisiner pour ${planPlacement ? planPlacement.personnes : planCtx.pers} (placement)</button>` : ''}</div>` +
+    planCardHtml +
     ingsHtml +
     prepHtml;
   box.style.display = '';
@@ -2275,6 +2293,38 @@ let planMealChooserDate = null, planMealChooserForMove = null;
 let planPickMealId = null;
 let planMoveId = null;
 let _planObserver = null;
+// Dernier jour visible du calendrier : restauré au retour dans la vue (au
+// lieu de repartir en haut), persisté entre sessions comme le mode.
+const PLAN_ANCHOR_KEY = 'courses-buenos-plan-anchor';
+let planAnchorDay = null;
+try { planAnchorDay = localStorage.getItem(PLAN_ANCHOR_KEY) || null; } catch (_) {}
+let _planWasHidden = true; // la vue calendrier était masquée au dernier rendu
+let _planScrollTick = false;
+let _lastDragEnd = 0; // fin du dernier glisser-déposer (anti-clic parasite)
+function setPlanAnchor_(iso) {
+  if (!iso || iso === planAnchorDay) return;
+  planAnchorDay = iso;
+  try { localStorage.setItem(PLAN_ANCHOR_KEY, iso); } catch (_) {}
+}
+function scrollToPlanDay_(iso) {
+  [0, 90].forEach((delay) => setTimeout(() => {
+    const el = document.getElementById('plan-day-' + iso);
+    if (el) window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - 64));
+  }, delay));
+}
+window.addEventListener('scroll', () => {
+  if (_planScrollTick) return;
+  _planScrollTick = true;
+  requestAnimationFrame(() => {
+    _planScrollTick = false;
+    if (recettesMode !== 'calendrier' || currentView !== 'recettes' || openRecetteId) return;
+    let anchor = null;
+    document.querySelectorAll('.plan-day').forEach((el) => {
+      if (el.getBoundingClientRect().top <= 96) anchor = el.id.replace('plan-day-', '');
+    });
+    if (anchor) setPlanAnchor_(anchor);
+  });
+}, { passive: true });
 
 function planPers_() {
   try {
@@ -2339,7 +2389,7 @@ function planDayHtml_(iso, today) {
   const open = planOpenDays[iso] !== undefined ? planOpenDays[iso] : iso === today;
   const allPl = meals.flatMap((m) => planPlacementsOfMeal(m.id));
   const allChecked = allPl.length > 0 && allPl.every((p) => p.aAcheter);
-  let html = `<div class="plan-day${iso === today ? ' today' : ''}" id="plan-day-${iso}">` +
+  let html = `<div class="plan-day${iso === today ? ' today' : ''}" id="plan-day-${iso}" data-droptarget="day" data-date="${iso}">` +
     `<div class="plan-day-head">` +
       `<button type="button" class="plan-day-toggle" onclick="togglePlanDay('${iso}')"><span class="plan-day-title">${fmtDay(iso).j} ${fmtDay(iso).s}${iso === today ? ' · Aujourd’hui' : ''}</span><span class="plan-day-chev">${open ? '▾' : '▸'}</span></button>` +
       (allPl.length ? `<label class="plan-day-buy" title="Cocher / décocher toute la journée dans le récap"><input type="checkbox" ${allChecked ? 'checked' : ''} onchange="togglePlanDayBuy('${iso}',this.checked)"> 🛒</label>` : '') +
@@ -2352,26 +2402,20 @@ function planDayHtml_(iso, today) {
   } else {
     meals.forEach((m) => {
       const pls = planPlacementsOfMeal(m.id);
-      html += `<div class="plan-meal"><div class="plan-meal-head"><span class="plan-meal-title">${MEAL_ICONS[m.type] || ''} ${esc(m.type)}</span>` +
+      html += `<div class="plan-meal" data-droptarget="meal" data-meal-id="${esc(m.id)}"><div class="plan-meal-head"><span class="plan-meal-title">${MEAL_ICONS[m.type] || ''} ${esc(m.type)}</span>` +
         `<button type="button" class="part-add-btn" title="Ajouter une recette" aria-label="Ajouter une recette" onclick="openPlanPick('${jsStr(m.id)}')">＋</button>` +
         (pls.length ? '' : `<button type="button" class="delbtn" title="Supprimer ce repas vide" aria-label="Supprimer ce repas vide" onclick="askDeletePlanMeal('${jsStr(m.id)}')">🗑</button>`) +
         `</div>`;
       if (!pls.length) html += '<div class="count">Aucune recette — touche ＋ pour en placer une.</div>';
-      pls.forEach((p, idx) => {
+      pls.forEach((p) => {
         const r = DATA.recettes.find((x) => x.id === p.recetteId);
         if (!r) return;
-        const sameCat = pls.filter((x) => {
-          const rx = DATA.recettes.find((y) => y.id === x.recetteId);
-          return (rx ? rx.categorie : '') === r.categorie;
-        });
-        const posInCat = sameCat.findIndex((x) => x.id === p.id);
-        html += `<div class="item plan-row">` +
+        // Ligne épurée (retour de test) : case « à acheter » tout à gauche,
+        // aucun bouton — le tap ouvre la fiche recette où vivent les actions
+        // du placement (personnes, déplacer, retirer). Appui long = glisser.
+        html += `<div class="item plan-row" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
           `<input type="checkbox" ${p.aAcheter ? 'checked' : ''} title="À acheter (récap)" onchange="togglePlacementBuy('${jsStr(p.id)}',this.checked)">` +
           `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)}</div><div class="sub">${esc(r.categorie || '')} · 👥 ${p.personnes} pers.</div></div>` +
-          `<span class="hstep"><button aria-label="Moins de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',-1)">−</button><span class="n">${p.personnes}</span><button aria-label="Plus de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',1)">+</button></span>` +
-          `<span class="plan-ord"><button type="button" ${posInCat <= 0 ? 'disabled' : ''} aria-label="Monter" onclick="movePlacementOrdre('${jsStr(p.id)}',-1)">▲</button><button type="button" ${posInCat >= sameCat.length - 1 ? 'disabled' : ''} aria-label="Descendre" onclick="movePlacementOrdre('${jsStr(p.id)}',1)">▼</button></span>` +
-          `<button type="button" class="editbtn" title="Déplacer vers…" aria-label="Déplacer vers…" onclick="openPlanMove('${jsStr(p.id)}')">⇄</button>` +
-          `<button type="button" class="delbtn" data-del="p${esc(p.id)}" title="Retirer du semainier" aria-label="Retirer du semainier" onclick="askDeletePlacement('${jsStr(p.id)}')">🗑</button>` +
         `</div>`;
       });
       html += '</div>';
@@ -2399,22 +2443,39 @@ function renderPlanning() {
   if (filters && currentView === 'recettes') filters.style.display = isCal ? 'none' : '';
   const todayBtn = $('planTodayBtn');
   if (todayBtn) todayBtn.style.display = isCal ? '' : 'none';
-  if (!isCal) { if (_planObserver) { _planObserver.disconnect(); _planObserver = null; } return; }
+  if (!isCal) {
+    _planWasHidden = true;
+    if (_planObserver) { _planObserver.disconnect(); _planObserver = null; }
+    return;
+  }
   if (!initialLoaded.planningMeals || !initialLoaded.planningPlacements || !initialLoaded.recettes) {
     body.innerHTML = skeletonHtml(4);
     return;
   }
   ensurePlanWindow_();
   const today = todayIso_();
+  // Au premier affichage et à chaque retour dans la vue (bascule Liste /
+  // Calendrier, changement d'onglet), on revient sur le dernier jour
+  // consulté — pas en haut du calendrier — en recentrant la fenêtre de
+  // jours sur lui s'il en est sorti.
+  const restore = !planDidScroll || _planWasHidden;
+  let target = today;
+  if (restore && planAnchorDay && /^\d{4}-\d{2}-\d{2}$/.test(planAnchorDay)) {
+    target = planAnchorDay;
+    if (target < planFrom || target > planTo) {
+      planFrom = shiftIso_(target, -7);
+      planTo = shiftIso_(target, 15);
+    }
+  }
   let html = '<div class="plan-sentinel" id="planSentinelTop"></div>';
   planDays_().forEach((iso) => { html += planDayHtml_(iso, today); });
   html += '<div class="plan-sentinel" id="planSentinelBottom"></div>';
   body.innerHTML = html;
   bindPlanSentinels_();
-  if (!planDidScroll) {
+  if (restore) {
     planDidScroll = true;
-    const el = document.getElementById('plan-day-' + today);
-    if (el) setTimeout(() => el.scrollIntoView({ block: 'start' }), 30);
+    _planWasHidden = false;
+    scrollToPlanDay_(target);
   }
 }
 
@@ -2453,6 +2514,7 @@ function planToday() {
   if (t < planFrom || t > planTo) { planFrom = shiftIso_(t, -7); planTo = shiftIso_(t, 15); }
   planOpenDays[t] = true;
   planDidScroll = true;
+  setPlanAnchor_(t);
   render();
   const el = document.getElementById('plan-day-' + t);
   if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -2462,6 +2524,7 @@ function togglePlanDay(iso) {
   const today = todayIso_();
   const cur = planOpenDays[iso] !== undefined ? planOpenDays[iso] : iso === today;
   planOpenDays[iso] = !cur;
+  setPlanAnchor_(iso);
   render();
 }
 
@@ -2493,6 +2556,7 @@ async function choosePlanMealType(type) {
       updatedAt: serverTimestamp(),
     });
     planOpenDays[date] = true;
+    setPlanAnchor_(date);
     if (forMove) {
       // Le repas vient d'être créé pour accueillir le placement déplacé.
       setTimeout(() => doPlanMove(forMove, ref.id), 60);
@@ -2563,6 +2627,7 @@ async function pickPlanRecette(recetteId) {
       updatedAt: serverTimestamp(),
     });
     planOpenDays[m.date] = true;
+    setPlanAnchor_(m.date);
     msg('Recette placée dans le semainier');
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'planningPlacements');
@@ -2661,6 +2726,7 @@ async function doPlanMove(id, destMealId) {
       updatedAt: serverTimestamp(),
     });
     planOpenDays[dest.date] = true;
+    setPlanAnchor_(dest.date);
     msg(`Déplacé vers le ${dest.type} du ${fmtRecetteDate(dest.date)}`);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `planningPlacements/${id}`);
@@ -2684,10 +2750,125 @@ function askDeletePlacement(id) {
 }
 
 function openRecetteFromPlanning(placementId) {
+  if (Date.now() - _lastDragEnd < 350) return; // fin d'un glisser-déposer : pas d'ouverture parasite
   const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
   openRecette(p.recetteId);
-  planCtx = { recetteId: p.recetteId, pers: p.personnes };
+  planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
   renderRecetteDetail();
+}
+
+// ---------- Glisser-déposer tactile (placements du semainier, blocs recette
+// des événements) ----------
+// Appui long (≈300 ms quasi immobile) pour saisir l'élément, suivi du
+// pointeur avec fantôme visuel, dépôt sur une cible [data-droptarget] ;
+// dépôt hors cible ou simple tap = annulation sans effet. Pointer events
+// uniquement (souris + tactile), pas d'HTML5 drag & drop.
+let _drag = null; // { kind, id, sx, sy, x, y, dx, dy, active, ghost, target, src, timer }
+function dragPointerDown(e, kind, id) {
+  if (e.button !== undefined && e.button > 0) return;
+  if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, a')) return;
+  if (_drag) dragCleanup_();
+  _drag = {
+    kind, id, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY,
+    dx: 0, dy: 0, active: false, ghost: null, target: null, src: e.currentTarget, timer: null,
+  };
+  _drag.timer = setTimeout(dragActivate_, 300);
+  document.addEventListener('pointermove', dragPointerMove_, { passive: false });
+  document.addEventListener('pointerup', dragPointerUp_, { passive: false });
+  document.addEventListener('pointercancel', dragPointerUp_, { passive: false });
+}
+function dragActivate_() {
+  if (!_drag || _drag.active) return;
+  const src = _drag.src;
+  if (!src || !document.contains(src)) { dragCleanup_(); return; }
+  const r = src.getBoundingClientRect();
+  _drag.active = true;
+  _drag.dx = _drag.x - r.left;
+  _drag.dy = _drag.y - r.top;
+  const ghost = src.cloneNode(true);
+  ghost.classList.add('drag-ghost');
+  ghost.style.width = r.width + 'px';
+  ghost.style.left = r.left + 'px';
+  ghost.style.top = r.top + 'px';
+  ghost.removeAttribute('id');
+  document.body.appendChild(ghost);
+  _drag.ghost = ghost;
+  src.classList.add('drag-src');
+  document.body.classList.add('drag-on');
+  if (navigator.vibrate) { try { navigator.vibrate(15); } catch (_) {} }
+}
+function dragPointerMove_(e) {
+  if (!_drag) return;
+  _drag.x = e.clientX;
+  _drag.y = e.clientY;
+  if (!_drag.active) {
+    // Mouvement franc avant la fin de l'appui long : c'est un défilement.
+    if (Math.abs(e.clientX - _drag.sx) > 10 || Math.abs(e.clientY - _drag.sy) > 10) dragCleanup_();
+    return;
+  }
+  e.preventDefault();
+  if (_drag.ghost) {
+    _drag.ghost.style.left = (e.clientX - _drag.dx) + 'px';
+    _drag.ghost.style.top = (e.clientY - _drag.dy) + 'px';
+  }
+  if (e.clientY < 72) window.scrollBy(0, -16);
+  else if (e.clientY > window.innerHeight - 72) window.scrollBy(0, 16);
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  dragSetTarget_(under && under.closest ? under.closest('[data-droptarget]') : null);
+}
+function dragSetTarget_(t) {
+  if (!_drag || _drag.target === t) return;
+  if (_drag.target) _drag.target.classList.remove('drop-hover');
+  _drag.target = t;
+  if (t) t.classList.add('drop-hover');
+}
+function dragPointerUp_() {
+  if (!_drag) return;
+  const d = _drag;
+  const target = d.active ? d.target : null;
+  dragCleanup_();
+  if (d.active) {
+    _lastDragEnd = Date.now();
+    if (target) dragResolveDrop_(d, target);
+  }
+}
+function dragCleanup_() {
+  if (!_drag) return;
+  if (_drag.timer) clearTimeout(_drag.timer);
+  if (_drag.ghost) _drag.ghost.remove();
+  if (_drag.target) _drag.target.classList.remove('drop-hover');
+  if (_drag.src) _drag.src.classList.remove('drag-src');
+  document.body.classList.remove('drag-on');
+  document.removeEventListener('pointermove', dragPointerMove_);
+  document.removeEventListener('pointerup', dragPointerUp_);
+  document.removeEventListener('pointercancel', dragPointerUp_);
+  _drag = null;
+}
+function dragResolveDrop_(d, target) {
+  const kind = target.getAttribute('data-droptarget');
+  if (d.kind === 'placement') {
+    const p = DATA.planningPlacements.find((x) => x.id === d.id); if (!p) return;
+    if (kind === 'meal') {
+      const mid = target.getAttribute('data-meal-id');
+      if (mid && mid !== p.repasId) doPlanMove(p.id, mid);
+    } else if (kind === 'day') {
+      const iso = target.getAttribute('data-date');
+      const m = planMealById_(p.repasId);
+      if (iso && m && iso !== m.date) openPlanMealChooser(iso, p.id);
+    }
+    return;
+  }
+  if (d.kind === 'block') {
+    const b = resolveBlockKey_(d.id); if (!b) return;
+    if (kind === 'evmeal') {
+      const j = target.getAttribute('data-jour') || '';
+      const r = target.getAttribute('data-repas');
+      if (r && (j !== (b.jour || '') || r !== b.repas)) { moveBlockKey = d.id; doBlockMove(j, r); }
+    } else if (kind === 'evday') {
+      const j = target.getAttribute('data-jour');
+      if (j && (b.jour || '') && j !== (b.jour || '')) { moveBlockKey = d.id; doBlockMove(j, b.repas); }
+    }
+  }
 }
 
 // ---------- Récap (unit conversion fusion + mode En magasin) ----------
@@ -5998,6 +6179,7 @@ Object.assign(window, {
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,
   togglePlacementBuy, stepPlacementPers, movePlacementOrdre,
   openPlanMove, closePlanMove, doPlanMove, askDeletePlacement, openRecetteFromPlanning,
+  dragPointerDown,
   toggleBlockCollapse, openBlockHead, openAddEventItemToBlock,
   openNewBlock, openBlockEditor, closeBlockEditor, blockStepPers, pickBlockRecette, renderBlockEditor_, saveBlockEditor,
   convertPartToBlock, openBlockMove, closeBlockMove, doBlockMove, askDeleteBlock,

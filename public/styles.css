@@ -517,6 +517,7 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 
 /* ===== Semainier (#120/#121) et blocs recette événements (#122) ===== */
 .segctl{display:flex;gap:6px;margin:10px 12px 2px}
+#recettesModeToggle{position:sticky;top:0;z-index:35;background:#f4f7f4;margin:0;padding:10px 12px 6px}
 .segctl button{flex:1;padding:9px 4px;border-radius:10px;border:1px solid #b9cbb9;background:#fff;font-size:14.5px;cursor:pointer;color:#223}
 .segctl button.on{background:#28511f;color:#fff;border-color:#28511f;font-weight:700}
 .plan-day{margin:10px 12px;border:1px solid #dfe8df;border-radius:12px;background:#fff;overflow:hidden}
@@ -527,7 +528,18 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .plan-day-chev{color:#5a6b5a}
 .plan-day-buy{display:flex;align-items:center;gap:4px;font-size:14px;cursor:pointer}
 .plan-day-summary{padding:8px 12px;color:#44543f;font-size:14px;line-height:1.45}
-.plan-meal{border-top:1px solid #eef3ee;padding:4px 6px 8px}
+.plan-meal{border-top:1px solid #eef3ee;padding:4px 4px 6px}
+.plan-row{margin:0 0 6px;padding:8px 6px;gap:8px}
+.plan-row input[type=checkbox]{margin:0}
+.planctx-card{margin:10px 12px 0;border:1px solid #b9cbb9;border-radius:12px;background:#f4f8f1;padding:10px 12px}
+.planctx-head{font-weight:700;color:#28511f;font-size:14.5px;margin-bottom:8px}
+.planctx-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.planctx-actions .persStepper{margin:0}
+.planctx-del{color:#c62828}
+.drag-ghost{position:fixed;z-index:300;pointer-events:none;opacity:.94;box-shadow:0 10px 24px rgba(20,40,20,.35);margin:0 !important}
+.drag-src{opacity:.35}
+body.drag-on [data-droptarget]{outline:1px dashed rgba(40,81,31,.35);outline-offset:-3px}
+body.drag-on [data-droptarget].drop-hover{outline:2px solid #28511f;outline-offset:-2px;background:rgba(40,81,31,.07)}
 .plan-meal-head{display:flex;align-items:center;gap:8px;padding:6px 6px 2px}
 .plan-meal-title{flex:1;font-weight:800;color:#223;font-size:15px}
 .plan-row-main{cursor:pointer}
