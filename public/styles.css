@@ -542,7 +542,7 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .plan-day-title{font-weight:800;color:#28511f;font-size:15.5px;text-transform:capitalize}
 .plan-day-chev{color:#5a6b5a}
 .plan-day-buy{display:flex;align-items:center;gap:4px;font-size:14px;cursor:pointer}
-.plan-day-summary{padding:8px 12px;color:#44543f;font-size:14px;line-height:1.45}
+.plan-day-summary{padding:8px 12px;color:#44543f;font-size:14px;line-height:1.45;cursor:pointer}
 .plan-meal{border-top:1px solid #eef3ee;padding:4px 4px 6px}
 .plan-row{margin:0 0 6px;padding:8px 6px;gap:8px}
 .plan-pers{color:#28511f;font-weight:800;white-space:nowrap;font-size:.92em}

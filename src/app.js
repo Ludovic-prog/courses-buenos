@@ -1180,6 +1180,10 @@ function updateSummary() {
   // calendrier (le filtre « à acheter » du panneau #planFilters), pas
   // ceux de la vue liste — le compteur du bouton « Filtres » et le
   // résumé doivent refléter ce que l'utilisateur voit.
+  // 9e série : en mode calendrier, le bouton « Filtres » n'est plus
+  // rendu dans le résumé (la ligne « à acheter » est toujours visible,
+  // rien à déplier) ; sans filtre actif, le résumé n'a rien à montrer
+  // en mode calendrier et sa ligne est masquée.
   const inCal = currentView === 'recettes' && recettesMode === 'calendrier';
   const active = hideToggle ? [] : (inCal
     ? (planBuyFilter !== 'Toutes' ? [`À acheter : ${planBuyFilter}`] : [])
@@ -1212,9 +1216,9 @@ function updateSummary() {
   }
   const textHtml = `<span class="fs-text">${active.length ? esc(active.join(' · ')) : ''}</span>`;
   const resetHtml = active.length ? '<button type="button" class="fs-reset" onclick="resetFilters()">Réinitialiser</button>' : '';
-  const filtersBtnHtml = `<button type="button" class="fs-toggle${active.length ? ' has-active' : ''}" onclick="foldFilters()">Filtres${active.length ? ` (${active.length})` : ''} ${filtersOpen ? '▴' : '▾'}</button>`;
+  const filtersBtnHtml = inCal ? '' : `<button type="button" class="fs-toggle${active.length ? ' has-active' : ''}" onclick="foldFilters()">Filtres${active.length ? ` (${active.length})` : ''} ${filtersOpen ? '▴' : '▾'}</button>`;
   el.innerHTML = textHtml + resetHtml + filtersBtnHtml;
-  el.style.display = 'flex';
+  el.style.display = inCal && !active.length ? 'none' : 'flex';
 }
 
 function chipRow(id, key, values, labels) {
@@ -2765,13 +2769,19 @@ function setPlanBuyFilter(v) {
 // panneau rendu en haut du contenu défilant serait inatteignable (retour
 // de Ludovic : « je ne peux jamais aller en haut vu que c'est infini »).
 // Le panneau ne contient que le filtre propre au calendrier (« à
-// acheter », trois états) ; il s'affiche quand les filtres sont dépliés
-// (bouton « Filtres »), en mode calendrier, hors fiche recette. La vue
-// liste garde son panneau (#filtersRecettes) et son comportement.
+// acheter », trois états), en mode calendrier, hors fiche recette. La
+// vue liste garde son panneau (#filtersRecettes) et son comportement.
+// 9e série : cette ligne est désormais TOUJOURS visible en mode
+// calendrier — elle ne contient qu'un seul filtre, le bouton
+// « Filtres » qui la dépliait/repliait est donc inutile (retour de
+// Ludovic : « laisse-la en fixe, ça ne prend pas plus de place que la
+// ligne qui contient le bouton filtre »). Le bouton « Filtres » ne
+// pilote plus cette ligne, et le résumé des filtres (#filterSummary)
+// ne le rend plus en mode calendrier (cf. updateSummary).
 function syncPlanFiltersUi_() {
   const el = $('planFilters');
   if (!el) return;
-  const showPanel = currentView === 'recettes' && recettesMode === 'calendrier' && filtersOpen && !openRecetteId;
+  const showPanel = currentView === 'recettes' && recettesMode === 'calendrier' && !openRecetteId;
   el.style.display = showPanel ? '' : 'none';
   if (!showPanel) return;
   el.innerHTML = '<div class="flabel">À acheter</div><div class="chips" role="group" aria-label="Filtre à acheter">' +
@@ -2833,7 +2843,9 @@ function planDayHtml_(iso, today) {
   const allPl = visByMeal.flat();
   if (filtering && !allPl.length) return '';
   const allChecked = allPl.length > 0 && allPl.every((p) => p.aAcheter);
-  let html = `<div class="plan-day${iso === today ? ' today' : ''}" id="plan-day-${iso}" data-droptarget="day" data-date="${iso}">` +
+  // 9e série (ergonomie) : jour replié, toute la carte déplie au clic
+  // (expandPlanDay_) — pas seulement la ligne de date.
+  let html = `<div class="plan-day${iso === today ? ' today' : ''}" id="plan-day-${iso}" data-droptarget="day" data-date="${iso}"${open ? '' : ` onclick="expandPlanDay_(event,'${iso}')"`}>` +
     `<div class="plan-day-head">` +
       `<button type="button" class="plan-day-toggle" onclick="togglePlanDay('${iso}')"><span class="plan-day-title">${fmtDay(iso).j} ${fmtDay(iso).s}${iso === today ? ' · Aujourd’hui' : ''}</span><span class="plan-day-chev">${open ? '▾' : '▸'}</span></button>` +
       (allPl.length ? basketBtnHtml_(allChecked, `togglePlanDayBuy('${iso}',${!allChecked})`, 'Prendre / retirer toute la journée dans le récap', true) : '') +
@@ -3050,6 +3062,24 @@ function togglePlanDay(iso) {
   planOpenDays[iso] = !cur;
   setPlanAnchor_(iso);
   render();
+}
+
+// 9e série (ergonomie) : le « bug des repas qui n'apparaissent pas »
+// était une affordance — le jour replié ne se dépliait qu'au clic sur
+// la ligne de date, alors que l'utilisateur touche naturellement la
+// ligne de résumé des repas (« 🌙 Dîner : Lasagne bolognaise »), qui
+// ne réagissait pas. La carte d'un jour replié porte donc ce
+// gestionnaire (rendu seulement quand le jour est replié) : tout clic
+// sur la carte déplie le jour. Deux gardes : un clic sur un bouton de
+// la carte (date, panier de journée, ＋) garde son geste propre — pas
+// de dépliage parasite, pas de double basculement via le bouton de la
+// date — et le clic qui conclut un glisser-déposer (dépôt sur le jour)
+// ne déplie pas. La sémantique du repliage d'un jour déplié est
+// inchangée : la ligne de date seule, comme avant.
+function expandPlanDay_(ev, iso) {
+  if (ev && ev.target && ev.target.closest && ev.target.closest('button')) return;
+  if (Date.now() - _lastDragEnd < 350) return; // fin d'un glisser : pas de dépliage parasite
+  togglePlanDay(iso);
 }
 
 function openPlanMealChooser(iso, forMoveId) {
@@ -7719,7 +7749,7 @@ Object.assign(window, {
   onVersionBannerTap,
   editStepNb,
   openCook, closeCook, toggleCookIng, toggleCookStep, resetCook, cookStepPersons,
-  setRecettesMode, togglePlanDay, togglePlanDayBuy, planToday,
+  setRecettesMode, togglePlanDay, expandPlanDay_, togglePlanDayBuy, planToday,
   openPlanMealChooser, closePlanMealChooser, choosePlanMealType, askDeletePlanMeal,
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,
   togglePlacementBuy, stepPlacementPers, movePlacementOrdre,
