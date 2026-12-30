@@ -7,10 +7,13 @@ const PANIERS = ['Vide', 'Panier Auchan', 'Panier Leclerc'];
 const FREQUENCES = ['Non définie', 'Récurrent', 'Rare'];
 const RECETTE_CATS = ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'];
 const RECETTE_STATUTS = ['Idée', 'Dans le panier'];
-const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', ''];
+const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', ''];
 // Unités des articles de courses (#109) : liste contrôlée alignée sur les ingrédients,
-// complétée des unités propres aux articles (paquet, sachet, tranche).
-const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', 'paquet', 'sachet', 'tranche', ''];
+// complétée de l'unité propre aux articles (tranche). Revue du 2026-12-30 (#115) :
+// gousse, lamelle, bocal, botte, pincée, noisette, laitue, pain, paquet et sachet
+// retirées (remplacées surtout par « pièce », ou par le nom pour gousse/pincée) ;
+// « boîte » ajoutée.
+const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', 'tranche', ''];
 
 function cleanQteNombre(v) {
   if (v === undefined) return undefined;

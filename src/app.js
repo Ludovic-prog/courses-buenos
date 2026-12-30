@@ -36,10 +36,11 @@ const DEFAULT_EVENT_CATS = [
 ];
 const MEALS = ['Midi', 'Soir'];
 const PARTS = ['Entrée', 'Plat', 'Dessert'];
-const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', ''];
+const ING_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', ''];
 // #109 : unités des articles de courses — liste contrôlée alignée sur les ingrédients,
-// complétée des unités propres aux articles (miroir de COURSE_UNITS dans agent-api.js).
-const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'gousse', 'lamelle', 'bouteille', 'bocal', 'botte', 'pincée', 'c.c.', 'c.s.', 'noisette', 'laitue', 'pain', 'paquet', 'sachet', 'tranche', ''];
+// complétée de l'unité propre aux articles, « tranche » (miroir de COURSE_UNITS dans
+// agent-api.js). Revue du 2026-12-30 (#115) : 10 unités retirées, « boîte » ajoutée.
+const COURSE_UNITS = ['g', 'kg', 'cl', 'ml', 'l', 'pièce', 'bouteille', 'boîte', 'c.c.', 'c.s.', 'tranche', ''];
 const QTE_PLURALS_ = {
   gousses: 'gousse', bouteilles: 'bouteille', bocaux: 'bocal', bottes: 'botte', pincées: 'pincée',
   laitues: 'laitue', pains: 'pain', noisettes: 'noisette', lamelles: 'lamelle', pièces: 'pièce',
