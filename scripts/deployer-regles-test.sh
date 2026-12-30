@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Déploie les règles Firestore du dépôt (branche main, firestore.rules)
-# sur la base de test courses-buenos-test.
+# Déploie les règles Firestore du dépôt (firestore.rules) sur une base du
+# projet : base de test courses-buenos-test par défaut, ou base cible via la
+# variable DB (ex. DB=courses-buenos-db pour la production).
 # À exécuter dans Cloud Shell (compte propriétaire du projet).
-# Nécessaire car les règles sont propres à chaque base : la base de test
-# créée vide refuse les lectures du navigateur (permission-denied),
-# ce que l'application affiche comme « accès révoqué ».
+# Nécessaire car les règles sont propres à chaque base : une base créée vide
+# refuse les lectures du navigateur (permission-denied), ce que l'application
+# affiche comme « accès révoqué ».
 #
 # Forme des appels vérifiée dans le document de découverte officiel de
 # l'API Firebase Rules (firebaserules.googleapis.com/$discovery/rest) :
@@ -13,7 +14,7 @@
 #   { "release": {...}, "updateMask": "rulesetName" }.
 
 PROJECT=reflected-processor-r3zd3
-DB=courses-buenos-test
+DB=${DB:-courses-buenos-test}
 API=https://firebaserules.googleapis.com/v1/projects/$PROJECT
 RELEASE="projects/$PROJECT/releases/cloud.firestore/$DB"
 # Source des règles : branche main par défaut, surchargeable (ex. branche de PR
