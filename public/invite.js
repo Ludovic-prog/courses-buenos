@@ -31,8 +31,11 @@
     return typeof window !== 'undefined' && window.innerWidth >= 640;
   }
   var curDay = '', curMeal = 'À classer', filtersOpen = loadFiltersOpen(), curPart = 'Plat', editingPart = null, editItemPart = 'Plat';
-  var _recapOpen = {}, _swapFrom = null, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null, _findOpen = {};
+  var _recapOpen = {}, _swapFrom = null, _clearSlot = null, _recapTouchX = null, _actionsSlot = null, _moveFrom = null;
+  var _findOpen = {}, _findPending = {}, _collapsedParts = {}, _addEventItemPart = '', _lastRayon = '';
+  var _pushedModalDepth = 0, _ignorePopstateCount = 0;
   var _syncTimer = null, _syncBusy = false, _seenIds = null, _newKeys = {}, _msgTimer = null;
+  var MOVE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/></svg>';
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -165,11 +168,6 @@
     if (tb) tb.style.display = '';
     $('title').textContent = d.event.name;
     $('hello').textContent = 'Bonjour ' + PRENOM + ' ! Tu peux ajouter, cocher, ajuster et supprimer les articles de cette liste.';
-    var qr = $('qRayon'), qrv = qr.value;
-    qr.innerHTML = d.themes.map(function (t) {
-      return '<option value="' + esc(t) + '">' + (RAYON_ICONS[t] || '') + ' ' + esc(t) + '</option>';
-    }).join('');
-    if (qrv && d.themes.indexOf(qrv) > -1) qr.value = qrv;
     render();
     startSync();
   }
@@ -238,16 +236,14 @@
     return t ? { titre: t.titre || '', preparation: t.preparation || '' } : { titre: '', preparation: '' };
   }
   function mealTitle(day, meal) { return mealPart(day, meal, 'Plat').titre; }
-  function setCurPart(p) { curPart = p; render(); }
-  function quickFocusPart(p) {
-    curPart = p;
+  function partCollapseKey(p) { return (curDay || '') + '|' + (curMeal || '') + '|' + p; }
+  function togglePartCollapse(p) {
+    var k = partCollapseKey(p);
+    _collapsedParts[k] = !_collapsedParts[k];
     render();
-    var inp = $('qName');
-    if (inp) {
-      if (typeof inp.scrollIntoView === 'function') inp.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      inp.focus();
-    }
   }
+  function setCurPart(p) { curPart = p; render(); }
+  function quickFocusPart(p) { openAddEventItem(p); }
   function pickDay(iso) { curDay = iso; if (isCatMeal()) curMeal = 'Soir'; render(); }
   function pickMeal(m) { curMeal = m; render(); }
   function updateSearchClear(input) { var b = input.parentNode.querySelector('.searchclear'); if (b) b.style.display = input.value ? 'flex' : 'none'; }
@@ -273,21 +269,16 @@
     summary.style.display = filtersOpen ? 'none' : '';
     summary.textContent = DATA.event.name + ' · ' + slotLabel(curDay, curMeal);
     $('printMealBtn').style.display = isCatMeal() ? 'none' : '';
-    var qp = $('qPart');
-    if (qp) {
-      qp.style.display = isCatMeal() ? 'none' : '';
-      qp.value = curPart;
-    }
-    $('qName').placeholder = isCatMeal()
-      ? 'Ajouter dans ' + slotLabel(curDay, curMeal) + '…'
-      : 'Ajouter dans ' + curPart + ' (' + slotLabel(curDay, curMeal) + ')…';
 
     var q = findNorm($('evSearch').value);
     var visible = q ? DATA.items.filter(function (it) { return findNorm(it.name).indexOf(q) > -1; })
       : DATA.items.filter(function (it) { return it.repas === curMeal && (isCatMeal() || it.jour === curDay); });
+    var catAddBtn = isCatMeal()
+      ? '<button type="button" class="slot-add-btn" title="Ajouter un article dans ' + esc(curMeal) + '" aria-label="Ajouter un article dans ' + esc(curMeal) + '" onclick="openAddEventItem(\'\')">＋</button>'
+      : '';
     var html = q ? '<div class="rayonhead">🔎 ' + visible.length + ' résultat(s) dans l\'événement</div>'
       : '<div class="rayonhead slothead"><span>' + (MEAL_ICONS[curMeal] || '📦') + ' ' + esc(slotLabel(curDay, curMeal)) + '</span>' +
-        '<button class="findbtn" title="Importer un article d\'un autre repas ou d\'une autre catégorie" aria-label="Importer un article d\'un autre repas ou d\'une autre catégorie" onclick="openFindItem()">📥</button></div>';
+        '<div class="slothead-actions"><button type="button" class="findbtn" title="Déplacer des articles vers ce créneau" aria-label="Déplacer des articles vers ce créneau" onclick="openFindItem()">' + MOVE_ICON_SVG + '</button>' + catAddBtn + '</div></div>';
 
     function itemRowHtml(it) {
       var nameHtml = editingNameId === it.id
@@ -308,7 +299,15 @@
         var t = mealPart(curDay, curMeal, p);
         var sub = visible.filter(function (it) { return (it.partie || 'Plat') === p; })
           .sort(function (a, b) { return String(a.rayon).localeCompare(b.rayon) || String(a.name).localeCompare(b.name); });
-        html += '<div class="parthead' + (curPart === p ? ' active-part' : '') + '" onclick="openPart(\'' + p + '\')"><span class="pn">' + PART_ICONS[p] + ' ' + p + '</span><span class="pt' + (t.titre ? '' : ' empty') + '">' + (t.titre ? esc(t.titre) : '— toucher pour nommer') + '</span><span class="pe">✎</span><button type="button" class="part-add-btn" title="Ajouter dans ' + p + '" aria-label="Ajouter dans ' + p + '" onclick="event.stopPropagation();quickFocusPart(\'' + p + '\')">＋</button></div>' + sub.map(itemRowHtml).join('');
+        var collapsed = !!_collapsedParts[partCollapseKey(p)];
+        html += '<div class="parthead" onclick="openPart(\'' + p + '\')">' +
+          '<button type="button" class="part-toggle-btn" title="' + (collapsed ? 'Déplier' : 'Replier') + '" aria-label="' + (collapsed ? 'Déplier' : 'Replier') + ' ' + p + '" aria-expanded="' + (!collapsed) + '" onclick="event.stopPropagation();togglePartCollapse(\'' + p + '\')">' + (collapsed ? '▸' : '▾') + '</button>' +
+          '<span class="pn">' + PART_ICONS[p] + ' ' + p + '</span>' +
+          '<span class="pt' + (t.titre ? '' : ' empty') + '">' + (t.titre ? esc(t.titre) : '— toucher pour nommer') + '</span>' +
+          (sub.length ? '<span class="part-cnt">' + sub.length + '</span>' : '') +
+          '<span class="pe">✎</span>' +
+          '<button type="button" class="part-add-btn" title="Ajouter dans ' + p + '" aria-label="Ajouter dans ' + p + '" onclick="event.stopPropagation();openAddEventItem(\'' + p + '\')">＋</button>' +
+          '</div>' + (collapsed ? '' : sub.map(itemRowHtml).join(''));
       });
     } else {
       DATA.themes.forEach(function (rayon) {
@@ -317,20 +316,67 @@
         html += '<div class="rayonhead">' + (RAYON_ICONS[rayon] || '') + ' ' + esc(rayon) + '</div>' + sub.map(itemRowHtml).join('');
       });
     }
-    $('list').innerHTML = html + (visible.length ? '' : '<div class="count">Rien ici : ajoute un article ci-dessus.</div>');
+    $('list').innerHTML = html + (visible.length ? '' : '<div class="count">Rien ici : touche ＋ pour ajouter un article ou ⇄ pour déplacer.</div>');
     if (editingNameId !== null) { var inp = $('nameInput'); if (inp) { inp.focus(); inp.select(); } }
     if ($('recapOverlay').style.display === 'flex') renderRecap();
   }
 
-  async function quickAdd() {
-    var inp = $('qName'), v = inp.value.trim(); if (!v) return;
-    var rayon = $('qRayon').value;
-    inp.value = ''; inp.focus();
-    var partie = isCatMeal() ? '' : curPart;
-    var jour = isCatMeal() ? '' : curDay;
+  function openAddEventItem(part) {
+    if (!DATA || !DATA.event) return;
+    var isMeal = !isCatMeal();
+    _addEventItemPart = isMeal ? (PARTS.indexOf(part) > -1 ? part : (curPart || 'Plat')) : '';
+    if (isMeal) curPart = _addEventItemPart;
+    var sel = $('aeRayon');
+    if (sel) {
+      sel.innerHTML = DATA.themes.map(function (t) {
+        return '<option value="' + esc(t) + '">' + (RAYON_ICONS[t] || '') + ' ' + esc(t) + '</option>';
+      }).join('');
+      var def = _lastRayon && DATA.themes.indexOf(_lastRayon) > -1
+        ? _lastRayon
+        : (DATA.themes.indexOf('Autre') > -1 ? 'Autre' : (DATA.themes[0] || 'Autre'));
+      sel.value = def;
+    }
+    var sub = $('addEventItemSub');
+    if (sub) {
+      sub.textContent = isMeal
+        ? (PART_ICONS[_addEventItemPart] + ' ' + _addEventItemPart + ' · ' + slotLabel(curDay, curMeal))
+        : ((MEAL_ICONS[curMeal] || '📦') + ' ' + slotLabel(curDay, curMeal));
+    }
+    var nameInp = $('aeName'); if (nameInp) nameInp.value = '';
+    var qtyInp = $('aeQty'); if (qtyInp) qtyInp.value = '1';
+    var cmtInp = $('aeComment'); if (cmtInp) cmtInp.value = '';
+    $('addEventItemOverlay').style.display = 'flex';
+    setTimeout(function () { if (nameInp) nameInp.focus(); }, 40);
+  }
+  function closeAddEventItem() {
+    var ov = $('addEventItemOverlay');
+    if (ov) ov.style.display = 'none';
+  }
+  async function saveAddEventItem() {
+    if (!DATA || !DATA.event) return;
+    var nameInp = $('aeName');
+    var v = nameInp ? nameInp.value.trim() : '';
+    if (!v) {
+      msg('Nom de l’article manquant');
+      if (nameInp) nameInp.focus();
+      return;
+    }
+    var qtyInp = $('aeQty');
+    var quantite = Math.max(1, Math.min(999, Math.round(Number(qtyInp ? qtyInp.value : 1) || 1)));
+    var rayon = $('aeRayon') ? $('aeRayon').value : 'Autre';
+    _lastRayon = rayon;
+    var commentaire = ($('aeComment') ? $('aeComment').value : '').trim().slice(0, 1000);
+    var isMeal = !isCatMeal();
+    var partie = isMeal ? (_addEventItemPart || curPart || 'Plat') : '';
+    var jour = isMeal ? curDay : '';
+    if (isMeal) _collapsedParts[partCollapseKey(partie)] = false;
+    closeAddEventItem();
     try {
-      var d = await api('POST', '/api/guest/items', { code: CODE, prenom: PRENOM, name: v, rayon: rayon, jour: jour, repas: curMeal, partie: partie });
+      var d = await api('POST', '/api/guest/items', {
+        code: CODE, prenom: PRENOM, name: v, rayon: rayon, jour: jour, repas: curMeal, partie: partie, quantite: quantite, commentaire: commentaire
+      });
       onData(d, false);
+      msg('Article ajouté');
     } catch (e) { errorToast(e.message); }
   }
   async function toggleItem(id, v) {
@@ -573,35 +619,107 @@
   }
   function openFindItem() {
     if (!DATA || !DATA.event) return;
-    $('findTitle').textContent = 'Ajouter à : ' + slotLabel(curDay, curMeal);
-    $('findStatus').textContent = ''; $('findQuery').value = ''; $('findClear').style.display = 'none';
-    _findOpen = { aclasse: true }; renderFindList(); $('findOverlay').style.display = 'flex'; fitFindOverlay_();
+    $('findTitle').textContent = 'Déplacer vers ' + slotLabel(curDay, curMeal);
+    $('findQuery').value = ''; $('findClear').style.display = 'none';
+    _findOpen = { aclasse: true }; _findPending = {};
+    renderFindList(); renderFindRecap();
+    $('findOverlay').style.display = 'flex'; fitFindOverlay_();
   }
-  function closeFindItem() { var ov = $('findOverlay'); ov.style.display = 'none'; ov.style.height = ''; ov.style.top = ''; }
+  function closeFindItem() {
+    var ov = $('findOverlay');
+    ov.style.display = 'none'; ov.style.height = ''; ov.style.top = '';
+    _findPending = {};
+  }
   function onFindQuery() { $('findClear').style.display = $('findQuery').value ? 'block' : 'none'; renderFindList(); }
   function clearFindQuery() { var inp = $('findQuery'); inp.value = ''; $('findClear').style.display = 'none'; renderFindList(); inp.focus(); }
   function toggleFindSec(key) { _findOpen[key] = !_findOpen[key]; renderFindList(); }
+  function toggleFindItem(id) {
+    var it = DATA.items.filter(function (x) { return x.id === id; })[0]; if (!it) return;
+    var max = Math.max(1, Number(it.quantite) || 1);
+    var cur = Number(_findPending[id]) || 0;
+    if (max === 1) {
+      if (cur > 0) delete _findPending[id];
+      else _findPending[id] = 1;
+    } else {
+      if (cur < max) _findPending[id] = cur + 1;
+      else delete _findPending[id];
+    }
+    renderFindList(); renderFindRecap();
+  }
+  function stepFindItem(id, delta) {
+    var it = DATA.items.filter(function (x) { return x.id === id; })[0]; if (!it) return;
+    var max = Math.max(1, Number(it.quantite) || 1);
+    var next = Math.max(0, Math.min(max, (Number(_findPending[id]) || 0) + delta));
+    if (next === 0) delete _findPending[id];
+    else _findPending[id] = next;
+    renderFindList(); renderFindRecap();
+  }
+  function removeFindPending(id) {
+    delete _findPending[id];
+    renderFindList(); renderFindRecap();
+  }
+  function renderFindRecap() {
+    var recap = $('findRecap'), saveBtn = $('findSaveBtn');
+    var entries = Object.keys(_findPending).map(function (id) {
+      return { id: id, qty: Number(_findPending[id]) || 0, it: DATA.items.filter(function (x) { return x.id === id; })[0] };
+    }).filter(function (e) { return e.qty > 0 && e.it; });
+    if (recap) {
+      if (!entries.length) recap.innerHTML = '<span>Sélectionne les articles à déplacer.</span>';
+      else recap.innerHTML = entries.map(function (e) {
+        var max = Math.max(1, Number(e.it.quantite) || 1);
+        var qtyTag = max > 1 ? (' (' + e.qty + '/' + max + ')') : '';
+        return '<span class="find-recap-chip">' + esc(e.it.name) + qtyTag + '<button type="button" aria-label="Retirer ' + esc(e.it.name) + '" onclick="removeFindPending(\'' + jsStr(e.id) + '\')">✕</button></span>';
+      }).join('');
+    }
+    if (saveBtn) {
+      saveBtn.disabled = entries.length === 0;
+      var total = entries.reduce(function (s, e) { return s + e.qty; }, 0);
+      saveBtn.textContent = entries.length ? ('Enregistrer (' + total + ')') : 'Enregistrer';
+    }
+  }
   function renderFindList() {
     var q = findNorm(($('findQuery').value || '').trim()), html = '', any = false;
     findSections().forEach(function (sec) {
       var its = sec.items.filter(function (it) { return !q || findNorm(it.name).indexOf(q) > -1; });
       if (!its.length) return; any = true;
       var open = q ? true : !!_findOpen[sec.key];
-      html += '<div class="findsec"><button class="recaphead" onclick="toggleFindSec(\'' + jsStr(sec.key) + '\')"><b>' + esc(sec.label) + '</b><span class="count">' + its.length + ' article(s)</span><span class="chev">' + (open ? '▴' : '▾') + '</span></button>' +
-        (open ? its.map(function (it) { return '<button class="finditem" onclick="moveFoundItem(\'' + jsStr(it.id) + '\')"><span>' + esc(it.name) + '</span><span><span class="q">× ' + it.quantite + '</span> <span class="plus">＋</span></span></button>'; }).join('') : '') + '</div>';
+      var rowsHtml = open ? its.map(function (it) {
+        var max = Math.max(1, Number(it.quantite) || 1);
+        var sel = Math.min(max, Number(_findPending[it.id]) || 0);
+        var ctrlHtml = max > 1
+          ? '<div class="find-stepper' + (sel ? ' on' : '') + '" onclick="event.stopPropagation()">' +
+              '<button type="button" aria-label="Diminuer"' + (sel <= 0 ? ' disabled' : '') + ' onclick="stepFindItem(\'' + jsStr(it.id) + '\',-1)">−</button>' +
+              '<span class="fs-qty">' + sel + '/' + max + '</span>' +
+              '<button type="button" aria-label="Augmenter"' + (sel >= max ? ' disabled' : '') + ' onclick="stepFindItem(\'' + jsStr(it.id) + '\',1)">＋</button>' +
+            '</div>'
+          : '<button type="button" class="find-pill-btn' + (sel ? ' on' : '') + '" onclick="event.stopPropagation();toggleFindItem(\'' + jsStr(it.id) + '\')">' + (sel ? '✓' : '＋') + '</button>';
+        var subParts = [it.rayon, it.commentaire || ''].filter(Boolean).join(' · ');
+        return '<div class="find-item-row' + (sel ? ' selected' : '') + '" onclick="toggleFindItem(\'' + jsStr(it.id) + '\')">' +
+          '<div class="find-item-main"><div class="find-item-name">' + esc(it.name) + '</div>' + (subParts ? '<div class="find-item-sub">' + esc(subParts) + '</div>' : '') + '</div>' +
+          '<div class="find-item-ctrl">' + ctrlHtml + '</div></div>';
+      }).join('') : '';
+      html += '<div class="findsec"><button type="button" class="recaphead" onclick="toggleFindSec(\'' + jsStr(sec.key) + '\')"><b>' + esc(sec.label) + '</b><span class="count">' + its.length + ' article(s)</span><span class="chev">' + (open ? '▴' : '▾') + '</span></button>' + rowsHtml + '</div>';
     });
     $('findList').innerHTML = any ? html : '<div class="sub" style="margin-top:10px">Aucun article trouvé.</div>';
   }
-  async function moveFoundItem(id) {
-    var it = DATA.items.filter(function (x) { return x.id === id; })[0]; if (!it) return;
+  async function saveFindMoves() {
+    var moves = Object.keys(_findPending).map(function (id) {
+      return { id: id, qty: Number(_findPending[id]) || 0 };
+    }).filter(function (m) { return m.qty > 0; });
+    if (!moves.length) return;
+    var destLabel = slotLabel(curDay, curMeal);
+    var isMeal = !isCatMeal();
+    closeFindItem();
     try {
-      var d = await api('PATCH', '/api/guest/items/' + encodeURIComponent(id), {
+      var d = await api('POST', '/api/guest/items/move-batch', {
         code: CODE, prenom: PRENOM,
-        fields: { jour: isCatMeal() ? '' : curDay, repas: curMeal, partie: isCatMeal() ? '' : (it.partie || curPart || 'Plat') }
+        moves: moves,
+        jour: isMeal ? curDay : '',
+        repas: curMeal,
+        partie: isMeal ? (curPart || 'Plat') : ''
       });
-      $('findStatus').textContent = '✓ ' + it.name + ' déplacé dans ' + slotLabel(curDay, curMeal);
       onData(d, false);
-      renderFindList();
+      msg(moves.length + ' article(s) déplacé(s) vers ' + destLabel);
     } catch (e) { errorToast(e.message); }
   }
 
@@ -692,22 +810,61 @@
     mealActionsOverlay: closeMealActions,
     moveOverlay: closeMoveMeal,
     extractChoiceOverlay: closeExtractChoice,
+    addEventItemOverlay: closeAddEventItem,
     findOverlay: closeFindItem,
     editOverlay: closeEdit,
     recapOverlay: closeRecap,
     extractOverlay: closeExtract,
   };
 
+  function getOpenOverlays() {
+    var list = Array.prototype.slice.call(document.querySelectorAll('.overlay')).filter(function (el) { return el.style.display === 'flex'; });
+    list.sort(function (a, b) {
+      return (parseInt(getComputedStyle(a).zIndex, 10) || 0) - (parseInt(getComputedStyle(b).zIndex, 10) || 0);
+    });
+    return list;
+  }
+
+  function syncModalHistory() {
+    if (!window.history || typeof window.history.pushState !== 'function') return;
+    var target = getOpenOverlays().length;
+    if (target > _pushedModalDepth) {
+      while (_pushedModalDepth < target) {
+        _pushedModalDepth++;
+        try { window.history.pushState({ cbInviteModalDepth: _pushedModalDepth }, ''); } catch (_) { break; }
+      }
+    } else if (target < _pushedModalDepth) {
+      var delta = target - _pushedModalDepth;
+      _pushedModalDepth = target;
+      _ignorePopstateCount++;
+      try { window.history.go(delta); } catch (_) { _ignorePopstateCount = Math.max(0, _ignorePopstateCount - 1); }
+    }
+  }
+
+  window.addEventListener('popstate', function () {
+    if (_ignorePopstateCount > 0) { _ignorePopstateCount--; return; }
+    _pushedModalDepth = Math.max(0, _pushedModalDepth - 1);
+    var open = getOpenOverlays();
+    if (open.length) {
+      var topEl = open[open.length - 1];
+      var closer = OVERLAY_CLOSERS[topEl.id];
+      if (closer) closer();
+      else topEl.style.display = 'none';
+    }
+  });
+
+  if (typeof MutationObserver !== 'undefined') {
+    var overlayObs = new MutationObserver(function () { syncModalHistory(); });
+    document.querySelectorAll('.overlay').forEach(function (el) {
+      overlayObs.observe(el, { attributes: true, attributeFilter: ['style'] });
+    });
+  }
+
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
-    var overlays = Array.prototype.slice.call(document.querySelectorAll('.overlay')).filter(function (el) { return el.style.display === 'flex'; });
-    if (!overlays.length) return;
-    var topEl = overlays[0];
-    var topZ = parseInt(getComputedStyle(topEl).zIndex, 10) || 0;
-    for (var i = 1; i < overlays.length; i++) {
-      var z = parseInt(getComputedStyle(overlays[i]).zIndex, 10) || 0;
-      if (z >= topZ) { topZ = z; topEl = overlays[i]; }
-    }
+    var open = getOpenOverlays();
+    if (!open.length) return;
+    var topEl = open[open.length - 1];
     var closer = OVERLAY_CLOSERS[topEl.id];
     if (closer) {
       e.preventDefault();
@@ -716,9 +873,10 @@
   });
 
   Object.assign(window, {
-    enter: enter, foldFilters: foldFilters, pickDay: pickDay, pickMeal: pickMeal, setCurPart: setCurPart, quickFocusPart: quickFocusPart,
+    enter: enter, foldFilters: foldFilters, pickDay: pickDay, pickMeal: pickMeal, setCurPart: setCurPart, quickFocusPart: quickFocusPart, togglePartCollapse: togglePartCollapse,
     updateSearchClear: updateSearchClear, clearSearch: clearSearch, render: render,
-    quickAdd: quickAdd, toggleItem: toggleItem, setQty: setQty,
+    openAddEventItem: openAddEventItem, closeAddEventItem: closeAddEventItem, saveAddEventItem: saveAddEventItem,
+    toggleItem: toggleItem, setQty: setQty,
     editName: editName, cancelName: cancelName, saveName: saveName,
     setEditPart: setEditPart, onEditSlotChange: onEditSlotChange, openEdit: openEdit, closeEdit: closeEdit, saveEdit: saveEdit,
     askDelete: askDelete, closeConfirm: closeConfirm, doDelete: doDelete,
@@ -730,7 +888,7 @@
     openMoveMeal: openMoveMeal, closeMoveMeal: closeMoveMeal, doMoveMeal: doMoveMeal,
     openClearMeal: openClearMeal, closeClearMeal: closeClearMeal, confirmClearMeal: confirmClearMeal,
     openFindItem: openFindItem, closeFindItem: closeFindItem, onFindQuery: onFindQuery, clearFindQuery: clearFindQuery,
-    toggleFindSec: toggleFindSec, moveFoundItem: moveFoundItem, fitFindOverlay_: fitFindOverlay_,
+    toggleFindSec: toggleFindSec, toggleFindItem: toggleFindItem, stepFindItem: stepFindItem, removeFindPending: removeFindPending, saveFindMoves: saveFindMoves, fitFindOverlay_: fitFindOverlay_,
     printRecap: printRecap, openExtractChoice: openExtractChoice, closeExtractChoice: closeExtractChoice,
     extractChoiceText: extractChoiceText, extractChoicePdf: extractChoicePdf, extract: extract, closeExtract: closeExtract,
     printCourses: printCourses, printMeal: printMeal, copyExtract: copyExtract, onVersionBannerTap: onVersionBannerTap,

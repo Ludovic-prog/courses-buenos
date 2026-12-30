@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Liste partagée — Courses Bueno</title>
+<title>Liste partagée — Lia fait les courses</title>
 <link rel="icon" href="https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512">
 <meta name="theme-color" content="#28511f">
 <link rel="stylesheet" href="/invite.css">
@@ -35,20 +35,6 @@
   </div>
   <div class="eventsummary" id="eventSummary" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div>
   <div class="searchwrap"><span class="searchfield"><input id="evSearch" placeholder="Rechercher dans l'événement…" oninput="updateSearchClear(this);render()"><button type="button" class="searchclear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearSearch('evSearch')">✕</button></span></div>
-  <div class="quick">
-    <div class="quick-main">
-      <input id="qName" placeholder="Article… puis Entrée" onkeydown="if(event.key==='Enter')quickAdd()">
-      <button onclick="quickAdd()">+</button>
-    </div>
-    <div class="quick-meta">
-      <select id="qPart" onchange="setCurPart(this.value)" aria-label="Partie du repas">
-        <option value="Entrée">🥗 Entrée</option>
-        <option value="Plat" selected>🍽️ Plat</option>
-        <option value="Dessert">🍰 Dessert</option>
-      </select>
-      <select id="qRayon" aria-label="Rayon"></select>
-    </div>
-  </div>
   <div id="list"></div>
   <button class="extractbtn" style="background:#dde8dd;color:#28511f" onclick="recap()">Récap/orga des repas</button>
   <button class="extractbtn" onclick="openExtractChoice()">Extraire les courses</button>
@@ -128,11 +114,31 @@
   <button onclick="extractChoicePdf()">🖨️ PDF</button>
   <button class="grey" onclick="closeExtractChoice()">Annuler</button>
 </div></div>
-<div class="overlay top" id="findOverlay" style="z-index:60" onclick="if(event.target===this)closeFindItem()"><div class="sheet">
-  <div class="findhead"><h2 id="findTitle">Ajouter un article</h2><button class="xbtn" title="Fermer" onclick="closeFindItem()">✕</button></div>
-  <div class="findstatus" id="findStatus"></div>
-  <div class="findbox"><span>🔍</span><input id="findQuery" placeholder="Chercher un article…" oninput="onFindQuery()" onfocus="setTimeout(fitFindOverlay_,300)"><button class="findclear" id="findClear" title="Effacer la recherche" onclick="clearFindQuery()">✕</button></div>
-  <div id="findList"></div>
+<div class="overlay" id="addEventItemOverlay" style="z-index:60" onclick="if(event.target===this)closeAddEventItem()"><div class="sheet">
+  <h2>＋ Ajouter un article</h2>
+  <div class="sub" id="addEventItemSub" style="margin-bottom:10px"></div>
+  <div class="grid">
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Article *<input id="aeName" placeholder="Ex. Tomates cerises" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Quantité<input id="aeQty" type="number" min="1" max="999" value="1" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
+    <label style="font-size:13px;color:#5a6b5a">Rayon<select id="aeRayon" style="margin-top:4px"></select></label>
+    <label class="wide" style="font-size:13px;color:#5a6b5a">Commentaire<input id="aeComment" placeholder="Précision, taille, quantité…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveAddEventItem()}"></label>
+  </div>
+  <button type="button" onclick="saveAddEventItem()">Ajouter</button>
+  <button type="button" class="grey" onclick="closeAddEventItem()">Annuler</button>
+</div></div>
+<div class="overlay top" id="findOverlay" style="z-index:60" onclick="if(event.target===this)closeFindItem()"><div class="sheet find-sheet">
+  <div class="find-sticky-top">
+    <div class="findhead"><h2 id="findTitle">Déplacer vers…</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closeFindItem()">✕</button></div>
+    <div class="findbox"><span>🔍</span><input id="findQuery" placeholder="Chercher un article…" oninput="onFindQuery()" onfocus="setTimeout(fitFindOverlay_,300)"><button type="button" class="findclear" id="findClear" title="Effacer la recherche" aria-label="Effacer la recherche" onclick="clearFindQuery()">✕</button></div>
+  </div>
+  <div id="findList" class="find-scroll-body"></div>
+  <div class="find-sticky-bottom">
+    <div id="findRecap" class="find-recap"></div>
+    <div class="find-actions">
+      <button type="button" class="grey" onclick="closeFindItem()">Annuler</button>
+      <button type="button" id="findSaveBtn" onclick="saveFindMoves()" disabled>Enregistrer</button>
+    </div>
+  </div>
 </div></div>
 <div class="overlay" id="extractOverlay" onclick="if(event.target===this)closeExtract()"><div class="sheet">
   <h2>Liste par rayon</h2>

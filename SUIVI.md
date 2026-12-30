@@ -1,4 +1,4 @@
-# Suivi du projet — Courses — Famille Bueno
+# Suivi du projet — Lia fait les courses (ex « Courses — Famille Bueno »)
 
 Document de référence maintenu à jour pour conserver le contexte technique, l’état déployé, les règles du projet et l’historique des évolutions entre conversations.
 
@@ -10,6 +10,7 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 
 | Élément | URL / Valeur |
 | --- | --- |
+| Nom affiché de l’application | **Lia fait les courses** |
 | Application web (domaine principal) | https://courses-buenos.cloud.run |
 | URL Cloud Run de secours | https://courses-buenos-kgeen4rx5q-ew.a.run.app |
 | Page invité (accès par code) | https://courses-buenos.cloud.run/invite |
@@ -44,8 +45,8 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
   - `/api/health`, `/api/me`
   - `/api/admin/members` (`POST`, `DELETE`) — gestion admin des comptes autorisés en accès complet
   - `/api/events/:eventId/members` (`POST`, `DELETE`) — invités Google autorisés sur un événement
-  - `/api/invited-events/*` — API dédiée aux invités Google en mode événement restreint
-  - `/api/events/:eventId/share` (`POST`, `DELETE`) et `/api/guest/*` — partage par code (`/invite`)
+  - `/api/invited-events/*` — API dédiée aux invités Google en mode événement restreint (inclut `POST /api/invited-events/:eventId/items/move-batch` pour déplacement partiel en lot)
+  - `/api/events/:eventId/share` (`POST`, `DELETE`) et `/api/guest/*` — partage par code (`/invite`, inclut `POST /api/guest/items/move-batch`)
   - Monte `agent-api.js` sur `/api/account/agent-tokens`, `/api/agent` et `/mcp`
 - `agent-api.js` : passerelle sécurisée pour les agents IA :
   - `/api/account/agent-tokens` (`GET`, `POST`, `DELETE`) — chaque compte connecté gère uniquement ses propres jetons (`ownerEmail === req.callerEmail`), plafonds : **10 jetons actifs/compte**, **60 global**, stockage haché SHA-256 côté serveur dans `/agentTokens`
@@ -58,10 +59,11 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 - `public/index.html`, `public/styles.css`, `public/manifest.webmanifest`, `public/sw.js`
 - `public/invite.html`, `public/invite.js`, `public/invite.css` — page invité autonome (code de partage)
 - Modales clés :
-  - **👤 Mon compte** (`#accountOverlay`) : profil, déconnexion, **Mes jetons Agents IA** (génération & révocation personnelles), **Prompt prêt à fournir à une IA** (onglets **Meta Muse / API REST** et **Gemini / MCP** + **Copier config MCP JSON**, pré-rempli automatiquement avec le jeton tout juste créé et nettoyé à la fermeture)
-  - **⚙️ Administration** (`#adminOverlay`) : rayons/catégories partagés et **Personnes autorisées (accès complet)** (admin uniquement)
+  - **👤 Moi / Mon compte** (`#accountOverlay`, accessible depuis le 5e onglet `Moi` en bas à droite et depuis le bandeau invité) : profil, déconnexion, accès **⚙️ Administration** (famille/admin uniquement), **Mes jetons Agents IA** (génération & révocation personnelles), **Prompt prêt à fournir à une IA** (onglets **Meta Muse / API REST** et **Gemini / MCP** + **Copier config MCP JSON**)
+  - **⚙️ Administration** (`#adminOverlay`, ouverte depuis **Moi**) : rayons/catégories partagés et **Personnes autorisées (accès complet)** (admin uniquement)
   - **👥 Personnes autorisées** (`#eventAccessOverlay`) : accessible depuis le menu d’un événement (`☰`)
-  - **＋ Ajout rapide** (`#addCourseOverlay`, `#addRecetteOverlay`) : bottom-sheets ouvertes par le bouton flottant `＋` (FAB) ou **`＋ Créer « … »`** depuis la recherche, avec pré-remplissage des filtres actifs
+  - **＋ Ajout rapide** (`#addCourseOverlay`, `#addRecetteOverlay`, `#addEventItemOverlay`) : bottom-sheets ouvertes par le FAB `＋`, **`＋ Créer « … »`** depuis la recherche, ou le `＋` au bout de chaque partie/catégorie d’événement
+  - **⇄ Déplacer vers…** (`#findOverlay`) : popup flex à en-tête/recherche fixes, déplacement partiel (quantité > 1), récap et boutons Annuler/Enregistrer fixes en bas
   - **🍳 Import recette → événement** (`#importRecetteOverlay`, accessible depuis `#partOverlay`) : import d’une recette (titre/préparation avec gestion de conflit + ingrédients pour N personnes) réservé aux comptes famille/admin (masqué pour `event_guest`)
 
 ### CI & Déploiement
@@ -79,9 +81,9 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 
 ## 4. Contraintes & points d’attention
 
-- **Starter Tier gratuit** :
-  - Ne **jamais** exécuter `gcloud services enable`.
-  - Toujours déployer avec `--no-build --base-image=nodejs22 --run-upload --max=1 --no-cpu-boost` (via `./deploy.sh`).
+- **Coûts & drapeaux Cloud Run** :
+  - Ne pas exécuter `gcloud services enable` sans confirmation explicite.
+  - Toujours déployer avec `--no-build --base-image=nodejs22 --run-upload --max=1 --no-cpu-boost` (via `./deploy.sh` ou GitHub Actions).
   - Pruner les `devDependencies` après `bun run build` pour rester sous la limite Cloud Run de **250 MiB** (`node_modules` de dev dépasse la limite).
   - Le déploiement automatique au push sur `main` (GitHub Actions + WIF/IAM) est **actif depuis le 2026-12-29** (#89 / PR #92 mergée) : chaque PR déploie un aperçu sur le service `courses-buenos-preview` (base de test), chaque merge sur `main` déploie la production. `deploy.sh` reste le secours manuel. Détail : `docs/ci-cloud-run.md`.
 - **Firestore** :
@@ -95,13 +97,15 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 
 ## 5. Workflow GitHub obligatoire
 
-1. Créer une **Issue** GitHub (étiquette `enhancement`, `bug`, `documentation` ou `question`).
+1. Créer une **Issue** GitHub (étiquette `enhancement`, `bug`, `documentation` ou `question`, + `in-progress`).
 2. Créer une **branche dédiée** depuis `main` (ex. `feat/<n>-<slug>`, `fix/<n>-<slug>`, `docs/<n>-<slug>`).
 3. Vérifier la syntaxe, le build, l’hygiène et (si applicable) les règles Firestore.
 4. Pousser la branche et ouvrir une **Pull Request** vers `main` (`Closes #<n>`).
-5. Attendre le passage au vert de la **CI GitHub Actions**, puis **merger** la PR dans `main` (suppression de la branche).
-6. Si le code applicatif a changé : le merge déclenche le **déploiement automatique** (workflow « Déploiement production ») ; vérifier son passage au vert et les endpoints en ligne (`/api/health`, routes protégées `401`, marqueurs HTML). `./deploy.sh` reste le secours manuel. Si `firestore.rules` a changé : déployer en production après audit ≥ 4/5, et sur la base de test via `scripts/deployer-regles-test.sh`.
-7. **Mettre à jour ce fichier `SUIVI.md`** (révision Cloud Run, routes/contraintes, changelog).
+5. Attendre le passage au vert de la **CI GitHub Actions** et du workflow **Aperçu PR (`courses-buenos-preview`)**, puis vérifier techniquement l’aperçu (`/api/health`, `401` sur routes protégées, marqueurs).
+6. **Partager l’URL de la PR et de l’aperçu (`courses-buenos-preview`) à l’utilisateur et attendre son accord explicite avant de merger dans `main`** (sauf demande explicite contraire).
+7. Après accord : **merger** la PR dans `main` (suppression de la branche et retrait du label `in-progress`).
+8. Si le code applicatif a changé : le merge déclenche le **déploiement automatique** (workflow « Déploiement production ») ; vérifier son passage au vert et les endpoints en ligne (`/api/health`, routes protégées `401`, marqueurs HTML). `./deploy.sh` reste le secours manuel. Si `firestore.rules` a changé : déployer en production après audit ≥ 4/5, et sur la base de test via `scripts/deployer-regles-test.sh`.
+9. **Mettre à jour ce fichier `SUIVI.md`** (révision Cloud Run, routes/contraintes, changelog).
 
 ---
 
@@ -117,4 +121,5 @@ Document de référence maintenu à jour pour conserver le contexte technique, l
 | 2026-12-29 | `#93` | Correctif recherche temps réel : `render` ajouté à la liste `Object.assign(window, …)` de `src/app.js` — les champs de recherche (`oninput`) l'appelaient sans qu'il soit exposé comme globale (module ES), d'où un `ReferenceError` à chaque frappe et une liste non filtrée pendant la saisie. Concerne les recherches articles, recettes et événements. Au passage, toutes ces recherches (et celle de l'overlay « chercher un article ») partagent la normalisation `findNorm`, étendue aux ligatures œ→oe et æ→ae : recherche insensible aux accents et au « e dans l'o », espaces de début/fin ignorés. PR `#94` mergée le 2026-12-29, déployée automatiquement sur `courses-buenos-00008-gjq`, vérifiée en production (bundle contrôlé, données intactes). |
 | 2026-12-29 | `#97` / PR `#100` | Ergonomie (Lot 1) sur l’app principale et `/invite` : toast flottant `#msg` centré au-dessus des modales avec auto-disparition et action **Annuler** sur la mise à `0` d’un article (`setNb`), barres de recherche toujours visibles filtres repliés, filtres secondaires repliés par défaut sur mobile (`< 640 px`) avec mémorisation `localStorage`, menu `☰` conservé à côté du résumé compact sur Événements, bouton `Filtres` harmonisé avec compteur + bandeau `#filterSummary` + **Réinitialiser** et masqué sur Récap / détail recette, fermeture au clic extérieur et `Échap` sur toutes les modales, remplacement des 3 `window.confirm()` par `#confirmOverlay`, `safe-area-inset-bottom` sur `.sheet`, dynamique `#editItemSlot`/`#editSlot`, parité `/invite` (`findNorm`, exposition de `render`, `partie` sur `moveFoundItem`), badge `ajusté`, nettoyage (`Statut`, `#ingredientNbOverlay`, placeholders morts). Testé sur `courses-buenos-preview`, mergé et déployé automatiquement sur `courses-buenos-00010-lk8`, vérifié en production. |
 | 2026-12-29 | `#98` / PR `#103` | Ergonomie (Lot 2) sur l’app principale : mode « En magasin » sur 📋 Récap (filtres par panier `Tous` / `Auchan` / `Leclerc` / `À répartir`, cochage sur place persisté en `localStorage`, barre de progression, toggle **Masquer pris / Afficher pris**, export Texte/PDF par rayon hors pris, barre flottante **Terminer les courses** en `writeBatch` avec décochage et resync auto des recettes entièrement prises), ajout rapide via bouton flottant `＋` (FAB) + bottom-sheets `#addCourseOverlay` / `#addRecetteOverlay` (en remplacement des formulaires de bas de liste) et création contextuelle **`＋ Créer « … »`** depuis la recherche avec pré-remplissage des filtres actifs, vue détail Recettes enrichie (badges `categorie` / `jour` / `occasion`, carte **📝 Préparation** lisible + lien vers `#eEtapes`, toggle **Écran allumé** Wake Lock API, lignes `.ingline` structurées sur 2 lignes sur mobile). Testé sur `courses-buenos-preview`, mergé dans `main` avec déploiement production automatique. |
-| 2026-12-29 | `#99` | Ergonomie (Lot 3) sur l’app principale et `/invite` : résilience hors-ligne (persistance IndexedDB Firestore `persistentLocalCache` + multi-onglets avec fallback, Service Worker App Shell network-first excluant `/api/*` et `/mcp`, cache local `/api/me` avec revalidation online, bandeau discret `#offlineBanner`), cartes Courses allégées (regroupement par rayon `.rayonhead` quand `Rayon = Tous`, notes visibles sur 2 lignes, sélecteur panier compact `—`, retrait de `✎` et `🗑` de la carte, édition au tap sur le texte et suppression via `#editOverlay` → `#confirmOverlay`), clarification Événements (barre `.quick` avec sélecteur de partie `#qEventPart`/`#qPart` et placeholder dynamique, bouton `＋` sur chaque `.parthead`, icône `.findbtn` passée en `📥`), pont **🍳 Importer une recette…** dans `#partOverlay` → `#importRecetteOverlay` (famille/admin uniquement, `writeBatch` avec gestion explicite de conflit : conserver par défaut / remplacer titre & préparation, déduplication et ajustement N personnes), confort desktop (`max-width: 820px` centré), squelettes de chargement avant premier snapshot, fondu de scroll horizontal sur `.chips`/`.trio`/`.chipsrow`, et barre d’onglets fixe en bas sur mobile (`< 640 px`). |
+| 2026-12-29 | `#99` / PR `#104` | Ergonomie (Lot 3) sur l’app principale et `/invite` : résilience hors-ligne (persistance IndexedDB Firestore `persistentLocalCache` + multi-onglets avec fallback, Service Worker App Shell network-first excluant `/api/*` et `/mcp`, cache local `/api/me` avec revalidation online, bandeau discret `#offlineBanner`), cartes Courses allégées (regroupement par rayon `.rayonhead` quand `Rayon = Tous`, notes visibles sur 2 lignes, sélecteur panier compact `—`, retrait de `✎` et `🗑` de la carte, édition au tap sur le texte et suppression via `#editOverlay` → `#confirmOverlay`), clarification Événements (barre `.quick` avec sélecteur de partie `#qEventPart`/`#qPart` et placeholder dynamique, bouton `＋` sur chaque `.parthead`, icône `.findbtn` passée en `📥`), pont **🍳 Importer une recette…** dans `#partOverlay` → `#importRecetteOverlay` (famille/admin uniquement, `writeBatch` avec gestion explicite de conflit : conserver par défaut / remplacer titre & préparation, déduplication et ajustement N personnes), confort desktop (`max-width: 820px` centré), squelettes de chargement avant premier snapshot, fondu de scroll horizontal sur `.chips`/`.trio`/`.chipsrow`, et barre d’onglets fixe en bas sur mobile (`< 640 px`). Déployé automatiquement sur `courses-buenos` après merge de la PR `#104`. |
+| 2026-12-30 | `#105` | Mise à jour `AGENTS.md` / `SUIVI.md` (validation explicite sur aperçu PR `courses-buenos-preview` obligatoire avant merge) + ergonomie Événements & navigation : renommage en **Lia fait les courses** (`CACHE_NAME` `courses-buenos-shell-v2`), suppression de la barre fixe `<header>`, 5e onglet **👤 Moi** en bas à droite intégrant **⚙️ Administration** (et bouton `👤 Moi` sur le bandeau invité), bouton `Filtres` déplacé à droite de `Réinitialiser` sur Courses/Recettes et à droite de la 1re ligne sur Événements, popup d’ajout d’article événement (`#addEventItemOverlay`) déclenchée uniquement par `＋` en bout de ligne de repas/catégorie (suppression de `.quick`), parties Entrée/Plat/Dessert rétractables, refonte de `#findOverlay` (icône SVG transfert claire, titre `Déplacer vers …`, en-tête/recherche fixes compacts, déplacement partiel si quantité > 1, récap + Annuler/Enregistrer fixes en bas, routes backend `move-batch` pour `event_guest` et `/invite`), et gestion unifiée du bouton Retour (`popstate` + `MutationObserver`) pour toutes les popups (26 sur l’app, 12 sur `/invite`). **En attente de validation sur aperçu PR.** |
