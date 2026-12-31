@@ -1868,6 +1868,20 @@ function fmtRecetteDate(iso) {
 function ingQty(recette, ing) {
   return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * personsOf(recette);
 }
+// Quantité d'un ingrédient POUR LE MODE CUISINE (#127) : la cuisine
+// part de la recette seule, jamais de l'état d'achat. Le marqueur
+// « déjà acheté » de la validation des courses (finishRecap écrit
+// mode 'ajusté', adj 0 sur les ingrédients pris) ne doit pas s'y lire
+// comme une quantité nulle — ne pas acheter un ingrédient signifie
+// qu'on l'a déjà, pas qu'il en faut zéro : adj à 0 retombe donc sur la
+// quantité par personne. Un ajustement réel de la recette (adj > 0)
+// est honoré, proportionné aux personnes du mode cuisine (adj est un
+// total pour les portions de la recette).
+function cookIngQty_(r, ing, pers) {
+  const adj = Number(ing.adj) || 0;
+  if (ing.mode === 'ajusté' && adj > 0) return adj * pers / personsOf(r);
+  return (Number(ing.base) || 0) * pers;
+}
 function ingsOf(recetteId) {
   return DATA.recetteIngs.filter((i) => i.recetteId === recetteId)
     .sort((a, b) => a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name));
@@ -2034,6 +2048,97 @@ function saveCookState_() {
   } catch (_) { /* idem */ }
 }
 
+// ---------- #127 : panneau de cuisine en deux zones réglables ----------
+// Ingrédients en haut, préparation en bas, séparés par une barre que
+// l'on glisse (doigt ou souris, flèches du clavier aussi) ; chaque zone
+// défile indépendamment — on laisse les ingrédients affichés pendant
+// qu'on lit la préparation. La proportion choisie est mémorisée
+// (localStorage 'cook-split', part de la zone haute dans la hauteur
+// disponible hors barre) et réappliquée à chaque rendu ; les positions
+// de défilement des deux zones sont conservées d'un rendu à l'autre
+// (cocher un ingrédient ou une étape ne fait pas perdre sa place).
+const COOK_SPLIT_MIN_ = 84; // hauteur minimale d'une zone, en px
+let cookSplitRatio_ = (() => {
+  try {
+    const v = parseFloat(localStorage.getItem('cook-split'));
+    return v >= 0.15 && v <= 0.85 ? v : 0.4;
+  } catch (_) { return 0.4; }
+})();
+
+function cookBodyHtml_(ingsHtml, stepsHtml, pers) {
+  return `<div class="cook-zone cook-zone-top"><h3 class="cook-h">Ingrédients <span class="cook-h-sub">pour ${pers} pers.</span></h3><div class="cook-ings">${ingsHtml}</div></div>` +
+    `<div class="cook-splitbar" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Répartir l'espace entre les ingrédients et la préparation"><span class="cook-splitbar-grip"></span></div>` +
+    `<div class="cook-zone cook-zone-bottom"><h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div></div>`;
+}
+
+function applyCookSplit_() {
+  const body = $('cookBody');
+  if (!body) return;
+  const top = body.querySelector('.cook-zone-top');
+  const bar = body.querySelector('.cook-splitbar');
+  if (!top || !bar) return;
+  const avail = body.clientHeight - bar.offsetHeight;
+  if (avail <= COOK_SPLIT_MIN_ * 2) return;
+  const h = Math.max(COOK_SPLIT_MIN_, Math.min(avail - COOK_SPLIT_MIN_, Math.round(cookSplitRatio_ * avail)));
+  top.style.height = h + 'px';
+  bar.setAttribute('aria-valuenow', String(Math.round(100 * h / avail)));
+}
+
+// À appeler après chaque remplissage de #cookBody : réapplique la
+// proportion, restaure les défilements des zones et branche la barre.
+function finishCookRender_(prevScroll) {
+  applyCookSplit_();
+  const body = $('cookBody');
+  if (!body) return;
+  if (prevScroll) {
+    const top = body.querySelector('.cook-zone-top');
+    const bot = body.querySelector('.cook-zone-bottom');
+    if (top) top.scrollTop = prevScroll.top || 0;
+    if (bot) bot.scrollTop = prevScroll.bot || 0;
+  }
+  const bar = body.querySelector('.cook-splitbar');
+  if (!bar || bar.dataset.splitBound) return;
+  bar.dataset.splitBound = '1';
+  bar.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    try { bar.setPointerCapture(ev.pointerId); } catch (_) { /* capture optionnelle */ }
+    const move = (e) => {
+      const rect = body.getBoundingClientRect();
+      const avail = rect.height - bar.getBoundingClientRect().height;
+      if (avail <= COOK_SPLIT_MIN_ * 2) return;
+      let top = e.clientY - rect.top;
+      top = Math.max(COOK_SPLIT_MIN_, Math.min(avail - COOK_SPLIT_MIN_, top));
+      cookSplitRatio_ = top / avail;
+      applyCookSplit_();
+    };
+    const up = () => {
+      bar.removeEventListener('pointermove', move);
+      bar.removeEventListener('pointerup', up);
+      bar.removeEventListener('pointercancel', up);
+      try { localStorage.setItem('cook-split', String(cookSplitRatio_)); } catch (_) { /* stockage indisponible */ }
+    };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up);
+    bar.addEventListener('pointercancel', up);
+  });
+  bar.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+    ev.preventDefault();
+    cookSplitRatio_ = Math.max(0.15, Math.min(0.85, cookSplitRatio_ + (ev.key === 'ArrowDown' ? 0.05 : -0.05)));
+    applyCookSplit_();
+    try { localStorage.setItem('cook-split', String(cookSplitRatio_)); } catch (_) { /* idem */ }
+  });
+}
+
+function cookScrollState_() {
+  const body = $('cookBody');
+  if (!body) return null;
+  const top = body.querySelector('.cook-zone-top');
+  const bot = body.querySelector('.cook-zone-bottom');
+  if (!top || !bot) return null;
+  return { top: top.scrollTop, bot: bot.scrollTop };
+}
+
 function openCook(rid, persOverride) {
   const r = DATA.recettes.find((x) => x.id === rid);
   if (!r) return;
@@ -2120,9 +2225,7 @@ function renderCook() {
   const ingsHtml = ings.length
     ? ings.map((ing) => {
       const done = !!cookState.ings[ing.id];
-      const q = cookState.persOverride
-        ? (ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * pers)
-        : ingQty(r, ing);
+      const q = cookIngQty_(r, ing, pers);
       const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
       return `<button type="button" class="cook-ing${done ? ' done' : ''}" onclick="toggleCookIng('${jsStr(ing.id)}')"><span class="cook-check">${done ? '✓' : ''}</span><span class="cook-ing-name">${esc(ing.name)}</span><span class="cook-ing-qty">${fmtQty(q)}${unitStr}</span></button>`;
     }).join('')
@@ -2141,9 +2244,9 @@ function renderCook() {
       return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${b.html}</div></div>`;
     }).join('')
     : '<div class="cook-empty">Aucune étape — ajoutez le déroulement depuis la fiche recette.</div>';
-  box.innerHTML =
-    `<h3 class="cook-h">Ingrédients <span class="cook-h-sub">pour ${pers} pers.</span></h3><div class="cook-ings">${ingsHtml}</div>` +
-    `<h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div>`;
+  const prevScroll = cookScrollState_();
+  box.innerHTML = cookBodyHtml_(ingsHtml, stepsHtml, pers);
+  finishCookRender_(prevScroll);
 }
 
 // Mode cuisson d'un bloc recette d'événement (4e série) : mêmes
@@ -2203,9 +2306,9 @@ function renderCookBlock_() {
       return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${sb.html}</div></div>`;
     }).join('')
     : '<div class="cook-empty">Aucune étape — ajoutez la préparation depuis la fiche du bloc.</div>';
-  box.innerHTML =
-    `<h3 class="cook-h">Ingrédients <span class="cook-h-sub">pour ${pers} pers.</span></h3><div class="cook-ings">${ingsHtml}</div>` +
-    `<h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div>`;
+  const prevScroll = cookScrollState_();
+  box.innerHTML = cookBodyHtml_(ingsHtml, stepsHtml, pers);
+  finishCookRender_(prevScroll);
 }
 
 // Rendu du déroulement pour la fiche recette : les titres de section sont
