@@ -1369,6 +1369,7 @@ function render() {
   renderPlanning();
   renderRecetteDetail();
   if (blockFicheKey) renderBlockFiche();
+  syncEtapesEditingChrome_();
   renderRecap();
   renderEvents();
   updateSummary();
@@ -1889,6 +1890,19 @@ function ingsOf(recetteId) {
 function openRecette(id) {
   recetteReturnTo = 'list'; _recapHistPushed = false;
   planCtx = null;
+  // #129 (point 1) : si la fiche s'ouvre PAR-DESSUS le calendrier, on
+  // mémorise sa position exacte (défilement + fenêtre de jours) et on
+  // marque la vue comme masquée. Le retour de la fiche restaurera cette
+  // position (cf. renderPlanning). Sans cette capture, la restauration
+  // ne jouait que si un rendu intermédiaire (instantané Firestore)
+  // passait pendant l'ouverture de la fiche — sinon _planWasHidden
+  // restait faux, planDidScroll vrai, et le calendrier repartait en
+  // haut (retour iPad de Ludovic : ouvrir une recette, revenir, et se
+  // retrouver au début du calendrier).
+  if (!openRecetteId && currentView === 'recettes' && recettesMode === 'calendrier' && planFrom && planTo) {
+    _planReturnScroll = { y: window.scrollY, from: planFrom, to: planTo };
+    _planWasHidden = true;
+  }
   openRecetteId = id;
   syncPlanFiltersUi_();
   $('viewRecettes').style.display = 'none';
@@ -2027,24 +2041,37 @@ function etapesBlocks(text) {
 // ---------- #110 : mode cuisine (plein écran, écran allumé, suivi au toucher) ----------
 let cookState = null; // { rid, ings: {ingId: true}, steps: {index: true} }
 let cookWakeWasDesired = false;
+// Session « cuisiner tout le repas » (#129, point 4) : enchaîne les
+// panneaux de cuisine des recettes d'un repas du semainier.
+// { mealId, items: [{ placementId, recetteId, pers }], idx }
+let cookSession = null;
+let _cookSwipeAt = 0; // fin du dernier glissement de navigation en session (anti-clic parasite)
 
 function cookStorageKey_(rid) { return 'cook:' + rid; }
 
-function loadCookState_(rid) {
+// L'état coché (ingrédients et étapes) est persisté en localStorage,
+// par défaut sous la clé de la recette (« cook:<recetteId> ») — c'est
+// le comportement historique de la cuisine d'une recette seule. La
+// session de repas passe une clé par PLACEMENT
+// (« cook:<recetteId>:<placementId> ») : chaque placement est une
+// cuisson distincte (ses personnes, ses cochages), sans mélanger avec
+// la cuisine de la même recette ouverte seule.
+function loadCookState_(rid, keyOverride) {
+  const key = keyOverride || cookStorageKey_(rid);
   try {
-    const raw = localStorage.getItem(cookStorageKey_(rid));
+    const raw = localStorage.getItem(key);
     if (raw) {
       const p = JSON.parse(raw);
-      if (p && typeof p === 'object') return { rid, ings: p.ings || {}, steps: p.steps || {} };
+      if (p && typeof p === 'object') return { rid, key, ings: p.ings || {}, steps: p.steps || {} };
     }
   } catch (_) { /* stockage indisponible : état en mémoire seulement */ }
-  return { rid, ings: {}, steps: {} };
+  return { rid, key, ings: {}, steps: {} };
 }
 
 function saveCookState_() {
   if (!cookState) return;
   try {
-    localStorage.setItem(cookStorageKey_(cookState.rid), JSON.stringify({ ings: cookState.ings, steps: cookState.steps }));
+    localStorage.setItem(cookState.key || cookStorageKey_(cookState.rid), JSON.stringify({ ings: cookState.ings, steps: cookState.steps }));
   } catch (_) { /* idem */ }
 }
 
@@ -2128,6 +2155,47 @@ function finishCookRender_(prevScroll) {
     applyCookSplit_();
     try { localStorage.setItem('cook-split', String(cookSplitRatio_)); } catch (_) { /* idem */ }
   });
+  // #129 (point 4) : glissement horizontal = recette précédente /
+  // suivante de la session de repas. Branché une fois sur #cookBody
+  // (le conteneur survit aux rendus, seul son HTML change). Tactile
+  // (touchstart/touchend) et souris (pointerdown/pointerup) ; le geste
+  // doit être nettement horizontal pour ne pas voler le défilement
+  // vertical des zones, et ne doit pas partir de la barre de
+  // séparation (son propre glisser). Hors session, aucun effet. Un
+  // glissement reconnu pose _cookSwipeAt : le clic synthétique qui le
+  // conclut ne coche/décoche rien (garde dans toggleCookIng/Step).
+  if (!body.dataset.swipeBound) {
+    body.dataset.swipeBound = '1';
+    let start = null;
+    const begin = (x, y, target) => {
+      start = (cookSession && target && !(target.closest && target.closest('.cook-splitbar')))
+        ? { x, y } : null;
+    };
+    const end = (x, y) => {
+      if (!start) return;
+      const dx = x - start.x, dy = y - start.y;
+      start = null;
+      if (!cookSession) return;
+      if (Math.abs(dx) >= 56 && Math.abs(dx) >= 1.6 * Math.abs(dy)) {
+        _cookSwipeAt = Date.now();
+        cookSessionGo_(dx < 0 ? 1 : -1);
+      }
+    };
+    body.addEventListener('touchstart', (ev) => {
+      const t = ev.touches && ev.touches[0];
+      if (t) begin(t.clientX, t.clientY, ev.target);
+    }, { passive: true });
+    body.addEventListener('touchend', (ev) => {
+      const t = ev.changedTouches && ev.changedTouches[0];
+      if (t) end(t.clientX, t.clientY);
+    }, { passive: true });
+    body.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'mouse') begin(ev.clientX, ev.clientY, ev.target);
+    });
+    body.addEventListener('pointerup', (ev) => {
+      if (ev.pointerType === 'mouse') end(ev.clientX, ev.clientY);
+    });
+  }
 }
 
 function cookScrollState_() {
@@ -2142,6 +2210,7 @@ function cookScrollState_() {
 function openCook(rid, persOverride) {
   const r = DATA.recettes.find((x) => x.id === rid);
   if (!r) return;
+  cookSession = null; // cuisine d'une recette seule : pas de session de repas
   cookState = loadCookState_(rid);
   // #121 : ouvert depuis un placement du semainier, le mode cuisine utilise
   // le nombre de personnes du placement (sans modifier les portions de la
@@ -2159,12 +2228,108 @@ function closeCook() {
   const ov = $('cookOverlay');
   if (ov) ov.style.display = 'none';
   cookState = null;
+  cookSession = null;
+  syncCookNav_();
   if (!cookWakeWasDesired) releaseWakeLock(true);
   renderCurrentFiche_();
 }
 
+// ---------- #129 (point 4) : cuisiner tout un repas du semainier ----------
+// Le bouton 🍳 d'un en-tête de repas du calendrier ouvre une SESSION :
+// les panneaux de cuisine des recettes placées dans ce repas, dans
+// l'ordre du repas (celui de planPlacementsOfMeal, le même que
+// l'affichage), chacune au nombre de personnes de SON placement.
+// Navigation par glissement horizontal sur le panneau et par les
+// flèches ‹ › de la barre #cookNav (les deux). Mémoires, toutes en
+// localStorage : la POSITION par repas (« cook-session:<repasId> »,
+// repérée par placement — rouvrir le même repas ramène à la recette
+// quittée) et les COCHAGES par placement (clé de loadCookState_).
+// L'écran allumé est pris à l'ouverture de la session et gardé pendant
+// toute la session — la navigation entre recettes n'y touche pas —
+// puis rendu à la fermeture, exactement comme la cuisine simple
+// (cookWakeWasDesired capturé à l'ouverture).
+function cookSessionKey_(it) { return 'cook:' + it.recetteId + ':' + it.placementId; }
+
+function saveCookSessionPos_() {
+  if (!cookSession) return;
+  const it = cookSession.items[cookSession.idx];
+  try {
+    localStorage.setItem('cook-session:' + cookSession.mealId, JSON.stringify({ placementId: it ? it.placementId : '', idx: cookSession.idx }));
+  } catch (_) { /* stockage indisponible : pas de mémoire de position */ }
+}
+
+function cookShowSessionPage_() {
+  if (!cookSession) return;
+  const it = cookSession.items[cookSession.idx];
+  if (!it) return;
+  cookState = loadCookState_(it.recetteId, cookSessionKey_(it));
+  cookState.persOverride = it.pers;
+  saveCookSessionPos_();
+  renderCook();
+}
+
+function openCookMeal(mealId) {
+  const pls = planPlacementsOfMeal(mealId)
+    .filter((p) => DATA.recettes.some((r) => r.id === p.recetteId));
+  if (!pls.length) return;
+  cookSession = {
+    mealId,
+    items: pls.map((p) => ({
+      placementId: p.id,
+      recetteId: p.recetteId,
+      pers: Math.max(1, Math.min(99, Math.round(Number(p.personnes) || planPers_()))),
+    })),
+    idx: 0,
+  };
+  // Mémoire de position : retrouver la recette quittée à la précédente
+  // session de ce repas (par placement si possible — l'ordre a pu
+  // changer — sinon par l'index, borné).
+  try {
+    const raw = localStorage.getItem('cook-session:' + mealId);
+    if (raw) {
+      const s = JSON.parse(raw);
+      const byPlacement = s && s.placementId ? cookSession.items.findIndex((it) => it.placementId === s.placementId) : -1;
+      if (byPlacement >= 0) cookSession.idx = byPlacement;
+      else if (s && Number.isInteger(s.idx)) cookSession.idx = Math.max(0, Math.min(cookSession.items.length - 1, s.idx));
+    }
+  } catch (_) { /* stockage indisponible : première recette */ }
+  cookWakeWasDesired = wakeLockDesired;
+  wakeLockDesired = true;
+  acquireWakeLock(true);
+  const ov = $('cookOverlay');
+  if (ov) ov.style.display = 'flex';
+  cookShowSessionPage_();
+}
+
+function cookSessionGo_(delta) {
+  if (!cookSession) return;
+  const next = cookSession.idx + delta;
+  if (next < 0 || next >= cookSession.items.length) return;
+  cookSession.idx = next;
+  cookShowSessionPage_();
+}
+function cookSessionPrev() { cookSessionGo_(-1); }
+function cookSessionNext() { cookSessionGo_(1); }
+
+// Barre de navigation de session (flèches + « n / total ») : visible
+// uniquement pendant une session de repas, resynchronisée à chaque
+// rendu du panneau (elle vit dans l'en-tête de l'overlay, hors
+// #cookBody, donc hors du HTML reconstruit à chaque page).
+function syncCookNav_() {
+  const nav = $('cookNav');
+  if (!nav) return;
+  if (!cookSession || !cookState || cookState.blocKey) { nav.style.display = 'none'; return; }
+  nav.style.display = '';
+  const pos = $('cookNavPos');
+  if (pos) pos.textContent = `${cookSession.idx + 1} / ${cookSession.items.length}`;
+  const prev = $('cookNavPrev'), next = $('cookNavNext');
+  if (prev) prev.disabled = cookSession.idx <= 0;
+  if (next) next.disabled = cookSession.idx >= cookSession.items.length - 1;
+}
+
 function toggleCookIng(ingId) {
   if (!cookState) return;
+  if (Date.now() - _cookSwipeAt < 400) return; // le « clic » qui conclut un glissement de navigation de session
   if (cookState.ings[ingId]) delete cookState.ings[ingId];
   else cookState.ings[ingId] = true;
   saveCookState_();
@@ -2173,6 +2338,7 @@ function toggleCookIng(ingId) {
 
 function toggleCookStep(idx) {
   if (!cookState) return;
+  if (Date.now() - _cookSwipeAt < 400) return; // idem toggleCookIng
   if (cookState.steps[idx]) delete cookState.steps[idx];
   else cookState.steps[idx] = true;
   saveCookState_();
@@ -2247,6 +2413,7 @@ function renderCook() {
   const prevScroll = cookScrollState_();
   box.innerHTML = cookBodyHtml_(ingsHtml, stepsHtml, pers);
   finishCookRender_(prevScroll);
+  syncCookNav_();
 }
 
 // Mode cuisson d'un bloc recette d'événement (4e série) : mêmes
@@ -2258,6 +2425,7 @@ function renderCook() {
 function openCookBlock(key) {
   const b = resolveBlockKey_(key);
   if (!b || b.pseudo) return;
+  cookSession = null; // cuisine d'un bloc seul : pas de session de repas
   cookState = loadCookState_('bloc:' + key);
   cookState.blocKey = key;
   cookState.persOverride = null;
@@ -2309,6 +2477,7 @@ function renderCookBlock_() {
   const prevScroll = cookScrollState_();
   box.innerHTML = cookBodyHtml_(ingsHtml, stepsHtml, pers);
   finishCookRender_(prevScroll);
+  syncCookNav_();
 }
 
 // Rendu du déroulement pour la fiche recette : les titres de section sont
@@ -2383,7 +2552,7 @@ function initEtapesEditor(textareaId) {
   toolbar.className = 'etapes-toolbar';
   toolbar.style.display = 'none';
   toolbar.innerHTML =
-    '<button type="button" data-cmd="h4">Section</button>' +
+    '<button type="button" data-cmd="h4" title="Mettre en section ; retoucher pour revenir en texte normal">Section</button>' +
     '<button type="button" data-cmd="bold"><strong>Gras</strong></button>' +
     '<button type="button" data-cmd="italic"><em>Italique</em></button>' +
     '<button type="button" data-cmd="list">Liste</button>' +
@@ -2421,6 +2590,7 @@ function toggleEtapesEditor(textareaId) {
     ed.active = false;
     ed.ta.dispatchEvent(new Event('input', { bubbles: true }));
   }
+  syncEtapesEditingChrome_();
 }
 
 function syncEtapesEditor(textareaId) {
@@ -2428,11 +2598,55 @@ function syncEtapesEditor(textareaId) {
   if (ed && ed.active) ed.ta.value = etapesRichToStored_(ed.rich);
 }
 
+// #129 (point 2) : barre d'onglets du bas pendant l'édition des étapes.
+// Sur mobile, .tabs est FIXE en bas de l'écran ; le chrome dynamique
+// d'iOS (barre d'outils du navigateur qui se masque/affiche selon le
+// sens du défilement, clavier qui s'ouvre) fait flotter les éléments
+// fixes et la barre se retrouve DEVANT la zone d'édition — les fiches
+// recette et bloc vivent dans le flux de la page, pas dans une popup.
+// Pendant une session d'édition des étapes (fiche recette ou fiche
+// bloc, mode texte ou visuel), on masque donc complètement la barre
+// (classe « etapes-editing » sur <body>, CSS dans le bloc mobile) et on
+// rend son espace aux contenus (--bottom-nav-h à 0). Hors édition, la
+// barre garde son comportement actuel. Un éditeur visuel ne compte que
+// si son textarea est encore dans le document (après fermeture d'une
+// fiche, le registre garde une entrée périmée dont le DOM a disparu).
+function syncEtapesEditingChrome_() {
+  const visual = Object.values(etapesEditors_).some((e) => e.active && document.contains(e.ta));
+  const on = visual || ficheEtapesEditing || blockPrepEditing;
+  document.body.classList.toggle('etapes-editing', !!on);
+}
+
+// Bloc de niveau supérieur contenant le caret dans l'éditeur visuel
+// (remonte depuis le nœud d'ancrage de la sélection jusqu'au premier
+// élément de bloc, sans sortir de l'éditeur).
+function etapesBlockAtCaret_(rich) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return null;
+  let n = sel.anchorNode;
+  while (n && n !== rich) {
+    if (n.nodeType === 1 && ['H3', 'H4', 'P', 'LI', 'DIV'].includes(n.tagName)) return n;
+    n = n.parentNode;
+  }
+  return null;
+}
+
 function etapesCmd(textareaId, cmd) {
   const ed = etapesEditors_[textareaId];
   if (!ed || !ed.active) return;
   ed.rich.focus();
-  if (cmd === 'h4') document.execCommand('formatBlock', false, 'H4');
+  if (cmd === 'h4') {
+    // #129 (point 3) : « Section » est une BASCULE. formatBlock seul ne
+    // bascule pas — réappliquer H4 sur un <h4> ne change rien, et aucun
+    // bouton ne remettait le bloc en paragraphe : un texte mis en
+    // section y restait prisonnier (retour de Ludovic). Si le bloc au
+    // caret est déjà une section (h4, ou h3 hérité), on le remet en
+    // paragraphe normal ; sinon on le met en section. Le HTML produit
+    // reste dans la liste blanche des étapes (h4 et p y figurent).
+    const block = etapesBlockAtCaret_(ed.rich);
+    const isSection = !!block && (block.tagName === 'H4' || block.tagName === 'H3');
+    document.execCommand('formatBlock', false, isSection ? 'P' : 'H4');
+  }
   else if (cmd === 'bold') document.execCommand('bold', false, null);
   else if (cmd === 'italic') document.execCommand('italic', false, null);
   else if (cmd === 'list') document.execCommand('insertUnorderedList', false, null);
@@ -2653,6 +2867,7 @@ function startFicheEtapesEdit() {
   ficheEtapesEditing = true;
   ficheEtapesDraft = r.etapes || '';
   render();
+  syncEtapesEditingChrome_();
   const ta = $('ficheEtapes');
   if (ta) ta.focus();
 }
@@ -2660,6 +2875,7 @@ function cancelFicheEtapes() {
   ficheEtapesEditing = false;
   ficheEtapesDraft = null;
   render();
+  syncEtapesEditingChrome_();
 }
 async function saveFicheEtapes(id) {
   syncEtapesEditor('ficheEtapes');
@@ -2667,6 +2883,7 @@ async function saveFicheEtapes(id) {
   const val = ta ? ta.value.slice(0, 10000) : '';
   ficheEtapesEditing = false;
   ficheEtapesDraft = null;
+  syncEtapesEditingChrome_();
   try {
     await updateDoc(doc(db, 'recettes', id), { etapes: val, updatedAt: serverTimestamp() });
     msg('Préparation enregistrée');
@@ -2788,6 +3005,7 @@ const PLAN_ANCHOR_KEY = 'courses-buenos-plan-anchor';
 let planAnchorDay = null;
 try { planAnchorDay = localStorage.getItem(PLAN_ANCHOR_KEY) || null; } catch (_) {}
 let _planWasHidden = true; // la vue calendrier était masquée au dernier rendu
+let _planReturnScroll = null; // { y, from, to } — position du calendrier mémorisée à l'ouverture d'une fiche (#129)
 let _planRecenterGuardUntil = 0; // anti-extension parasite juste après un recentrage (8e série)
 let _planScrollTick = false;
 let _lastDragEnd = 0; // fin du dernier glisser-déposer (anti-clic parasite)
@@ -2804,6 +3022,16 @@ function scrollToPlanDay_(iso) {
   [0, 90].forEach((delay) => setTimeout(() => {
     const el = document.getElementById('plan-day-' + iso);
     if (el) window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - stickyHeadH_() - 8));
+  }, delay));
+}
+// #129 (point 1) : restauration du défilement exact mémorisé à
+// l'ouverture d'une fiche — même double application différée que
+// scrollToPlanDay_ (la mise en page se stabilise après le rendu), avec
+// plafonnement à la hauteur réelle de la page reconstruite.
+function restorePlanScrollY_(y) {
+  [0, 90].forEach((delay) => setTimeout(() => {
+    const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    window.scrollTo(0, Math.min(y, maxY));
   }, delay));
 }
 window.addEventListener('scroll', () => {
@@ -2979,6 +3207,11 @@ function planDayHtml_(iso, today) {
       // n'est pas « vide » pour autant — ni ligne d'ajout, ni corbeille).
       if (filtering && !pls.length) return;
       html += `<div class="plan-meal" data-droptarget="meal" data-meal-id="${esc(m.id)}"><div class="plan-meal-head"><span class="plan-meal-title">${MEAL_ICONS[m.type] || ''} ${esc(m.type)}</span>` +
+        // #129 (point 4) : cuisiner tout le repas — dès qu'il contient
+        // au moins un placement (liste complète, pas le sous-ensemble
+        // du filtre « à acheter » : la session enchaîne TOUTES les
+        // recettes du repas).
+        (planPlacementsOfMeal(m.id).length ? `<button type="button" class="part-add-btn" title="Cuisiner tout le repas" aria-label="Cuisiner tout le repas" onclick="openCookMeal('${jsStr(m.id)}')">🍳</button>` : '') +
         `<button type="button" class="part-add-btn" title="Ajouter une recette" aria-label="Ajouter une recette" onclick="openPlanPick('${jsStr(m.id)}')">＋</button>` +
         (pls.length ? '' : `<button type="button" class="delbtn" title="Supprimer ce repas vide" aria-label="Supprimer ce repas vide" onclick="askDeletePlanMeal('${jsStr(m.id)}')">🗑</button>`) +
         `</div>`;
@@ -3097,7 +3330,24 @@ function renderPlanning() {
   if (restore) {
     planDidScroll = true;
     _planWasHidden = false;
-    scrollToPlanDay_(target);
+    // #129 (point 1) : retour d'une fiche ouverte par-dessus le
+    // calendrier — si la fenêtre de jours n'a pas bougé depuis la
+    // capture (openRecette), on restaure le défilement EXACT d'avant
+    // l'ouverture, pas seulement le haut du jour ancre. La garde
+    // anti-extension (même mécanisme que le recentrage, 8e série)
+    // couvre l'application du défilement : à la réouverture, le
+    // défilement hérité est en haut de page et la sentinelle haute
+    // étendrait la fenêtre (en décalant toutes les coordonnées) avant
+    // que la restauration ait eu lieu. Si la fenêtre a changé entre
+    //-temps, repli sur l'alignement du jour ancre, comme avant.
+    const saved = _planReturnScroll;
+    _planReturnScroll = null;
+    if (saved && saved.from === planFrom && saved.to === planTo) {
+      _planRecenterGuardUntil = Date.now() + 500;
+      restorePlanScrollY_(saved.y);
+    } else {
+      scrollToPlanDay_(target);
+    }
   }
 }
 
@@ -3153,6 +3403,11 @@ function extendPlan_(dir) {
 // affichait des dates lointaines, passées ou futures.
 function recenterPlanToday_() {
   const t = todayIso_();
+  // #129 (point 1) : un recentrage volontaire (filtre, « Aujourd'hui »,
+  // « Réinitialiser ») prime sur une restauration de retour de fiche
+  // encore en attente — on l'efface pour qu'elle ne soit pas consommée
+  // par le rendu de ce recentrage.
+  _planReturnScroll = null;
   // Pendant le recentrage, la position de défilement héritée (parfois
   // très loin dans la fenêtre dérivée) dépasse la hauteur de la
   // nouvelle page : le navigateur la rabat en bas, la sentinelle basse
@@ -4809,6 +5064,7 @@ function startBlockPrepEdit() {
   blockPrepEditing = true;
   blockPrepDraft = b.preparation || '';
   renderBlockFiche();
+  syncEtapesEditingChrome_();
   const ta = $('blockFicheEtapes');
   if (ta) ta.focus();
 }
@@ -4816,6 +5072,7 @@ function cancelBlockPrepEdit() {
   blockPrepEditing = false;
   blockPrepDraft = null;
   renderBlockFiche();
+  syncEtapesEditingChrome_();
 }
 async function saveBlockPrep(key) {
   const b = resolveBlockKey_(key); if (!b || b.pseudo) return;
@@ -4824,6 +5081,7 @@ async function saveBlockPrep(key) {
   const val = ta ? ta.value.slice(0, 10000) : '';
   blockPrepEditing = false;
   blockPrepDraft = null;
+  syncEtapesEditingChrome_();
   try {
     await updateDoc(doc(db, 'eventRecipeBlocks', b.id), { preparation: val, updatedAt: serverTimestamp() });
     msg('Préparation enregistrée');
@@ -7930,6 +8188,7 @@ Object.assign(window, {
   onVersionBannerTap,
   editStepNb,
   openCook, closeCook, toggleCookIng, toggleCookStep, resetCook, cookStepPersons,
+  openCookMeal, cookSessionPrev, cookSessionNext,
   setRecettesMode, togglePlanDay, expandPlanDay_, togglePlanDayBuy, planToday,
   openPlanMealChooser, closePlanMealChooser, choosePlanMealType, askDeletePlanMeal,
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,

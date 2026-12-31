@@ -414,6 +414,12 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
   .tabs button{background:transparent;color:#465a46;padding:6px 2px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap}
   .tabs button .ic{font-size:19px;line-height:1.15;margin-bottom:2px}
   .tabs button.on{background:#e6f0e6;color:#28511f;font-weight:800}
+  /* #129 : pendant l'édition des étapes d'une fiche (recette ou bloc),
+     la barre d'onglets fixe est masquée et son espace est rendu aux
+     contenus — sur iPhone, le chrome dynamique d'iOS la faisait flotter
+     devant la zone d'édition. Classe posée par syncEtapesEditingChrome_. */
+  body.etapes-editing{--bottom-nav-h:0px}
+  body.etapes-editing .tabs{display:none}
   .recap-finish-bar{bottom:calc(var(--bottom-nav-h) + env(safe-area-inset-bottom));padding:8px 12px}
 }
 
@@ -495,6 +501,10 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .cook-head h2{flex:1;min-width:0;margin:0;font-size:22px}
 .sheet .cook-close{flex:none;width:44px;height:44px;margin:0;padding:0;border-radius:50%;background:#eef3ee;color:#1c2b1c;font-size:19px}
 .cook-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 4px}
+.cook-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0 2px}
+.cook-nav-pos{font-weight:700;color:#28511f;font-size:14px}
+.sheet .cook-nav-btn{flex:none;width:44px;height:44px;margin:0;padding:0;border-radius:50%;border:1px solid #b9cbb9;background:#fff;color:#28511f;font-size:22px;font-weight:800;line-height:1}
+.sheet .cook-nav-btn:disabled{opacity:.35}
 .sheet .cook-reset{flex:none;width:auto;margin:0;padding:10px 14px;font-size:15px}
 .cook-body{overflow:hidden;flex:1;display:flex;flex-direction:column}
 .cook-zone{overflow-y:auto;min-height:0;padding-bottom:12px;box-sizing:border-box}

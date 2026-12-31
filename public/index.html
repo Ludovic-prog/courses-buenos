@@ -134,6 +134,11 @@
     <div class="persStepper"><span>👥</span><button type="button" aria-label="Moins de personnes" onclick="cookStepPersons(-1)">−</button><span id="cookPers">4</span><button type="button" aria-label="Plus de personnes" onclick="cookStepPersons(1)">+</button></div>
     <button type="button" class="grey cook-reset" onclick="resetCook()">↺ Recommencer</button>
   </div>
+  <div class="cook-nav" id="cookNav" style="display:none">
+    <button type="button" class="cook-nav-btn" id="cookNavPrev" onclick="cookSessionPrev()" aria-label="Recette précédente du repas">‹</button>
+    <span class="cook-nav-pos" id="cookNavPos"></span>
+    <button type="button" class="cook-nav-btn" id="cookNavNext" onclick="cookSessionNext()" aria-label="Recette suivante du repas">›</button>
+  </div>
   <div id="cookBody" class="cook-body"></div>
 </div></div>
 <div class="overlay" id="confirmOverlay" style="z-index:65" onclick="if(event.target===this)closeConfirm()"><div class="sheet">
