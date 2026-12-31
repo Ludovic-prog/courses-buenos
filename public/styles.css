@@ -496,7 +496,14 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .sheet .cook-close{flex:none;width:44px;height:44px;margin:0;padding:0;border-radius:50%;background:#eef3ee;color:#1c2b1c;font-size:19px}
 .cook-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 4px}
 .sheet .cook-reset{flex:none;width:auto;margin:0;padding:10px 14px;font-size:15px}
-.cook-body{overflow:auto;flex:1;padding-bottom:12px}
+.cook-body{overflow:hidden;flex:1;display:flex;flex-direction:column}
+.cook-zone{overflow-y:auto;min-height:0;padding-bottom:12px;box-sizing:border-box}
+.cook-zone-top{flex:none}
+.cook-zone-bottom{flex:1 1 auto}
+.cook-splitbar{flex:none;height:24px;display:flex;align-items:center;justify-content:center;cursor:row-resize;touch-action:none;-webkit-user-select:none;user-select:none}
+.cook-splitbar-grip{width:58px;height:5px;border-radius:3px;background:#b9cbb9;pointer-events:none}
+.cook-splitbar:active .cook-splitbar-grip{background:#28511f}
+.cook-splitbar:focus-visible{outline:2px solid #28511f;outline-offset:-2px}
 .cook-h{font-size:19px;margin:16px 0 8px;color:#28511f}
 .cook-h-sub{font-size:14px;color:#5a6b5a;font-weight:600}
 .cook-ings{display:flex;flex-direction:column;gap:6px}
