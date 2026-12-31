@@ -631,6 +631,14 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 #planIngsTitle{margin:-16px -16px 12px;padding:13px 16px;background:#28511f;color:#fff;text-align:center;border-radius:18px 18px 0 0}
 #planIngsOverlay .persStepper button,
 #planIngsOverlay .ingline .istep button{background:#28511f;border-color:#28511f;color:#fff}
+/* Stepper personnes aligné sur les steppers ingrédients (.istep) :
+   la règle de base .persStepper button ne redéclare ni padding ni
+   line-height — la règle générique .sheet button impose donc son
+   padding:13px et line-height:normal, et le glyphe (ligne de 22 px
+   dans une boîte de contenu de 12 px) siège 5 px sous le centre du
+   bouton de 40 px. Ici : même géométrie que .istep (boutons 36 px,
+   padding 0, line-height 1, police 16 px), glyphes centrés. */
+#planIngsOverlay .persStepper button{width:36px;height:36px;padding:0;line-height:1;font-size:16px}
 #planIngsOverlay .ingline .istep button:disabled{opacity:.35;cursor:default}
 .plan-ings-adj{display:inline-flex;align-items:center;gap:6px;flex:none}
 .sheet button.plan-ing-reset{flex:none;width:30px;height:30px;margin:0;padding:0;border:1px solid #f0d9b5;border-radius:50%;background:#fff3e0;color:#e65100;font-size:15px;font-weight:800;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
