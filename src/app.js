@@ -2834,12 +2834,14 @@ function planDaySummary_(iso) {
   return parts.length ? parts.join(' · ') : 'Rien de planifié';
 }
 
-// Retour de test (3e série) : le « pris / pas pris » se lit d'un coup
-// d'œil sur un panier — barré de rouge quand ce n'est pas pris, coche
-// verte par-dessus quand c'est pris. Remplace les cases à cocher des
-// placements et de la journée entière.
+// Retour de test (3e série, icône revue ensuite à la demande de
+// Ludovic) : le « pris / pas pris » se lit d'un coup d'œil sur le
+// caddie de la vue Courses — caddie simple quand ce n'est pas pris
+// (pas barré), caddie coché (pastille ✓ verte, CSS .on) quand c'est
+// pris. Remplace les cases à cocher des placements et de la journée
+// entière.
 function basketBtnHtml_(taken, onclickJs, title, small) {
-  return `<button type="button" class="basketbtn${small ? ' sm' : ''} ${taken ? 'on' : 'off'}" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${taken ? 'true' : 'false'}" onclick="${onclickJs}">🧺</button>`;
+  return `<button type="button" class="basketbtn${small ? ' sm' : ''} ${taken ? 'on' : 'off'}" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${taken ? 'true' : 'false'}" onclick="${onclickJs}">🛒</button>`;
 }
 
 function planDayHtml_(iso, today) {
@@ -3486,10 +3488,16 @@ function openPlanMove(id) {
   const r = DATA.recettes.find((x) => x.id === p.recetteId);
   $('planMoveTitle').textContent = `Déplacer « ${r ? r.recette : ''} » vers…`;
   ensurePlanWindow_();
+  // Date de départ du placement : son en-tête de jour est repéré
+  // (.cur, libellé « · actuel ») et la liste s'ouvre défilée jusqu'à
+  // lui — avant, elle repartait du premier jour de la fenêtre et il
+  // fallait chercher la date actuelle à la main (retour de test).
+  const curDate = p.date;
   let html = '';
   planDays_().forEach((iso) => {
     const meals = planMealsOfDay(iso);
-    html += `<div class="rayonhead">${fmtDay(iso).j} ${fmtDay(iso).s}</div>`;
+    const cur = iso === curDate;
+    html += `<div class="rayonhead plan-move-day${cur ? ' cur' : ''}" data-day="${iso}">${fmtDay(iso).j} ${fmtDay(iso).s}${cur ? ' · actuel' : ''}</div>`;
     meals.forEach((m) => {
       const disabled = m.id === p.repasId;
       html += `<button type="button" class="plan-type-btn" ${disabled ? 'disabled' : ''} onclick="doPlanMove('${jsStr(p.id)}','${jsStr(m.id)}')">${MEAL_ICONS[m.type] || ''} ${esc(m.type)}${disabled ? ' (actuel)' : ''}</button>`;
@@ -3498,6 +3506,15 @@ function openPlanMove(id) {
   });
   $('planMoveList').innerHTML = html;
   $('planMoveOverlay').style.display = 'flex';
+  // La feuille (.sheet) est le conteneur défilant : on la défile pour
+  // amener l'en-tête du jour actuel en haut de la zone visible.
+  requestAnimationFrame(() => {
+    const list = $('planMoveList');
+    const head = list ? list.querySelector('.plan-move-day.cur') : null;
+    const sheet = list ? list.closest('.sheet') : null;
+    if (!head || !sheet) return;
+    sheet.scrollTop += head.getBoundingClientRect().top - sheet.getBoundingClientRect().top - 6;
+  });
 }
 function closePlanMove() { $('planMoveOverlay').style.display = 'none'; planMoveId = null; }
 
@@ -7713,7 +7730,36 @@ if (typeof window !== 'undefined') {
 }
 
 if (typeof MutationObserver !== 'undefined') {
-  const overlayObserver = new MutationObserver(() => {
+  // Empilement des popups (retour de test) : les popups partagent des
+  // z-index fixes proches (60/62/65/70 posés dans le HTML), donc à
+  // z-index égal c'est l'ordre du DOM qui tranchait — une popup ouverte
+  // DEPUIS une autre (la création d'un repas depuis la fenêtre de
+  // déplacement, par exemple) pouvait passer DERRIÈRE celle déjà
+  // ouverte, son élément venant plus tôt dans la page. On tient donc
+  // la pile des popups ouvertes dans leur ordre d'ouverture et on
+  // réassigne les z-index en échelle (60, 61, 62…) : la plus
+  // récemment ouverte est toujours devant, et sa fermeture rend la
+  // main à la précédente, restée ouverte dessous dans son état.
+  // getOpenOverlays() (bouton Retour, Échap) trie par z-index calculé :
+  // il lit le même ordre. Les réassignations réveillent l'observateur,
+  // mais sans changement de pile elles n'ont aucun effet (convergence).
+  const _overlayStack = [];
+  const restackOverlays_ = () => {
+    _overlayStack.forEach((el, i) => {
+      const z = String(60 + i);
+      if (el.style.zIndex !== z) el.style.zIndex = z;
+    });
+  };
+  const overlayObserver = new MutationObserver((records) => {
+    let stackChanged = false;
+    records.forEach((rec) => {
+      const el = rec.target;
+      if (!el.classList || !el.classList.contains('overlay')) return;
+      const idx = _overlayStack.indexOf(el);
+      if (el.style.display === 'flex' && idx < 0) { _overlayStack.push(el); stackChanged = true; }
+      else if (el.style.display !== 'flex' && idx >= 0) { _overlayStack.splice(idx, 1); stackChanged = true; }
+    });
+    if (stackChanged) restackOverlays_();
     updateFabVisibility();
     syncModalHistory();
   });
