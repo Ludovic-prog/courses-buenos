@@ -2348,17 +2348,18 @@ function openCook(rid, persOverride) {
   acquireWakeLock(true);
   const ov = $('cookOverlay');
   if (ov) ov.style.display = 'flex';
-  syncCookFsBtn_();
+  syncCookMaxBtn_();
   renderCook();
 }
 
 function closeCook() {
   const ov = $('cookOverlay');
-  if (ov) ov.style.display = 'none';
+  if (ov) { ov.style.display = 'none'; ov.classList.remove('cook-max'); } // #131 : la fermeture réinitialise le plein cadre
   cookAbortStage_();
   cookState = null;
   cookSession = null;
   syncCookNav_();
+  syncCookMaxBtn_();
   if (!cookWakeWasDesired) releaseWakeLock(true);
   renderCurrentFiche_();
 }
@@ -2427,7 +2428,7 @@ function openCookMeal(mealId) {
   acquireWakeLock(true);
   const ov = $('cookOverlay');
   if (ov) ov.style.display = 'flex';
-  syncCookFsBtn_();
+  syncCookMaxBtn_();
   cookShowSessionPage_();
 }
 
@@ -2466,73 +2467,53 @@ function syncCookNav_() {
   if (next) next.disabled = false;
 }
 
-// ---------- #131 : icône « plein écran » du panneau de cuisine ----------
+// ---------- #131 : bouton « agrandir » du panneau de cuisine ----------
 // À côté de la croix de fermeture, dans l'en-tête commun aux trois
 // cuisines (recette seule, session de repas, bloc d'événement).
-// Pensée d'abord pour l'iPad dans le navigateur (l'app y garde le
-// chrome du navigateur) : un toucher met le panneau en plein écran
-// (API Fullscreen sur #cookOverlay), un second toucher — ou la
-// sortie système — revient à l'affichage normal, sans fermer le
-// panneau ni perdre la page/cochages en cours ; l'écran allumé et
-// la session ne sont pas touchés.
-// Règle d'affichage (décision de Ludovic du 31/12, qui remplace la
-// règle initiale) : l'icône s'affiche partout où le plein écran est
-// possible, c'est-à-dire dès que l'API Fullscreen est disponible —
-// y compris quand l'app est installée (mode standalone) : sur
-// l'iPad installé, le bouton était masqué par la règle initiale
-// alors que c'est pour l'iPad qu'il a été demandé. Sur les
-// navigateurs sans API (Safari iPhone, hors vidéo), elle reste
-// absente : aucun bouton mort. Une fois le plein écran activé via
-// l'icône, elle reste visible sous sa forme « quitter ».
-const COOK_FS_ENTER_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg>';
-const COOK_FS_EXIT_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v4a1 1 0 0 1-1 1H4M20 9h-4a1 1 0 0 1-1-1V4M15 20v-4a1 1 0 0 1 1-1h4M4 15h4a1 1 0 0 1 1 1v4"/></svg>';
-let _cookFsShown = null, _cookFsState = null;
+// Correction de conception du 31/12 (retour de Ludovic, photo de son
+// iPad installé à l'appui) : la première version passait par l'API
+// Fullscreen sur #cookOverlay — mauvais niveau : c'est la POP-UP
+// affichée qui doit s'afficher en plus grand, pas l'application ;
+// et sur l'iPad en mode installé, l'API n'est même pas disponible,
+// donc le bouton restait absent là où il était voulu.
+// Le bouton bascule donc la feuille du panneau en PLEIN CADRE :
+// classe .cook-max sur #cookOverlay, la feuille occupe tout le
+// viewport (pleine largeur et pleine hauteur, sans marges ni coins
+// arrondis, zones de sécurité respectées par le CSS). Bascule
+// d'affichage purement interne à l'app : le bouton est TOUJOURS
+// visible et fonctionne partout — installée ou non, iPad, Android,
+// Safari iPhone. Un second toucher ramène la feuille à sa taille
+// normale ; la fermeture du panneau réinitialise l'état (prochaine
+// ouverture en feuille normale). Session, page en cours, cochages,
+// proportion des deux zones et swipe ne sont pas touchés.
+const COOK_EXPAND_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg>';
+const COOK_REDUCE_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v4a1 1 0 0 1-1 1H4M20 9h-4a1 1 0 0 1-1-1V4M15 20v-4a1 1 0 0 1 1-1h4M4 15h4a1 1 0 0 1 1 1v4"/></svg>';
+let _cookMaxState = null;
 
-function cookFsElement_() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
-
-function cookFsAvailable_() {
-  const el = document.documentElement;
-  return !!(el && (el.requestFullscreen || el.webkitRequestFullscreen));
+function cookPanelMaximized_() {
+  const ov = $('cookOverlay');
+  return !!(ov && ov.classList.contains('cook-max'));
 }
 
-function syncCookFsBtn_() {
-  const btn = $('cookFsBtn');
+function syncCookMaxBtn_() {
+  const btn = $('cookMaxBtn');
   if (!btn) return;
-  const fsEl = cookFsElement_();
-  const show = !!fsEl || cookFsAvailable_();
-  if (_cookFsShown !== show) { _cookFsShown = show; btn.style.display = show ? '' : 'none'; }
-  const st = fsEl ? 'exit' : 'enter';
-  if (_cookFsState !== st) {
-    _cookFsState = st;
-    btn.innerHTML = fsEl ? COOK_FS_EXIT_SVG_ : COOK_FS_ENTER_SVG_;
-    btn.setAttribute('aria-label', fsEl ? 'Quitter le plein écran' : 'Afficher le panneau en plein écran');
-    btn.title = fsEl ? 'Quitter le plein écran' : 'Plein écran';
+  const max = cookPanelMaximized_();
+  if (_cookMaxState !== max) {
+    _cookMaxState = max;
+    btn.innerHTML = max ? COOK_REDUCE_SVG_ : COOK_EXPAND_SVG_;
+    btn.setAttribute('aria-label', max ? 'Réduire le panneau' : 'Agrandir le panneau');
+    btn.title = max ? 'Réduire le panneau' : 'Agrandir le panneau';
   }
 }
 
-function toggleCookFullscreen() {
-  if (cookFsElement_()) {
-    const ex = document.exitFullscreen || document.webkitExitFullscreen;
-    if (ex) { try { ex.call(document); } catch (_) { /* déjà sorti */ } }
-    return;
-  }
-  const target = $('cookOverlay') || document.documentElement;
-  const req = target.requestFullscreen || target.webkitRequestFullscreen;
-  if (!req) return;
-  try {
-    const p = req.call(target);
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => { // refus sur le panneau (rare) : repli sur le document
-        try {
-          const dreq = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
-          if (dreq) { const p2 = dreq.call(document.documentElement); if (p2 && p2.catch) p2.catch(() => {}); }
-        } catch (_) { /* plein écran indisponible : on n'insiste pas */ }
-      });
-    }
-  } catch (_) { /* idem */ }
+function toggleCookMaximize() {
+  const ov = $('cookOverlay');
+  if (!ov) return;
+  ov.classList.toggle('cook-max');
+  syncCookMaxBtn_();
+  applyCookSplit_(); // la proportion des deux zones se réapplique à la nouvelle hauteur du panneau
 }
-document.addEventListener('fullscreenchange', syncCookFsBtn_);
-document.addEventListener('webkitfullscreenchange', syncCookFsBtn_);
 
 function toggleCookIng(ingId) {
   if (!cookState) return;
@@ -2651,7 +2632,7 @@ function openCookBlock(key) {
   acquireWakeLock(true);
   const ov = $('cookOverlay');
   if (ov) ov.style.display = 'flex';
-  syncCookFsBtn_();
+  syncCookMaxBtn_();
   renderCook();
 }
 
@@ -8406,7 +8387,7 @@ Object.assign(window, {
   onVersionBannerTap,
   editStepNb,
   openCook, closeCook, toggleCookIng, toggleCookStep, resetCook, cookStepPersons,
-  openCookMeal, cookSessionPrev, cookSessionNext, toggleCookFullscreen,
+  openCookMeal, cookSessionPrev, cookSessionNext, toggleCookMaximize,
   setRecettesMode, togglePlanDay, expandPlanDay_, togglePlanDayBuy, planToday,
   openPlanMealChooser, closePlanMealChooser, choosePlanMealType, askDeletePlanMeal,
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,

@@ -512,10 +512,13 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
    côte qui suivent le doigt, déplacées par transform sur .cook-track */
 .cook-track{display:flex;flex:1;min-height:0;will-change:transform}
 .cook-page{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-/* #131 : bouton plein écran du panneau de cuisine (à côté de la croix) */
-.sheet .cook-fs{display:flex;align-items:center;justify-content:center}
-#cookOverlay:fullscreen .cook-sheet{height:100%;max-height:100%}
-#cookOverlay:-webkit-full-screen .cook-sheet{height:100%;max-height:100%}
+/* #131 : bouton « agrandir » du panneau de cuisine (à côté de la croix) */
+.sheet .cook-max-btn{display:flex;align-items:center;justify-content:center}
+/* #131 (correction 31/12) : panneau de cuisine en plein cadre — la
+   feuille occupe tout le viewport (pleine largeur et pleine hauteur,
+   sans marges ni coins arrondis) ; les zones de sécurité (encoches,
+   barres système) restent respectées via les insets du remplissage. */
+#cookOverlay.cook-max .cook-sheet{width:100%;max-width:none;height:100dvh;max-height:100dvh;border-radius:0;padding-top:calc(16px + env(safe-area-inset-top));padding-left:calc(16px + env(safe-area-inset-left));padding-right:calc(16px + env(safe-area-inset-right))}
 .cook-zone-top{flex:none}
 .cook-zone-bottom{flex:1 1 auto}
 .cook-splitbar{flex:none;height:24px;display:flex;align-items:center;justify-content:center;cursor:row-resize;touch-action:none;-webkit-user-select:none;user-select:none}
