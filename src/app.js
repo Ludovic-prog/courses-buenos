@@ -2475,11 +2475,14 @@ function syncCookNav_() {
 // sortie système — revient à l'affichage normal, sans fermer le
 // panneau ni perdre la page/cochages en cours ; l'écran allumé et
 // la session ne sont pas touchés.
-// Règle d'affichage : l'icône n'apparaît que si (a) l'API Fullscreen
-// est disponible (sur Safari iPhone, hors vidéo, elle ne l'est pas :
-// aucun bouton mort) ET (b) l'app n'est pas déjà en pleine page
-// (mode standalone/installé ou déjà en plein écran navigateur — cas
-// du téléphone installé). Une fois le plein écran activé via
+// Règle d'affichage (décision de Ludovic du 31/12, qui remplace la
+// règle initiale) : l'icône s'affiche partout où le plein écran est
+// possible, c'est-à-dire dès que l'API Fullscreen est disponible —
+// y compris quand l'app est installée (mode standalone) : sur
+// l'iPad installé, le bouton était masqué par la règle initiale
+// alors que c'est pour l'iPad qu'il a été demandé. Sur les
+// navigateurs sans API (Safari iPhone, hors vidéo), elle reste
+// absente : aucun bouton mort. Une fois le plein écran activé via
 // l'icône, elle reste visible sous sa forme « quitter ».
 const COOK_FS_ENTER_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg>';
 const COOK_FS_EXIT_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v4a1 1 0 0 1-1 1H4M20 9h-4a1 1 0 0 1-1-1V4M15 20v-4a1 1 0 0 1 1-1h4M4 15h4a1 1 0 0 1 1 1v4"/></svg>';
@@ -2492,24 +2495,11 @@ function cookFsAvailable_() {
   return !!(el && (el.requestFullscreen || el.webkitRequestFullscreen));
 }
 
-// L'app tourne-t-elle déjà en pleine page ? (installée/standalone,
-// ou plein écran navigateur obtenu autrement que par l'icône)
-function cookInFullPage_() {
-  try {
-    if (window.navigator && window.navigator.standalone) return true; // iOS, page d'accueil
-    if (window.matchMedia) {
-      if (window.matchMedia('(display-mode: standalone)').matches) return true;
-      if (window.matchMedia('(display-mode: fullscreen)').matches) return true;
-    }
-  } catch (_) { /* détection indisponible : on considère que non */ }
-  return false;
-}
-
 function syncCookFsBtn_() {
   const btn = $('cookFsBtn');
   if (!btn) return;
   const fsEl = cookFsElement_();
-  const show = !!fsEl || (cookFsAvailable_() && !cookInFullPage_());
+  const show = !!fsEl || cookFsAvailable_();
   if (_cookFsShown !== show) { _cookFsShown = show; btn.style.display = show ? '' : 'none'; }
   const st = fsEl ? 'exit' : 'enter';
   if (_cookFsState !== st) {
