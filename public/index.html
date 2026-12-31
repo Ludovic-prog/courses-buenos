@@ -255,9 +255,12 @@
 </div></div>
 <div class="overlay center" id="planIngsOverlay" style="z-index:62" onclick="if(event.target===this)closePlanIngs()"><div class="sheet">
   <h2 id="planIngsTitle">Ingrédients à acheter</h2>
-  <div class="sub" id="planIngsSub" style="margin-bottom:10px"></div>
-  <div class="chips" style="padding:2px 0 8px"><button type="button" class="chip" onclick="setAllPlanIngs(true)">Tout cocher</button><button type="button" class="chip" onclick="setAllPlanIngs(false)">Tout décocher</button></div>
-  <div id="planIngsList"></div>
+  <div class="cook-nav" id="planIngsNav" style="display:none">
+    <button type="button" class="cook-nav-btn" id="planIngsPrev" onclick="planIngsPrev()" aria-label="Recette à commander précédente">‹</button>
+    <span class="cook-nav-pos" id="planIngsNavPos"></span>
+    <button type="button" class="cook-nav-btn" id="planIngsNext" onclick="planIngsNext()" aria-label="Recette à commander suivante">›</button>
+  </div>
+  <div id="planIngsBody"></div>
   <button class="grey" onclick="closePlanIngs()">Fermer</button>
 </div></div>
 <div class="overlay center" id="blockOverlay" style="z-index:62" onclick="if(event.target===this)closeBlockEditor()"><div class="sheet">

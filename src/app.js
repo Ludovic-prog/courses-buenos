@@ -3881,6 +3881,19 @@ async function togglePlanDayBuy(iso, v) {
 // quantité par personne × personnes du placement).
 // La poubelle de la fiche n'est PAS reprise : elle supprimerait
 // l'ingrédient de la recette ; ici l'exclusion passe par la case à cocher.
+// #133 (demande de Ludovic) : la fenêtre devient la SESSION
+// « Ingrédients à acheter » — navigable entre toutes les recettes à
+// commander du futur par swipe progressif et flèches ‹ › avec
+// compteur « n / total », en réutilisant le carrousel de la session
+// de cuisine (#131 : piste, seuils, rebouclage, garde anti-clic).
+// En-tête refait : titre fixe « Ingrédients à acheter », nom de la
+// recette seul, date et repas en plus gros, stepper personnes du
+// placement, badge n/m des ingrédients cochés ; boutons
+// « Tout cocher » / « Tout décocher » côte à côte en demi-largeur,
+// portée limitée à la recette affichée ; bouton « 0 » retiré et
+// plancher du stepper − à une part d'une personne (descendre à 0 =
+// décocher) ; mention « Rien à acheter pour cette recette » quand
+// tout est décoché.
 function planIngQty_(p, ing) {
   const aj = p.ingredientsAjustes;
   if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
@@ -3899,32 +3912,88 @@ function planIngNaturalQty_(p, ing) {
   return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
 }
 let planIngsId = null;
+// ---------- #133 : session « Ingrédients à acheter » ----------
+// Ensemble parcouru : tous les placements futurs (aujourd'hui
+// compris) qui affichent le bouton 🧾 dans le calendrier. Le
+// prédicat du bouton est `aAcheter` sur la ligne du placement (le
+// panier de journée écrit aAcheter sur chaque placement du jour :
+// le « via sa journée » est donc déjà matérialisé dans le champ),
+// et la ligne n'existe que si la recette existe. Tri « comme le
+// calendrier » : jours croissants, repas de planMealsOfDay (type
+// puis ordre), placements de planPlacementsOfMeal (catégorie de la
+// recette puis ordre) — les mêmes fonctions que l'affichage.
+let planIngsSession = null; // { items: [placementId...], idx }
+let _planIngsStage = null; // scène de swipe en cours (miroir de _cookStage)
+let _planIngsSwipeAt = 0; // fin du dernier glissement (anti-clic parasite, miroir de _cookSwipeAt)
+let _planIngsRenderDeferred = false; // un rendu a été demandé pendant un geste
+
+function planIngsSessionItems_() {
+  const today = todayIso_();
+  const inSet = (p) => p.aAcheter === true && p.date >= today && DATA.recettes.some((r) => r.id === p.recetteId);
+  const dates = [...new Set(DATA.planningPlacements.filter(inSet).map((p) => p.date))].sort();
+  const out = [];
+  dates.forEach((iso) => {
+    planMealsOfDay(iso).forEach((m) => {
+      planPlacementsOfMeal(m.id).forEach((p) => { if (inSet(p)) out.push(p.id); });
+    });
+  });
+  return out;
+}
+
 function openPlanIngs(placementId) {
+  const items = planIngsSessionItems_();
+  let idx = items.indexOf(placementId);
+  if (idx < 0) {
+    // Placement hors ensemble : le bouton 🧾 est aussi affiché sur
+    // les jours passés, que la session ne parcourt pas — ce placement
+    // ouvre alors la session en tête, et le swipe enchaîne sur les
+    // recettes à commander du futur.
+    items.unshift(placementId);
+    idx = 0;
+  }
+  planIngsSession = { items, idx };
   planIngsId = placementId;
   renderPlanIngs();
   const ov = $('planIngsOverlay');
   if (ov) ov.style.display = 'flex';
+  bindPlanIngsSwipe_();
 }
 function closePlanIngs() {
   const ov = $('planIngsOverlay');
   if (ov) ov.style.display = 'none';
   planIngsId = null;
+  planIngsSession = null;
+  _planIngsStage = null;
+  _planIngsRenderDeferred = false;
 }
 function renderPlanIngs() {
+  const body = $('planIngsBody');
+  if (!body) return;
   const p = DATA.planningPlacements.find((x) => x.id === planIngsId);
-  const box = $('planIngsList');
-  if (!p || !box) { closePlanIngs(); return; }
+  if (!p) { closePlanIngs(); return; }
   const r = DATA.recettes.find((x) => x.id === p.recetteId);
   if (!r) { closePlanIngs(); return; }
+  // Geste de swipe en cours : ne pas reconstruire le DOM sous le
+  // doigt (la page courante vit dans la piste) ; le rendu est
+  // rattrapé à la fin du geste (planIngsFinishStage_).
+  if (_planIngsStage) { _planIngsRenderDeferred = true; return; }
+  body.innerHTML = planIngsPageHtml_(p, r);
+  syncPlanIngsNav_();
+}
+// Page d'un placement dans la fenêtre : en-tête propre au placement
+// (nom de la recette, date et repas, stepper personnes, badge n/m),
+// boutons tout cocher/décocher, mention « rien à acheter », lignes
+// d'ingrédients. Sert au rendu courant ET à la page voisine pendant
+// un swipe (ses boutons portent l'id du placement voisin ; ils sont
+// inertes pendant le geste — capture du pointeur et garde anti-clic
+// — et la page commise est re-rendue normalement à la fin).
+function planIngsPageHtml_(p, r) {
   const meal = planMealById_(p.repasId);
-  const title = $('planIngsTitle');
-  if (title) title.textContent = `Ingrédients — ${r.recette}`;
-  const sub = $('planIngsSub');
-  if (sub) sub.textContent = `${fmtRecetteDate(p.date)}${meal ? ' · ' + meal.type : ''} · 👥 ${p.personnes} pers. — coche les ingrédients à mettre dans le panier et ajuste leurs quantités pour ce placement.`;
   const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
   const aj = (p.ingredientsAjustes && typeof p.ingredientsAjustes === 'object') ? p.ingredientsAjustes : {};
   const ings = ingsOf(r.id);
-  box.innerHTML = ings.length ? ings.map((ing) => {
+  const nSel = ings.filter((i) => !excl.includes(i.id)).length;
+  const rows = ings.length ? ings.map((ing) => {
     const inc = !excl.includes(ing.id);
     const hasAj = Object.prototype.hasOwnProperty.call(aj, ing.id) && typeof aj[ing.id] === 'number' && Number.isFinite(aj[ing.id]) && aj[ing.id] >= 0 && aj[ing.id] <= 1000000;
     const q = planIngQty_(p, ing);
@@ -3945,11 +4014,174 @@ function renderPlanIngs() {
           `<div class="ing-row-badges">${chip}</div>` +
         `</div>` +
         `<div class="ing-row-bottom">` +
-          `<span class="istep"><button type="button" class="zero" title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}')"${dis}>0</button><button type="button" aria-label="Diminuer" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',-1)"${dis}>−</button><span class="iqty">${fmtQty(q)}${unitStr}</span><button type="button" aria-label="Augmenter" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',1)"${dis}>+</button></span>` +
+          `<span class="istep"><button type="button" aria-label="Diminuer" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',-1)"${dis}>−</button><span class="iqty">${fmtQty(q)}${unitStr}</span><button type="button" aria-label="Augmenter" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',1)"${dis}>+</button></span>` +
         `</div>` +
       `</div>` +
     `</div>`;
   }).join('') : '<div class="count">Aucun ingrédient dans cette recette.</div>';
+  return `<div class="plan-ings-recette">${esc(r.recette)}</div>` +
+    `<div class="plan-ings-when">${esc(fmtRecetteDate(p.date))}${meal ? ' · ' + (MEAL_ICONS[meal.type] || '') + ' ' + esc(meal.type) : ''}</div>` +
+    `<div class="plan-ings-headrow">` +
+      `<span class="persStepper"><span>👥</span><button type="button" aria-label="Moins de personnes" onclick="stepPlanIngsPers(-1)">−</button><span>${p.personnes}</span><button type="button" aria-label="Plus de personnes" onclick="stepPlanIngsPers(1)">+</button></span>` +
+      (ings.length ? `<span class="plan-ings-n" title="Ingrédients cochés pour ce placement">${nSel}/${ings.length}</span>` : '') +
+    `</div>` +
+    `<div class="plan-ings-allrow"><button type="button" class="chip" onclick="setAllPlanIngs(true)">Tout cocher</button><button type="button" class="chip" onclick="setAllPlanIngs(false)">Tout décocher</button></div>` +
+    (ings.length && nSel === 0 ? '<div class="plan-ings-none">Rien à acheter pour cette recette</div>' : '') +
+    rows;
+}
+// Barre de navigation de session (flèches + « n / total ») : visible
+// uniquement si la session compte au moins deux placements (comme
+// la session de cuisine à une recette, #129/#131) ; les flèches ne
+// sont jamais désactivées — la navigation reboucle.
+function syncPlanIngsNav_() {
+  const nav = $('planIngsNav');
+  if (!nav) return;
+  if (!planIngsSession || planIngsSession.items.length < 2 || !planIngsId) { nav.style.display = 'none'; return; }
+  nav.style.display = '';
+  const pos = $('planIngsNavPos');
+  if (pos) pos.textContent = `${planIngsSession.idx + 1} / ${planIngsSession.items.length}`;
+  const prev = $('planIngsPrev'), next = $('planIngsNext');
+  if (prev) prev.disabled = false;
+  if (next) next.disabled = false;
+}
+// ---------- #133 : carrousel de la session (miroir de celui de la
+// cuisine, #131) — pendant un glissement horizontal, la page
+// courante et la page voisine se déplacent ensemble en suivant le
+// doigt ; au relâchement, la transition se termine sur la voisine
+// si un seuil est franchi (distance max(56 px, 22 % de la largeur)
+// ou vélocité), sinon la page revient en place. La navigation
+// REBOUCLE (voisine calculée modulo le nombre de placements).
+// Verrouillage de direction : un geste plutôt vertical abandonne
+// le candidat dès ~10 px et laisse le défilement natif de la
+// feuille jouer (CSS « touch-action: pan-y » sur #planIngsBody).
+function planIngsNeighborIdx_(dir) {
+  const n = planIngsSession.items.length;
+  return (planIngsSession.idx + dir + n) % n;
+}
+function planIngsBuildStage_(dir) {
+  const body = $('planIngsBody');
+  if (!body || !planIngsSession || planIngsSession.items.length < 2) return null;
+  const nIdx = planIngsNeighborIdx_(dir);
+  const np = DATA.planningPlacements.find((x) => x.id === planIngsSession.items[nIdx]);
+  if (!np) return null;
+  const nr = DATA.recettes.find((x) => x.id === np.recetteId);
+  if (!nr) return null;
+  const track = document.createElement('div');
+  track.className = 'planings-track';
+  const cur = document.createElement('div');
+  cur.className = 'planings-page';
+  while (body.firstChild) cur.appendChild(body.firstChild);
+  const nei = document.createElement('div');
+  nei.className = 'planings-page';
+  nei.innerHTML = planIngsPageHtml_(np, nr);
+  if (dir > 0) { track.appendChild(cur); track.appendChild(nei); }
+  else { track.appendChild(nei); track.appendChild(cur); }
+  body.appendChild(track);
+  const W = body.clientWidth || 1;
+  const base = dir > 0 ? 0 : -W;
+  track.style.transform = `translateX(${base}px)`;
+  return { track, cur, dir, nIdx, W, base };
+}
+function planIngsMoveStage_(stage, dx) {
+  const x = Math.max(-stage.W, Math.min(0, stage.base + dx));
+  stage.track.style.transform = `translateX(${x}px)`;
+}
+function planIngsTeardownStage_(stage) {
+  const body = $('planIngsBody');
+  if (!body || !stage || !stage.track.isConnected) return;
+  while (stage.cur.firstChild) body.appendChild(stage.cur.firstChild);
+  stage.track.remove();
+}
+function planIngsFinishStage_(stage, commit) {
+  const target = commit ? (stage.dir > 0 ? -stage.W : 0) : stage.base;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    stage.track.removeEventListener('transitionend', onEnd);
+    planIngsTeardownStage_(stage);
+    if (_planIngsStage === stage) _planIngsStage = null;
+    if (commit && planIngsSession) {
+      planIngsSession.idx = stage.nIdx;
+      planIngsId = planIngsSession.items[stage.nIdx];
+    }
+    // Page commise re-rendue normalement (en-tête, compteur, badge) ;
+    // à défaut, rattrapage d'un rendu différé pendant le geste. Sans
+    // commit ni rendu différé, la page restaurée par le démontage
+    // est intacte — on ne la reconstruit pas.
+    if (commit || _planIngsRenderDeferred) {
+      _planIngsRenderDeferred = false;
+      renderPlanIngs();
+    }
+  };
+  const onEnd = (ev) => { if (ev.propertyName === 'transform') finish(); };
+  stage.track.addEventListener('transitionend', onEnd);
+  stage.track.style.transition = 'transform .28s ease';
+  stage.track.style.transform = `translateX(${target}px)`;
+  setTimeout(finish, 360); // filet si transitionend ne vient pas
+}
+function planIngsGo_(delta) {
+  if (!planIngsSession || planIngsSession.items.length < 2 || _planIngsStage) return;
+  const stage = planIngsBuildStage_(delta > 0 ? 1 : -1);
+  if (!stage) return;
+  _planIngsStage = stage;
+  _planIngsSwipeAt = Date.now();
+  requestAnimationFrame(() => requestAnimationFrame(() => planIngsFinishStage_(stage, true)));
+}
+function planIngsPrev() { planIngsGo_(-1); }
+function planIngsNext() { planIngsGo_(1); }
+// Branche le geste une fois sur #planIngsBody (le conteneur survit
+// aux rendus, seul son HTML change). Événements pointeur unifiés
+// (tactile et souris), mêmes seuils que la session de cuisine.
+function bindPlanIngsSwipe_() {
+  const body = $('planIngsBody');
+  if (!body || body.dataset.swipeBound) return;
+  body.dataset.swipeBound = '1';
+  let cand = null; // geste candidat { id, x0, y0, samples:[{x,t}], stage }
+  body.addEventListener('pointerdown', (ev) => {
+    if (_planIngsStage || !planIngsSession || planIngsSession.items.length < 2) return;
+    if (ev.button !== undefined && ev.button !== 0) return;
+    cand = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, samples: [{ x: ev.clientX, t: performance.now() }], stage: null };
+  });
+  body.addEventListener('pointermove', (ev) => {
+    if (!cand || ev.pointerId !== cand.id) return;
+    const dx = ev.clientX - cand.x0, dy = ev.clientY - cand.y0;
+    cand.samples.push({ x: ev.clientX, t: performance.now() });
+    if (cand.samples.length > 14) cand.samples.shift();
+    if (!cand.stage) {
+      if (Math.abs(dy) >= 10 && Math.abs(dy) >= Math.abs(dx)) { cand = null; return; } // plutôt vertical : défilement natif de la feuille
+      if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
+        const stage = planIngsBuildStage_(dx < 0 ? 1 : -1);
+        if (!stage) { cand = null; return; }
+        _planIngsStage = stage;
+        cand.stage = stage;
+        _planIngsSwipeAt = Date.now();
+        try { body.setPointerCapture(ev.pointerId); } catch (_) { /* capture optionnelle */ }
+        planIngsMoveStage_(stage, dx);
+      }
+      return;
+    }
+    planIngsMoveStage_(cand.stage, dx);
+  });
+  body.addEventListener('pointerup', (ev) => {
+    if (!cand || ev.pointerId !== cand.id) return;
+    const c = cand; cand = null;
+    if (!c.stage) return; // simple toucher ou geste vertical : rien à terminer
+    _planIngsSwipeAt = Date.now();
+    const dx = ev.clientX - c.x0;
+    const now = performance.now();
+    const s = c.samples.filter((pt) => now - pt.t <= 120);
+    let vel = 0;
+    if (s.length >= 2) { const a = s[0], b = s[s.length - 1]; if (b.t > a.t) vel = (b.x - a.x) / (b.t - a.t); }
+    const commit = Math.abs(dx) >= Math.max(56, c.stage.W * 0.22)
+      || (Math.abs(dx) >= 24 && Math.abs(vel) >= 0.45 && Math.sign(vel) === Math.sign(dx));
+    planIngsFinishStage_(c.stage, commit);
+  });
+  body.addEventListener('pointercancel', (ev) => {
+    if (!cand || ev.pointerId !== cand.id) return;
+    const c = cand; cand = null;
+    if (c.stage) { _planIngsSwipeAt = Date.now(); planIngsFinishStage_(c.stage, false); }
+  });
 }
 // Écriture des champs de sélection du placement (exclusions et/ou
 // ajustements), avec mise à jour optimiste de la popup et de la ligne du
@@ -3970,31 +4202,40 @@ async function savePlanIngsExclus_(p, excl) {
   await persistPlanIngs_(p, { ingredientsExclus: excl }, 'Erreur : sélection des ingrédients non enregistrée.');
 }
 async function togglePlanIng(placementId, ingId, included) {
+  if (Date.now() - _planIngsSwipeAt < 400) return; // le « clic » qui conclut un glissement de navigation de session
   const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
   const excl = new Set(Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : []);
   if (included) excl.delete(ingId); else excl.add(ingId);
   await savePlanIngsExclus_(p, [...excl]);
 }
 async function setAllPlanIngs(included) {
+  if (Date.now() - _planIngsSwipeAt < 400) return; // idem togglePlanIng
   const p = DATA.planningPlacements.find((x) => x.id === planIngsId); if (!p) return;
   await savePlanIngsExclus_(p, included ? [] : ingsOf(p.recetteId).map((i) => i.id));
 }
 // Stepper de la popup : pas d'une part de personne (comme stepIng de la
 // fiche). La quantité écrite est le TOTAL pour ce placement ; retomber
 // sur la quantité naturelle retire l'ajustement (retour au « suivi »).
+// #133 : le bouton « 0 » a disparu — le stepper − a pour plancher une
+// part d'une personne ; descendre à 0 ne se fait plus que par la
+// décoche de l'ingrédient.
 async function stepPlanIng(placementId, ingId, dir) {
+  if (Date.now() - _planIngsSwipeAt < 400) return; // idem togglePlanIng
   const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
   const ing = DATA.recetteIngs.find((x) => x.id === ingId); if (!ing) return;
   const step = Number(ing.base) > 0 ? Number(ing.base) : 1;
-  const q = Math.max(0, Math.min(1000000, Math.round((planIngQty_(p, ing) + dir * step) * 1000) / 1000));
+  const cur = planIngQty_(p, ing);
+  let q;
+  if (dir < 0) {
+    if (cur <= step) return; // déjà au plancher (ou ajustement hérité à 0) : on ne bouge plus
+    q = Math.max(step, Math.round((cur - step) * 1000) / 1000);
+  } else {
+    q = Math.min(1000000, Math.round((cur + step) * 1000) / 1000);
+  }
   await setPlanIngQty_(p, ing, q);
 }
-async function zeroPlanIng(placementId, ingId) {
-  const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
-  const ing = DATA.recetteIngs.find((x) => x.id === ingId); if (!ing) return;
-  await setPlanIngQty_(p, ing, 0);
-}
 async function resyncPlanIng(placementId, ingId) {
+  if (Date.now() - _planIngsSwipeAt < 400) return; // idem togglePlanIng
   const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
   const aj = { ...((p.ingredientsAjustes && typeof p.ingredientsAjustes === 'object') ? p.ingredientsAjustes : {}) };
   if (!Object.prototype.hasOwnProperty.call(aj, ingId)) return;
@@ -4006,6 +4247,21 @@ async function setPlanIngQty_(p, ing, q) {
   if (Math.abs(q - planIngNaturalQty_(p, ing)) < 1e-9) delete aj[ing.id];
   else aj[ing.id] = q;
   await persistPlanIngs_(p, { ingredientsAjustes: aj }, 'Erreur : quantité non enregistrée.');
+}
+// #133 : stepper personnes DE LA FENÊTRE — il modifie le nombre de
+// personnes DU PLACEMENT (la même valeur que celle du calendrier et
+// de la fiche, persistée sur le document du placement par le
+// mécanisme d'écriture de la fenêtre, persistPlanIngs_). Au
+// changement, les ingrédients non ajustés se recalculent tous seuls
+// (planIngQty_ multiplie la part par personnes) et les ingrédients
+// ajustés gardent leur total (ingredientsAjustes n'est pas touché).
+async function stepPlanIngsPers(d) {
+  if (Date.now() - _planIngsSwipeAt < 400) return; // idem togglePlanIng
+  const p = DATA.planningPlacements.find((x) => x.id === planIngsId); if (!p) return;
+  const n = Math.max(1, Math.min(99, p.personnes + d));
+  if (n === p.personnes) return;
+  setPlanPers_(n); // le dernier nombre utilisé devient le défaut des prochains placements
+  await persistPlanIngs_(p, { personnes: n }, 'Erreur : nombre de personnes non enregistré.');
 }
 
 async function stepPlacementPers(id, d) {
@@ -8396,7 +8652,7 @@ Object.assign(window, {
   openPlanMealChooser, closePlanMealChooser, choosePlanMealType, askDeletePlanMeal,
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,
   togglePlacementBuy, stepPlacementPers, movePlacementOrdre,
-  setPlanBuyFilter, openPlanIngs, closePlanIngs, togglePlanIng, setAllPlanIngs, stepPlanIng, zeroPlanIng, resyncPlanIng,
+  setPlanBuyFilter, openPlanIngs, closePlanIngs, togglePlanIng, setAllPlanIngs, stepPlanIng, resyncPlanIng, stepPlanIngsPers, planIngsPrev, planIngsNext,
   openPlanMove, closePlanMove, doPlanMove, askDeletePlacement, openRecetteFromPlanning,
   dragPointerDown,
   toggleBlockCollapse, openBlockHead, openAddEventItemToBlock,

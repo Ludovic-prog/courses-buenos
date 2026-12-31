@@ -600,6 +600,26 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .plan-ing-check{width:24px;height:24px;flex:none;margin-top:16px;accent-color:#28511f;cursor:pointer}
 .ingline.excluded{opacity:.55}
 .ingchip.excl{background:#fdeeee;color:#b71c1c}
+/* #133 : session « Ingrédients à acheter » — en-tête de page par
+   placement (nom de la recette seul, date et repas en plus gros,
+   stepper personnes + badge n/m), boutons tout cocher/décocher côte
+   à côte en demi-largeur, mention « rien à acheter », et carrousel
+   de navigation entre recettes (piste et pages, miroir de
+   .cook-track/.cook-page de la session de cuisine). Le conteneur
+   #planIngsBody laisse le défilement vertical natif de la feuille
+   jouer (touch-action: pan-y) et masque la page voisine en cours de
+   révélation. */
+.plan-ings-recette{font-size:19px;font-weight:800;color:#1c2b1c;line-height:1.25;margin:2px 0 2px}
+.plan-ings-when{font-size:16.5px;font-weight:700;color:#28511f;margin-bottom:8px}
+.plan-ings-headrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.plan-ings-headrow .persStepper{margin:0}
+.plan-ings-headrow .plan-ings-n{font-size:14px}
+.plan-ings-allrow{display:flex;gap:8px;padding:2px 0 10px}
+.plan-ings-allrow .chip{flex:1}
+.plan-ings-none{margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#eef4ee;color:#5a6b5a;font-weight:700;text-align:center}
+#planIngsBody{touch-action:pan-y;overflow:hidden}
+.planings-track{display:flex;will-change:transform}
+.planings-page{flex:0 0 100%;min-width:0}
 /* Caddie « pris / pas pris » (3e série, icône revue : le caddie de la
    vue Courses) : caddie simple quand ce n'est pas pris (pas barré),
    coche verte dans un badge quand c'est pris. */
