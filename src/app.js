@@ -3956,11 +3956,52 @@ function openPlanIngs(placementId) {
   renderPlanIngs();
   const ov = $('planIngsOverlay');
   if (ov) ov.style.display = 'flex';
+  fixPlanIngsHeight_();
   bindPlanIngsSwipe_();
+}
+// Hauteur de fenêtre FIXE pour toute la session (ajustement
+// post-test : la fenêtre ne doit pas être retaillée quand on
+// swipe). À l'ouverture, chaque page de la session est mesurée
+// (rendus synchrones dans le corps, avant le premier paint) et la
+// hauteur du corps est figée à celle de la plus grande page. La
+// hauteur est bornée par la hauteur maximale de la feuille
+// (max-height) : l'espace des éléments fixes (titre, navigation,
+// bouton Fermer, marges de la feuille) est retranché, et si la
+// plus grande page dépasse malgré tout, le corps défile alors
+// intérieurement (overflow-y: auto) au lieu d'être retaillé.
+function fixPlanIngsHeight_() {
+  const body = $('planIngsBody');
+  const ov = $('planIngsOverlay');
+  if (!body || !ov || !planIngsSession) return;
+  body.style.height = '';
+  body.style.overflowY = '';
+  let maxH = 0;
+  planIngsSession.items.forEach((id) => {
+    const p = DATA.planningPlacements.find((x) => x.id === id);
+    const r = p && DATA.recettes.find((x) => x.id === p.recetteId);
+    if (!p || !r) return;
+    body.innerHTML = planIngsPageHtml_(p, r);
+    if (body.scrollHeight > maxH) maxH = body.scrollHeight;
+  });
+  renderPlanIngs(); // restaure la page d'ouverture
+  if (!maxH) return;
+  let cap = Infinity;
+  const sheet = ov.querySelector('.sheet');
+  if (sheet) {
+    const maxSheet = parseFloat(getComputedStyle(sheet).maxHeight);
+    if (Number.isFinite(maxSheet) && maxSheet > 0) {
+      const others = sheet.scrollHeight - body.scrollHeight;
+      cap = Math.max(0, maxSheet - others);
+    }
+  }
+  body.style.height = Math.min(maxH, cap) + 'px';
+  body.style.overflowY = maxH > cap ? 'auto' : '';
 }
 function closePlanIngs() {
   const ov = $('planIngsOverlay');
   if (ov) ov.style.display = 'none';
+  const body = $('planIngsBody');
+  if (body) { body.style.height = ''; body.style.overflowY = ''; }
   planIngsId = null;
   planIngsSession = null;
   _planIngsStage = null;
@@ -3998,23 +4039,31 @@ function planIngsPageHtml_(p, r) {
     const hasAj = Object.prototype.hasOwnProperty.call(aj, ing.id) && typeof aj[ing.id] === 'number' && Number.isFinite(aj[ing.id]) && aj[ing.id] >= 0 && aj[ing.id] <= 1000000;
     const q = planIngQty_(p, ing);
     const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
-    const chip = !inc
+    // Ajustements post-test : le badge « ajusté » et son bouton
+    // reset vivent sur la ligne des quantités (ing-row-bottom), en
+    // éléments compacts qui ne changent ni la hauteur de la ligne
+    // ni celle de la carte (avant, le reset était un gros bouton
+    // carré sur la ligne du nom, qui gonflait la carte). La ligne
+    // du nom ne garde que les badges « exclu » et « ×N ».
+    const topChip = !inc
       ? `<span class="ingchip excl">exclu</span>`
-      : hasAj
-        ? `<span class="ingchip adj">ajusté</span><button type="button" class="iconbtn" title="Revenir à la quantité calculée" aria-label="Revenir à la quantité calculée" onclick="resyncPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}')">↺</button>`
-        : ing.mode === 'ajusté'
-          ? `<span class="ingchip adj">ajusté</span>`
-          : `<span class="ingchip follow">×${p.personnes}</span>`;
+      : (!hasAj && ing.mode !== 'ajusté')
+        ? `<span class="ingchip follow">×${p.personnes}</span>`
+        : '';
+    const adjHtml = inc && (hasAj || ing.mode === 'ajusté')
+      ? `<span class="plan-ings-adj"><span class="ingchip adj">ajusté</span>${hasAj ? `<button type="button" class="plan-ing-reset" title="Revenir à la quantité calculée" aria-label="Revenir à la quantité calculée" onclick="resyncPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}')">↺</button>` : ''}</span>`
+      : '';
     const dis = inc ? '' : ' disabled';
     return `<div class="plan-ing-wrap">` +
       `<input type="checkbox" class="plan-ing-check" ${inc ? 'checked' : ''} title="${inc ? 'Retirer du panier pour ce placement' : 'Mettre dans le panier pour ce placement'}" aria-label="Ingrédient dans le panier pour ce placement" onchange="togglePlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',this.checked)">` +
       `<div class="ingline${inc ? '' : ' excluded'}">` +
         `<div class="ing-row-top">` +
           `<div class="iname"><div class="inametxt">${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
-          `<div class="ing-row-badges">${chip}</div>` +
+          `<div class="ing-row-badges">${topChip}</div>` +
         `</div>` +
         `<div class="ing-row-bottom">` +
           `<span class="istep"><button type="button" aria-label="Diminuer" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',-1)"${dis}>−</button><span class="iqty">${fmtQty(q)}${unitStr}</span><button type="button" aria-label="Augmenter" onclick="stepPlanIng('${jsStr(p.id)}','${jsStr(ing.id)}',1)"${dis}>+</button></span>` +
+          adjHtml +
         `</div>` +
       `</div>` +
     `</div>`;
