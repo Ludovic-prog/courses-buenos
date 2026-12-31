@@ -2098,8 +2098,8 @@ function cookBodyHtml_(ingsHtml, stepsHtml, pers) {
     `<div class="cook-zone cook-zone-bottom"><h3 class="cook-h">Préparation</h3><div class="cook-steps">${stepsHtml}</div></div>`;
 }
 
-function applyCookSplit_() {
-  const body = $('cookBody');
+function applyCookSplit_(root) {
+  const body = root || $('cookBody');
   if (!body) return;
   const top = body.querySelector('.cook-zone-top');
   const bar = body.querySelector('.cook-splitbar');
@@ -2124,8 +2124,18 @@ function finishCookRender_(prevScroll) {
     if (bot) bot.scrollTop = prevScroll.bot || 0;
   }
   const bar = body.querySelector('.cook-splitbar');
+  if (bar) bindCookSplitBar_(bar);
+  bindCookSwipe_(body);
+}
+
+// Branche le glisser de la barre de séparation (une fois par élément
+// de barre — la page voisine d'un glissement progressif #131 a la
+// sienne). Le glisser se calcule par rapport à #cookBody, dont la
+// hauteur est celle de chaque page.
+function bindCookSplitBar_(bar) {
   if (!bar || bar.dataset.splitBound) return;
   bar.dataset.splitBound = '1';
+  const body = $('cookBody');
   bar.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
     try { bar.setPointerCapture(ev.pointerId); } catch (_) { /* capture optionnelle */ }
@@ -2155,47 +2165,164 @@ function finishCookRender_(prevScroll) {
     applyCookSplit_();
     try { localStorage.setItem('cook-split', String(cookSplitRatio_)); } catch (_) { /* idem */ }
   });
-  // #129 (point 4) : glissement horizontal = recette précédente /
-  // suivante de la session de repas. Branché une fois sur #cookBody
-  // (le conteneur survit aux rendus, seul son HTML change). Tactile
-  // (touchstart/touchend) et souris (pointerdown/pointerup) ; le geste
-  // doit être nettement horizontal pour ne pas voler le défilement
-  // vertical des zones, et ne doit pas partir de la barre de
-  // séparation (son propre glisser). Hors session, aucun effet. Un
-  // glissement reconnu pose _cookSwipeAt : le clic synthétique qui le
-  // conclut ne coche/décoche rien (garde dans toggleCookIng/Step).
-  if (!body.dataset.swipeBound) {
-    body.dataset.swipeBound = '1';
-    let start = null;
-    const begin = (x, y, target) => {
-      start = (cookSession && target && !(target.closest && target.closest('.cook-splitbar')))
-        ? { x, y } : null;
-    };
-    const end = (x, y) => {
-      if (!start) return;
-      const dx = x - start.x, dy = y - start.y;
-      start = null;
-      if (!cookSession) return;
-      if (Math.abs(dx) >= 56 && Math.abs(dx) >= 1.6 * Math.abs(dy)) {
+}
+
+// ---------- #131 : swipe progressif (carrousel) de la session de repas ----------
+// Pendant un glissement horizontal, la page courante et la page
+// voisine se déplacent ENSEMBLE en suivant le doigt : la voisine se
+// révèle progressivement depuis le bord. Au relâchement, la
+// transition se termine sur la voisine si un seuil est franchi
+// (distance : max(56 px, 22 % de la largeur) ou vélocité de balayage),
+// sinon la page courante revient en place — dans les deux cas par une
+// animation de la piste. La navigation REBOUCLE : la voisine de la
+// dernière recette est la première, et inversement.
+// Verrouillage de direction : un geste plutôt vertical abandonne le
+// candidat dès ~10 px et laisse le défilement natif des zones jouer
+// (CSS « touch-action: pan-y » sur les zones : le navigateur garde la
+// main sur le vertical et livre les pointermove horizontaux, sans
+// pointercancel). Le glissement ne démarre ni de la barre de
+// séparation (son propre glisser), ni pendant une transition. Un
+// glissement reconnu pose _cookSwipeAt : le clic synthétique qui le
+// conclut ne coche/décoche rien (garde dans toggleCookIng/Step) — et
+// la capture du pointeur sur #cookBody détourne de toute façon ce
+// clic des boutons traversés.
+let _cookStage = null; // scène en cours { track, cur, dir, nIdx, W, base } (glissement ou transition des flèches)
+
+function cookAbortStage_() { _cookStage = null; }
+
+function cookNeighborIdx_(dir) {
+  const n = cookSession.items.length;
+  return (cookSession.idx + dir + n) % n;
+}
+
+// Construit la scène : la page courante (ses nœuds DOM sont DÉPLACÉS
+// dans la piste, jamais recréés — défilements des zones et barre de
+// séparation survivent) et la page voisine (rendue à part via
+// cookPageHtml_, état de cochage lu sans toucher cookState), côte à
+// côte dans une piste horizontale (.cook-track). dir > 0 = voisine
+// suivante (à droite), dir < 0 = précédente (à gauche, piste
+// pré-décalée d'une largeur).
+function cookBuildStage_(dir) {
+  const body = $('cookBody');
+  if (!body || !cookSession || cookSession.items.length < 2) return null;
+  const nIdx = cookNeighborIdx_(dir);
+  const it = cookSession.items[nIdx];
+  const r = DATA.recettes.find((x) => x.id === it.recetteId);
+  if (!r) return null;
+  const st = loadCookState_(it.recetteId, cookSessionKey_(it));
+  const track = document.createElement('div');
+  track.className = 'cook-track';
+  const cur = document.createElement('div');
+  cur.className = 'cook-page';
+  while (body.firstChild) cur.appendChild(body.firstChild);
+  const nei = document.createElement('div');
+  nei.className = 'cook-page';
+  nei.innerHTML = cookPageHtml_(r, st, it.pers);
+  if (dir > 0) { track.appendChild(cur); track.appendChild(nei); }
+  else { track.appendChild(nei); track.appendChild(cur); }
+  body.appendChild(track);
+  const W = body.clientWidth || 1;
+  const base = dir > 0 ? 0 : -W;
+  track.style.transform = `translateX(${base}px)`;
+  const nBar = nei.querySelector('.cook-splitbar');
+  if (nBar) { applyCookSplit_(nei); bindCookSplitBar_(nBar); }
+  return { track, cur, dir, nIdx, W, base };
+}
+
+function cookMoveStage_(stage, dx) {
+  const x = Math.max(-stage.W, Math.min(0, stage.base + dx));
+  stage.track.style.transform = `translateX(${x}px)`;
+}
+
+// Démontage : la page courante redevient le contenu direct de
+// #cookBody (ses nœuds n'ont jamais été recréés), la voisine et la
+// piste disparaissent. Si un re-rendu a déjà remplacé le contenu
+// entre-temps, il n'y a rien à restaurer.
+function cookTeardownStage_(stage) {
+  const body = $('cookBody');
+  if (!body || !stage || !stage.track.isConnected) return;
+  while (stage.cur.firstChild) body.appendChild(stage.cur.firstChild);
+  stage.track.remove();
+}
+
+// Termine une scène par une animation de la piste : vers la voisine
+// (commit — la page cible est ensuite rendue normalement par
+// cookShowSessionPage_ : en-tête, compteur « n / total », mémoires)
+// ou de retour en place (cancel — aucun re-rendu, la page courante
+// est intacte). Partagé par le relâchement du doigt et les flèches.
+function cookFinishStage_(stage, commit) {
+  const target = commit ? (stage.dir > 0 ? -stage.W : 0) : stage.base;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    stage.track.removeEventListener('transitionend', onEnd);
+    cookTeardownStage_(stage);
+    if (_cookStage === stage) _cookStage = null;
+    if (commit && cookSession) {
+      cookSession.idx = stage.nIdx;
+      cookShowSessionPage_();
+    }
+  };
+  const onEnd = (ev) => { if (ev.propertyName === 'transform') finish(); };
+  stage.track.addEventListener('transitionend', onEnd);
+  stage.track.style.transition = 'transform .28s ease';
+  stage.track.style.transform = `translateX(${target}px)`;
+  setTimeout(finish, 360); // filet si transitionend ne vient pas
+}
+
+// Branche le geste une fois sur #cookBody (le conteneur survit aux
+// rendus, seul son HTML change). Événements pointeur unifiés
+// (tactile et souris).
+function bindCookSwipe_(body) {
+  if (!body || body.dataset.swipeBound) return;
+  body.dataset.swipeBound = '1';
+  let cand = null; // geste candidat { id, x0, y0, samples:[{x,t}], stage }
+  body.addEventListener('pointerdown', (ev) => {
+    if (_cookStage || !cookSession || cookSession.items.length < 2) return;
+    if (ev.target && ev.target.closest && ev.target.closest('.cook-splitbar')) return;
+    if (ev.button !== undefined && ev.button !== 0) return;
+    cand = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, samples: [{ x: ev.clientX, t: performance.now() }], stage: null };
+  });
+  body.addEventListener('pointermove', (ev) => {
+    if (!cand || ev.pointerId !== cand.id) return;
+    const dx = ev.clientX - cand.x0, dy = ev.clientY - cand.y0;
+    cand.samples.push({ x: ev.clientX, t: performance.now() });
+    if (cand.samples.length > 14) cand.samples.shift();
+    if (!cand.stage) {
+      if (Math.abs(dy) >= 10 && Math.abs(dy) >= Math.abs(dx)) { cand = null; return; } // plutôt vertical : défilement natif des zones
+      if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
+        const stage = cookBuildStage_(dx < 0 ? 1 : -1);
+        if (!stage) { cand = null; return; }
+        _cookStage = stage;
+        cand.stage = stage;
         _cookSwipeAt = Date.now();
-        cookSessionGo_(dx < 0 ? 1 : -1);
+        try { body.setPointerCapture(ev.pointerId); } catch (_) { /* capture optionnelle */ }
+        cookMoveStage_(stage, dx);
       }
-    };
-    body.addEventListener('touchstart', (ev) => {
-      const t = ev.touches && ev.touches[0];
-      if (t) begin(t.clientX, t.clientY, ev.target);
-    }, { passive: true });
-    body.addEventListener('touchend', (ev) => {
-      const t = ev.changedTouches && ev.changedTouches[0];
-      if (t) end(t.clientX, t.clientY);
-    }, { passive: true });
-    body.addEventListener('pointerdown', (ev) => {
-      if (ev.pointerType === 'mouse') begin(ev.clientX, ev.clientY, ev.target);
-    });
-    body.addEventListener('pointerup', (ev) => {
-      if (ev.pointerType === 'mouse') end(ev.clientX, ev.clientY);
-    });
-  }
+      return;
+    }
+    cookMoveStage_(cand.stage, dx);
+  });
+  body.addEventListener('pointerup', (ev) => {
+    if (!cand || ev.pointerId !== cand.id) return;
+    const c = cand; cand = null;
+    if (!c.stage) return; // simple toucher ou geste vertical : rien à terminer
+    _cookSwipeAt = Date.now();
+    const dx = ev.clientX - c.x0;
+    const now = performance.now();
+    const s = c.samples.filter((p) => now - p.t <= 120);
+    let vel = 0;
+    if (s.length >= 2) { const a = s[0], b = s[s.length - 1]; if (b.t > a.t) vel = (b.x - a.x) / (b.t - a.t); }
+    const commit = Math.abs(dx) >= Math.max(56, c.stage.W * 0.22)
+      || (Math.abs(dx) >= 24 && Math.abs(vel) >= 0.45 && Math.sign(vel) === Math.sign(dx));
+    cookFinishStage_(c.stage, commit);
+  });
+  body.addEventListener('pointercancel', (ev) => {
+    if (!cand || ev.pointerId !== cand.id) return;
+    const c = cand; cand = null;
+    if (c.stage) { _cookSwipeAt = Date.now(); cookFinishStage_(c.stage, false); }
+  });
 }
 
 function cookScrollState_() {
@@ -2221,15 +2348,18 @@ function openCook(rid, persOverride) {
   acquireWakeLock(true);
   const ov = $('cookOverlay');
   if (ov) ov.style.display = 'flex';
+  syncCookMaxBtn_();
   renderCook();
 }
 
 function closeCook() {
   const ov = $('cookOverlay');
-  if (ov) ov.style.display = 'none';
+  if (ov) { ov.style.display = 'none'; ov.classList.remove('cook-max'); } // #131 : la fermeture réinitialise le plein cadre
+  cookAbortStage_();
   cookState = null;
   cookSession = null;
   syncCookNav_();
+  syncCookMaxBtn_();
   if (!cookWakeWasDesired) releaseWakeLock(true);
   renderCurrentFiche_();
 }
@@ -2298,15 +2428,21 @@ function openCookMeal(mealId) {
   acquireWakeLock(true);
   const ov = $('cookOverlay');
   if (ov) ov.style.display = 'flex';
+  syncCookMaxBtn_();
   cookShowSessionPage_();
 }
 
+// Navigation par les flèches : même transition animée que le
+// glissement (#131) — la scène est construite à sa position de
+// départ, peinte, puis la piste glisse jusqu'à la voisine. La
+// navigation reboucle (cookNeighborIdx_).
 function cookSessionGo_(delta) {
-  if (!cookSession) return;
-  const next = cookSession.idx + delta;
-  if (next < 0 || next >= cookSession.items.length) return;
-  cookSession.idx = next;
-  cookShowSessionPage_();
+  if (!cookSession || cookSession.items.length < 2 || _cookStage) return;
+  const stage = cookBuildStage_(delta > 0 ? 1 : -1);
+  if (!stage) return;
+  _cookStage = stage;
+  _cookSwipeAt = Date.now();
+  requestAnimationFrame(() => requestAnimationFrame(() => cookFinishStage_(stage, true)));
 }
 function cookSessionPrev() { cookSessionGo_(-1); }
 function cookSessionNext() { cookSessionGo_(1); }
@@ -2319,12 +2455,68 @@ function syncCookNav_() {
   const nav = $('cookNav');
   if (!nav) return;
   if (!cookSession || !cookState || cookState.blocKey) { nav.style.display = 'none'; return; }
+  // #131 : repas à une seule recette — aucune navigation, pas de barre.
+  if (cookSession.items.length < 2) { nav.style.display = 'none'; return; }
   nav.style.display = '';
   const pos = $('cookNavPos');
   if (pos) pos.textContent = `${cookSession.idx + 1} / ${cookSession.items.length}`;
+  // #131 : la navigation reboucle — les flèches ne sont jamais
+  // désactivées aux extrémités.
   const prev = $('cookNavPrev'), next = $('cookNavNext');
-  if (prev) prev.disabled = cookSession.idx <= 0;
-  if (next) next.disabled = cookSession.idx >= cookSession.items.length - 1;
+  if (prev) prev.disabled = false;
+  if (next) next.disabled = false;
+}
+
+// ---------- #131 : bouton « agrandir » du panneau de cuisine ----------
+// À côté de la croix de fermeture, dans l'en-tête commun aux trois
+// cuisines (recette seule, session de repas, bloc d'événement).
+// Correction de conception du 31/12 (retour de Ludovic, photo de son
+// iPad installé à l'appui) : la première version passait par l'API
+// Fullscreen sur #cookOverlay — mauvais niveau : c'est la POP-UP
+// affichée qui doit s'afficher en plus grand, pas l'application ;
+// et sur l'iPad en mode installé, l'API n'est même pas disponible,
+// donc le bouton restait absent là où il était voulu.
+// Le bouton bascule donc la feuille du panneau en PLEIN CADRE :
+// classe .cook-max sur #cookOverlay, la feuille occupe tout le
+// viewport (pleine largeur et pleine hauteur, sans marges ni coins
+// arrondis, zones de sécurité respectées par le CSS). Bascule
+// d'affichage purement interne à l'app : le bouton est visible et
+// fonctionne partout — installée ou non, iPad, Android, Safari
+// iPhone — SAUF sous 640 px de large, où la feuille est déjà plein
+// cadre par défaut et où on ne peut donc pas agrandir plus : il y
+// est masqué par le CSS (@media(max-width:639px), condition inverse
+// exacte de celle de la feuille ; 3e correction du 31/12, demande
+// de Ludovic). Un second toucher ramène la feuille à sa taille
+// normale ; la fermeture du panneau réinitialise l'état (prochaine
+// ouverture en feuille normale). Session, page en cours, cochages,
+// proportion des deux zones et swipe ne sont pas touchés.
+const COOK_EXPAND_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg>';
+const COOK_REDUCE_SVG_ = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v4a1 1 0 0 1-1 1H4M20 9h-4a1 1 0 0 1-1-1V4M15 20v-4a1 1 0 0 1 1-1h4M4 15h4a1 1 0 0 1 1 1v4"/></svg>';
+let _cookMaxState = null;
+
+function cookPanelMaximized_() {
+  const ov = $('cookOverlay');
+  return !!(ov && ov.classList.contains('cook-max'));
+}
+
+function syncCookMaxBtn_() {
+  const btn = $('cookMaxBtn');
+  if (!btn) return;
+  const max = cookPanelMaximized_();
+  if (_cookMaxState !== max) {
+    _cookMaxState = max;
+    btn.innerHTML = max ? COOK_REDUCE_SVG_ : COOK_EXPAND_SVG_;
+    btn.setAttribute('aria-label', max ? 'Réduire le panneau' : 'Agrandir le panneau');
+    btn.title = max ? 'Réduire le panneau' : 'Agrandir le panneau';
+  }
+}
+
+function toggleCookMaximize() {
+  const ov = $('cookOverlay');
+  if (!ov) return;
+  ov.classList.toggle('cook-max');
+  syncCookMaxBtn_();
+  applyCookSplit_(); // la proportion des deux zones se réapplique à la nouvelle hauteur du panneau
 }
 
 function toggleCookIng(ingId) {
@@ -2376,21 +2568,16 @@ function cookStepPersons(d) {
   setPersons(r.id, personsOf(r) + d);
 }
 
-function renderCook() {
-  const box = $('cookBody');
-  if (!box || !cookState) return;
-  if (cookState.blocKey) { renderCookBlock_(); return; }
-  const r = DATA.recettes.find((x) => x.id === cookState.rid);
-  if (!r) { closeCook(); return; }
-  const pers = cookState.persOverride || personsOf(r);
-  const title = $('cookTitle');
-  if (title) title.textContent = r.recette;
-  const persEl = $('cookPers');
-  if (persEl) persEl.textContent = String(pers);
+// HTML complet d'UNE page de cuisine de recette (les deux zones,
+// ingrédients + préparation) pour un état de cochage et un nombre de
+// personnes donnés. Utilisé pour la page courante (renderCook) et,
+// en session de repas, pour rendre la page VOISINE révélée pendant
+// un glissement progressif (#131) — sans toucher à cookState.
+function cookPageHtml_(r, state, pers) {
   const ings = ingsOf(r.id);
   const ingsHtml = ings.length
     ? ings.map((ing) => {
-      const done = !!cookState.ings[ing.id];
+      const done = !!state.ings[ing.id];
       const q = cookIngQty_(r, ing, pers);
       const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
       return `<button type="button" class="cook-ing${done ? ' done' : ''}" onclick="toggleCookIng('${jsStr(ing.id)}')"><span class="cook-check">${done ? '✓' : ''}</span><span class="cook-ing-name">${esc(ing.name)}</span><span class="cook-ing-qty">${fmtQty(q)}${unitStr}</span></button>`;
@@ -2399,19 +2586,34 @@ function renderCook() {
   const blocks = etapesBlocks(r.etapes);
   const stepTotal = blocks.filter((b) => !b.title).length;
   let firstOpenStep = -1;
-  { let k = -1; for (const b of blocks) { if (b.title) continue; k += 1; if (!cookState.steps[k]) { firstOpenStep = k; break; } } }
+  { let k = -1; for (const b of blocks) { if (b.title) continue; k += 1; if (!state.steps[k]) { firstOpenStep = k; break; } } }
   let stepIdx = -1;
   const stepsHtml = stepTotal
     ? blocks.map((b) => {
       if (b.title) return `<div class="cook-section">${b.html}</div>`;
       stepIdx += 1;
-      const done = !!cookState.steps[stepIdx];
+      const done = !!state.steps[stepIdx];
       const cls = `cook-step${done ? ' done' : ''}${stepIdx === firstOpenStep ? ' current' : ''}`;
       return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${b.html}</div></div>`;
     }).join('')
     : '<div class="cook-empty">Aucune étape — ajoutez le déroulement depuis la fiche recette.</div>';
+  return cookBodyHtml_(ingsHtml, stepsHtml, pers);
+}
+
+function renderCook() {
+  const box = $('cookBody');
+  if (!box || !cookState) return;
+  if (cookState.blocKey) { renderCookBlock_(); return; }
+  cookAbortStage_(); // un re-rendu remplace le contenu : toute scène de glissement en cours est abandonnée
+  const r = DATA.recettes.find((x) => x.id === cookState.rid);
+  if (!r) { closeCook(); return; }
+  const pers = cookState.persOverride || personsOf(r);
+  const title = $('cookTitle');
+  if (title) title.textContent = r.recette;
+  const persEl = $('cookPers');
+  if (persEl) persEl.textContent = String(pers);
   const prevScroll = cookScrollState_();
-  box.innerHTML = cookBodyHtml_(ingsHtml, stepsHtml, pers);
+  box.innerHTML = cookPageHtml_(r, cookState, pers);
   finishCookRender_(prevScroll);
   syncCookNav_();
 }
@@ -2434,6 +2636,7 @@ function openCookBlock(key) {
   acquireWakeLock(true);
   const ov = $('cookOverlay');
   if (ov) ov.style.display = 'flex';
+  syncCookMaxBtn_();
   renderCook();
 }
 
@@ -8188,7 +8391,7 @@ Object.assign(window, {
   onVersionBannerTap,
   editStepNb,
   openCook, closeCook, toggleCookIng, toggleCookStep, resetCook, cookStepPersons,
-  openCookMeal, cookSessionPrev, cookSessionNext,
+  openCookMeal, cookSessionPrev, cookSessionNext, toggleCookMaximize,
   setRecettesMode, togglePlanDay, expandPlanDay_, togglePlanDayBuy, planToday,
   openPlanMealChooser, closePlanMealChooser, choosePlanMealType, askDeletePlanMeal,
   openPlanPick, closePlanPick, renderPlanPickList, pickPlanRecette,
