@@ -514,6 +514,16 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .cook-page{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;overflow:hidden}
 /* #131 : bouton « agrandir » du panneau de cuisine (à côté de la croix) */
 .sheet .cook-max-btn{display:flex;align-items:center;justify-content:center}
+/* #131 (3e correction 31/12, demande de Ludovic) : le bouton est masqué
+   exactement quand la feuille est déjà plein cadre par défaut — sous
+   640 px de large, .cook-sheet occupe déjà tout le viewport (hauteur
+   100dvh, coins droits ; ce n'est qu'à partir de 640 px que la media
+   query @media(min-width:640px) ci-dessus la transforme en carte
+   flottante) : on ne peut pas agrandir plus, la bascule y est neutre.
+   La condition ci-dessous est l'inverse exact de celle de la feuille
+   (même seuil de 640 px, aucun cas divergent, aucune détection
+   d'appareil) ; partout ailleurs, le bouton reste visible. */
+@media(max-width:639px){#cookMaxBtn{display:none}}
 /* #131 (correction 31/12) : panneau de cuisine en plein cadre — la
    feuille occupe tout le viewport (pleine largeur et pleine hauteur,
    sans marges ni coins arrondis) ; les zones de sécurité (encoches,

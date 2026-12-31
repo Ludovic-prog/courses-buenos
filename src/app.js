@@ -2480,9 +2480,13 @@ function syncCookNav_() {
 // classe .cook-max sur #cookOverlay, la feuille occupe tout le
 // viewport (pleine largeur et pleine hauteur, sans marges ni coins
 // arrondis, zones de sécurité respectées par le CSS). Bascule
-// d'affichage purement interne à l'app : le bouton est TOUJOURS
-// visible et fonctionne partout — installée ou non, iPad, Android,
-// Safari iPhone. Un second toucher ramène la feuille à sa taille
+// d'affichage purement interne à l'app : le bouton est visible et
+// fonctionne partout — installée ou non, iPad, Android, Safari
+// iPhone — SAUF sous 640 px de large, où la feuille est déjà plein
+// cadre par défaut et où on ne peut donc pas agrandir plus : il y
+// est masqué par le CSS (@media(max-width:639px), condition inverse
+// exacte de celle de la feuille ; 3e correction du 31/12, demande
+// de Ludovic). Un second toucher ramène la feuille à sa taille
 // normale ; la fermeture du panneau réinitialise l'état (prochaine
 // ouverture en feuille normale). Session, page en cours, cochages,
 // proportion des deux zones et swipe ne sont pas touchés.
