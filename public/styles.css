@@ -507,7 +507,15 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .sheet .cook-nav-btn:disabled{opacity:.35}
 .sheet .cook-reset{flex:none;width:auto;margin:0;padding:10px 14px;font-size:15px}
 .cook-body{overflow:hidden;flex:1;display:flex;flex-direction:column}
-.cook-zone{overflow-y:auto;min-height:0;padding-bottom:12px;box-sizing:border-box}
+.cook-zone{overflow-y:auto;min-height:0;padding-bottom:12px;box-sizing:border-box;touch-action:pan-y}
+/* #131 : piste du swipe progressif de session — deux pages côte à
+   côte qui suivent le doigt, déplacées par transform sur .cook-track */
+.cook-track{display:flex;flex:1;min-height:0;will-change:transform}
+.cook-page{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+/* #131 : bouton plein écran du panneau de cuisine (à côté de la croix) */
+.sheet .cook-fs{display:flex;align-items:center;justify-content:center}
+#cookOverlay:fullscreen .cook-sheet{height:100%;max-height:100%}
+#cookOverlay:-webkit-full-screen .cook-sheet{height:100%;max-height:100%}
 .cook-zone-top{flex:none}
 .cook-zone-bottom{flex:1 1 auto}
 .cook-splitbar{flex:none;height:24px;display:flex;align-items:center;justify-content:center;cursor:row-resize;touch-action:none;-webkit-user-select:none;user-select:none}
@@ -521,7 +529,8 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .cook-ing .cook-check{flex:none;width:24px;height:24px;border:2px solid #9db89d;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:15px;color:#28511f;font-weight:700}
 .cook-ing.done{background:#f0f5f0;color:#7a8a7a}
 .cook-ing.done .cook-check{background:#28511f;border-color:#28511f;color:#fff}
-.cook-ing.done .cook-ing-name{text-decoration:line-through}
+/* #131 : un ingrédient coché garde la coche verte et la teinte verte,
+   mais son nom n'est PAS barré (demande de Ludovic). */
 .cook-ing-name{flex:1;min-width:0}
 .cook-ing-qty{flex:none;font-weight:700}
 .cook-steps{display:flex;flex-direction:column;gap:10px}
