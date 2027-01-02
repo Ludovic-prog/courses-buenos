@@ -2358,9 +2358,19 @@ function cookBuildStage_(dir) {
   if (!body || !cookSession || cookSession.items.length < 2) return null;
   const nIdx = cookNeighborIdx_(dir);
   const it = cookSession.items[nIdx];
-  const r = DATA.recettes.find((x) => x.id === it.recetteId);
-  if (!r) return null;
-  const st = loadCookState_(it.recetteId, cookSessionKey_(it));
+  let neiHtml = '';
+  if (cookSession.kind === 'event') {
+    const blk = resolveBlockKey_(it.blocKey);
+    if (!blk || blk.pseudo) return null;
+    const st = loadCookState_('bloc:' + it.blocKey);
+    const pers = it.persOverride || (Number(blk.personnes) || planPers_());
+    neiHtml = cookBlockPageHtml_(blk, st, pers);
+  } else {
+    const r = DATA.recettes.find((x) => x.id === it.recetteId);
+    if (!r) return null;
+    const st = loadCookState_(it.recetteId, cookSessionKey_(it));
+    neiHtml = cookPageHtml_(r, st, it.pers);
+  }
   const track = document.createElement('div');
   track.className = 'cook-track';
   const cur = document.createElement('div');
@@ -2368,7 +2378,7 @@ function cookBuildStage_(dir) {
   while (body.firstChild) cur.appendChild(body.firstChild);
   const nei = document.createElement('div');
   nei.className = 'cook-page';
-  nei.innerHTML = cookPageHtml_(r, st, it.pers);
+  nei.innerHTML = neiHtml;
   if (dir > 0) { track.appendChild(cur); track.appendChild(nei); }
   else { track.appendChild(nei); track.appendChild(cur); }
   body.appendChild(track);
@@ -2535,7 +2545,11 @@ function saveCookSessionPos_() {
   if (!cookSession) return;
   const it = cookSession.items[cookSession.idx];
   try {
-    localStorage.setItem('cook-session:' + cookSession.mealId, JSON.stringify({ placementId: it ? it.placementId : '', idx: cookSession.idx }));
+    if (cookSession.kind === 'event') {
+      localStorage.setItem('cook-ev-session:' + cookSession.mealId, JSON.stringify({ blocKey: it ? it.blocKey : '', idx: cookSession.idx }));
+    } else {
+      localStorage.setItem('cook-session:' + cookSession.mealId, JSON.stringify({ placementId: it ? it.placementId : '', idx: cookSession.idx }));
+    }
   } catch (_) { /* stockage indisponible : pas de mémoire de position */ }
 }
 
@@ -2543,8 +2557,14 @@ function cookShowSessionPage_() {
   if (!cookSession) return;
   const it = cookSession.items[cookSession.idx];
   if (!it) return;
-  cookState = loadCookState_(it.recetteId, cookSessionKey_(it));
-  cookState.persOverride = it.pers;
+  if (cookSession.kind === 'event') {
+    cookState = loadCookState_('bloc:' + it.blocKey);
+    cookState.blocKey = it.blocKey;
+    cookState.persOverride = it.persOverride || null;
+  } else {
+    cookState = loadCookState_(it.recetteId, cookSessionKey_(it));
+    cookState.persOverride = it.pers;
+  }
   saveCookSessionPos_();
   renderCook();
 }
@@ -2612,7 +2632,7 @@ function cookSessionNext() { cookSessionGo_(1); }
 function syncCookNav_() {
   const nav = $('cookNav');
   if (!nav) return;
-  if (!cookSession || !cookState || cookState.blocKey) { nav.style.display = 'none'; return; }
+  if (!cookSession || !cookState) { nav.style.display = 'none'; return; }
   // #131 : repas à une seule recette — aucune navigation, pas de barre.
   if (cookSession.items.length < 2) { nav.style.display = 'none'; return; }
   nav.style.display = '';
@@ -2713,6 +2733,9 @@ function cookStepPersons(d) {
     if (!b) return;
     const cur = cookState.persOverride || (Number(b.personnes) || planPers_());
     cookState.persOverride = Math.max(1, Math.min(99, cur + d));
+    if (cookSession && cookSession.kind === 'event' && cookSession.items[cookSession.idx]) {
+      cookSession.items[cookSession.idx].persOverride = cookState.persOverride;
+    }
     renderCook();
     return;
   }
@@ -2782,10 +2805,57 @@ function renderCook() {
 // COPIE de l'événement — quantités mises à l'échelle du nombre de
 // personnes choisi, sans rien écrire dans le bloc ni dans la recette
 // d'origine.
+function openCookEventMeal(jour, repas, startBlockKey) {
+  const j = jour || '';
+  const blocks = blocksForSlot(j, repas).filter((b) => !b.pseudo);
+  if (!blocks.length) return;
+  const mealId = evMealKey_(j, repas);
+  cookSession = {
+    kind: 'event',
+    mealId,
+    jour: j,
+    repas,
+    items: blocks.map((b) => ({
+      blocKey: blockKey_(b),
+      blocId: b.id,
+      persOverride: null,
+    })),
+    idx: 0,
+  };
+  const explicitIdx = startBlockKey
+    ? cookSession.items.findIndex((it) => it.blocKey === startBlockKey)
+    : -1;
+  if (explicitIdx >= 0) {
+    cookSession.idx = explicitIdx;
+  } else {
+    try {
+      const raw = localStorage.getItem('cook-ev-session:' + mealId);
+      if (raw) {
+        const s = JSON.parse(raw);
+        const byKey = s && s.blocKey ? cookSession.items.findIndex((it) => it.blocKey === s.blocKey) : -1;
+        if (byKey >= 0) cookSession.idx = byKey;
+        else if (s && Number.isInteger(s.idx)) cookSession.idx = Math.max(0, Math.min(cookSession.items.length - 1, s.idx));
+      }
+    } catch (_) { /* stockage indisponible : première recette */ }
+  }
+  cookWakeWasDesired = wakeLockDesired;
+  wakeLockDesired = true;
+  acquireWakeLock(true);
+  const ov = $('cookOverlay');
+  if (ov) ov.style.display = 'flex';
+  syncCookMaxBtn_();
+  cookShowSessionPage_();
+}
+
 function openCookBlock(key) {
   const b = resolveBlockKey_(key);
   if (!b || b.pseudo) return;
-  cookSession = null; // cuisine d'un bloc seul : pas de session de repas
+  const bKey = blockKey_(b);
+  if (blocksForSlot(b.jour || '', b.repas).some((x) => !x.pseudo && blockKey_(x) === bKey)) {
+    openCookEventMeal(b.jour || '', b.repas, bKey);
+    return;
+  }
+  cookSession = null; // repli bloc isolé hors créneau actif
   cookState = loadCookState_('bloc:' + key);
   cookState.blocKey = key;
   cookState.persOverride = null;
@@ -2798,22 +2868,13 @@ function openCookBlock(key) {
   renderCook();
 }
 
-function renderCookBlock_() {
-  const box = $('cookBody');
-  if (!box || !cookState) return;
-  const blk = resolveBlockKey_(cookState.blocKey);
-  if (!blk || blk.pseudo) { closeCook(); return; }
+function cookBlockPageHtml_(blk, state, pers) {
   const base = Number(blk.personnes) || planPers_();
-  const pers = cookState.persOverride || base;
-  const title = $('cookTitle');
-  if (title) title.textContent = blk.titre || blk.categorie || 'Bloc recette';
-  const persEl = $('cookPers');
-  if (persEl) persEl.textContent = String(pers);
   const ratio = base > 0 ? pers / base : 1;
   const items = blockItems_(blk, slotItemsOf_(blk.jour || '', blk.repas));
   const ingsHtml = items.length
     ? items.map((it) => {
-      const done = !!cookState.ings[it.id];
+      const done = !!state.ings[it.id];
       let qtyStr = '';
       if (typeof it.qteNombre === 'number') qtyStr = `${fmtQty(it.qteNombre * ratio)}${it.qteUnite ? ' ' + esc(it.qteUnite) : ''}`;
       else if (it.commentaire) qtyStr = esc(it.commentaire);
@@ -2824,19 +2885,34 @@ function renderCookBlock_() {
   const blocks = etapesBlocks(blk.preparation || '');
   const stepTotal = blocks.filter((sb) => !sb.title).length;
   let firstOpenStep = -1;
-  { let k = -1; for (const sb of blocks) { if (sb.title) continue; k += 1; if (!cookState.steps[k]) { firstOpenStep = k; break; } } }
+  { let k = -1; for (const sb of blocks) { if (sb.title) continue; k += 1; if (!state.steps[k]) { firstOpenStep = k; break; } } }
   let stepIdx = -1;
   const stepsHtml = stepTotal
     ? blocks.map((sb) => {
       if (sb.title) return `<div class="cook-section">${sb.html}</div>`;
       stepIdx += 1;
-      const done = !!cookState.steps[stepIdx];
+      const done = !!state.steps[stepIdx];
       const cls = `cook-step${done ? ' done' : ''}${stepIdx === firstOpenStep ? ' current' : ''}`;
       return `<div class="${cls}" onclick="toggleCookStep(${stepIdx})"><span class="cook-step-num">${done ? '✓' : stepIdx + 1}</span><div class="cook-step-body">${sb.html}</div></div>`;
     }).join('')
     : '<div class="cook-empty">Aucune étape — ajoutez la préparation depuis la fiche du bloc.</div>';
+  return cookBodyHtml_(ingsHtml, stepsHtml, pers);
+}
+
+function renderCookBlock_() {
+  const box = $('cookBody');
+  if (!box || !cookState) return;
+  cookAbortStage_();
+  const blk = resolveBlockKey_(cookState.blocKey);
+  if (!blk || blk.pseudo) { closeCook(); return; }
+  const base = Number(blk.personnes) || planPers_();
+  const pers = cookState.persOverride || base;
+  const title = $('cookTitle');
+  if (title) title.textContent = blk.titre || blk.categorie || 'Bloc recette';
+  const persEl = $('cookPers');
+  if (persEl) persEl.textContent = String(pers);
   const prevScroll = cookScrollState_();
-  box.innerHTML = cookBodyHtml_(ingsHtml, stepsHtml, pers);
+  box.innerHTML = cookBlockPageHtml_(blk, cookState, pers);
   finishCookRender_(prevScroll);
   syncCookNav_();
 }
@@ -6958,7 +7034,7 @@ function renderBlockFiche() {
       box.dataset.editMounted = '1';
       renderRecetteEdit_(box);
     }
-    if (cookState && cookState.blocKey) renderCook();
+    if (cookState && cookState.blocKey && !_cookStage) renderCook();
     return;
   }
   delete box.dataset.editMounted;
@@ -7052,7 +7128,7 @@ function renderBlockFiche() {
 
   box.innerHTML = headHtml + titleHtml + photoHtml + blockCardHtml + buySecHtml + previewHtml;
   box.style.display = '';
-  if (cookState && cookState.blocKey) renderCook();
+  if (cookState && cookState.blocKey && !_cookStage) renderCook();
 }
 
 async function blockFicheStepPers(key, d) {
@@ -7684,6 +7760,7 @@ function renderEvents() {
     if (!sItems.length && !blocks.length && jour && !_dragRevealMeals) return '';
     const key = evMealKey_(jour, repas);
     const open = forceOpen === true || _evMealOpen[key] === true;
+    const cookableBlocks = blocks.filter((b) => !b.pseudo);
     const names = blocks.map((b) => b.titre || b.categorie).filter(Boolean);
     const summary = names.length ? names.join(' · ') : `${sItems.length} article(s)`;
     let out = `<div class="evmeal${open ? '' : ' closed'}" data-droptarget="evmeal" data-jour="${esc(jour)}" data-repas="${esc(repas)}">` +
@@ -7691,6 +7768,7 @@ function renderEvents() {
         `<button type="button" class="evmeal-toggle" onclick="toggleEvMeal('${jsStr(key)}')" aria-expanded="${open}"><span class="evmeal-title">${MEAL_ICONS[repas] || '📦'} ${esc(repas)}</span>` +
         (open ? '' : `<span class="evmeal-names">${esc(summary)}</span>`) +
         `<span class="plan-day-chev">${open ? '▾' : '▸'}</span></button>` +
+        (cookableBlocks.length ? `<button type="button" class="plan-cook-btn" title="Cuisiner tout le repas" aria-label="Cuisiner tout le repas" onclick="openCookEventMeal('${jsStr(jour)}','${jsStr(repas)}')">${CHEF_HAT_SVG_}<span>Cuisiner</span></button>` : '') +
         `<button type="button" class="findbtn" title="Déplacer des articles vers ce repas" aria-label="Déplacer des articles vers ce repas" onclick="openFindItemTo('${jsStr(jour)}','${jsStr(repas)}')">${MOVE_ICON_SVG}</button>` +
         // 5e série : pour une CATÉGORIE (sans jour), l'ajout d'article se
         // fait par un simple « ＋ » en bout de ligne d'en-tête — le gros
@@ -7792,6 +7870,7 @@ function renderEvents() {
   // sélection a changé (ouverture, changement de jour/catégorie/mode).
   scrollEvChipsIntoView_(false);
   if ($('recapOverlay') && $('recapOverlay').style.display === 'flex') renderEventRecap();
+  if (cookState && cookState.blocKey && !_cookStage) renderCook();
 }
 
 function pickEvent(id) { curEventId = id; eventSel = {}; curDay = ''; curMeal = 'À classer'; evCatFilter = ''; evShowAllDays = false; evShowAllCats = false; render(); }
@@ -10259,7 +10338,7 @@ Object.assign(window, {
   openPlanAddFromFiche, closePlanAdd, choosePlanAddMeal,
   openBlockFiche, closeBlockFiche, blockFicheStepPers,
   openBlockEdit, toggleBlockPreview,
-  openCookBlock,
+  openCookBlock, openCookEventMeal,
   pickEvCat, pickEvCatAll, pickAllDays,
 });
 
