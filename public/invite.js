@@ -134,7 +134,39 @@
     });
     $('prenom').value = localStorage.getItem('courses-buenos-prenom') || '';
     $('code').value = urlCode() || localStorage.getItem('courses-buenos-code') || '';
+    initInviteHScroll_();
     if ($('prenom').value && $('code').value) enter();
+  }
+
+  function syncInviteHScroll_() {
+    document.querySelectorAll('.hscroll-wrap').forEach(function (wrap) {
+      var strip = wrap.querySelector('.chipsrow');
+      if (!strip) return;
+      var maxScroll = strip.scrollWidth - strip.clientWidth;
+      wrap.classList.toggle('can-left', maxScroll > 2 && strip.scrollLeft > 2);
+      wrap.classList.toggle('can-right', maxScroll > 2 && strip.scrollLeft < maxScroll - 2);
+    });
+  }
+
+  function initInviteHScroll_() {
+    document.querySelectorAll('.hscroll-wrap').forEach(function (wrap) {
+      var strip = wrap.querySelector('.chipsrow');
+      var prev = wrap.querySelector('.hscroll-btn.prev');
+      var next = wrap.querySelector('.hscroll-btn.next');
+      if (!strip) return;
+      var step = function () { return Math.max(180, Math.round(strip.clientWidth * 0.7)); };
+      if (prev) prev.addEventListener('click', function () { strip.scrollBy({ left: -step(), behavior: 'smooth' }); });
+      if (next) next.addEventListener('click', function () { strip.scrollBy({ left: step(), behavior: 'smooth' }); });
+      strip.addEventListener('scroll', syncInviteHScroll_, { passive: true });
+      strip.addEventListener('wheel', function (e) {
+        if (e.ctrlKey || strip.scrollWidth <= strip.clientWidth + 2) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          strip.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+    });
+    window.addEventListener('resize', syncInviteHScroll_);
   }
 
   async function enter() {
@@ -368,6 +400,8 @@
     $('list').innerHTML = html + ((visible.length || blockCount) ? '' : '<div class="count">Rien ici : touche ＋ pour ajouter un article ou ⇄ pour déplacer.</div>');
     if (editingNameId !== null) { var inp = $('nameInput'); if (inp) { inp.focus(); inp.select(); } }
     if ($('recapOverlay').style.display === 'flex') renderRecap();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncInviteHScroll_);
+    else syncInviteHScroll_();
   }
 
   function openAddEventItem(part) {
