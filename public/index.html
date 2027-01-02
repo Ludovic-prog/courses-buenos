@@ -136,13 +136,13 @@
     <button type="button" class="cook-photo-btn" id="cookPhotoBtn" style="display:none" onclick="toggleCookPhoto()" aria-pressed="false" title="Afficher ou masquer la photo">📷 Photo</button>
     <button type="button" class="grey cook-reset" onclick="resetCook()">↺ Recommencer</button>
   </div>
+  <div id="cookPhotoBanner" class="cook-photo-banner" style="display:none"></div>
+  <div id="cookBody" class="cook-body"></div>
   <div class="cook-nav" id="cookNav" style="display:none">
     <button type="button" class="cook-nav-btn" id="cookNavPrev" onclick="cookSessionPrev()" aria-label="Recette précédente du repas">‹</button>
     <span class="cook-nav-pos" id="cookNavPos"></span>
     <button type="button" class="cook-nav-btn" id="cookNavNext" onclick="cookSessionNext()" aria-label="Recette suivante du repas">›</button>
   </div>
-  <div id="cookPhotoBanner" class="cook-photo-banner" style="display:none"></div>
-  <div id="cookBody" class="cook-body"></div>
 </div></div>
 <div class="overlay" id="confirmOverlay" style="z-index:65" onclick="if(event.target===this)closeConfirm()"><div class="sheet">
   <h2 id="confirmTitle">Supprimer ?</h2>
@@ -570,15 +570,17 @@
 </div></div>
 <button id="fabAdd" class="fab" type="button" title="Ajouter" aria-label="Ajouter" onclick="onFabAdd()">＋</button>
 </div>
-<div class="overlay photo-lb-overlay" id="photoLightboxOverlay" style="z-index:95" onclick="if(event.target===this||event.target.classList.contains('photo-lb-wrap'))closePhotoLightbox()">
+<div class="overlay photo-lb-overlay" id="photoLightboxOverlay" style="z-index:95" onclick="onPhotoLbBackdropClick(event)">
   <div class="photo-lb-wrap">
     <div class="photo-lb-top">
       <span class="photo-lb-count" id="photoLbCount"></span>
       <button type="button" class="photo-lb-close" onclick="closePhotoLightbox()" aria-label="Fermer la visionneuse">✕</button>
     </div>
-    <button type="button" class="photo-lb-nav prev" id="photoLbPrev" onclick="stepPhotoLightbox(-1)" aria-label="Photo précédente">‹</button>
-    <img class="photo-lb-img" id="photoLbImg" src="" alt="Photo de la recette">
-    <button type="button" class="photo-lb-nav next" id="photoLbNext" onclick="stepPhotoLightbox(1)" aria-label="Photo suivante">›</button>
+    <div class="photo-lb-stage" id="photoLbStage">
+      <button type="button" class="photo-lb-nav prev" id="photoLbPrev" onclick="stepPhotoLightbox(-1)" aria-label="Photo précédente">‹</button>
+      <img class="photo-lb-img" id="photoLbImg" src="" alt="Photo de la recette" draggable="false">
+      <button type="button" class="photo-lb-nav next" id="photoLbNext" onclick="stepPhotoLightbox(1)" aria-label="Photo suivante">›</button>
+    </div>
   </div>
 </div>
 <input type="file" id="recPhotoFileInput" accept="image/*" multiple style="display:none" onchange="onRecPhotoFilesSelected(this)">

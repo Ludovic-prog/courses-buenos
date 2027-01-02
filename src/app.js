@@ -723,10 +723,112 @@ function selectFichePhoto(recId, idx) {
   renderRecetteDetail();
 }
 
+let _photoLbLastSwipeAt = 0;
+let _photoLbSwipeBound = false;
+
+function bindPhotoLightboxSwipe_() {
+  if (_photoLbSwipeBound) return;
+  const target = $('photoLightboxOverlay');
+  if (!target) return;
+  _photoLbSwipeBound = true;
+
+  let drag = null;
+  const resetImg = () => {
+    const img = $('photoLbImg');
+    if (img) {
+      img.classList.remove('dragging');
+      img.style.transform = '';
+      img.style.opacity = '';
+    }
+  };
+  const finishDrag = (dx, dt) => {
+    if (!drag) return;
+    const locked = drag.locked;
+    drag = null;
+    resetImg();
+    if (!locked) return;
+    const vel = dt > 0 ? Math.abs(dx) / dt : 0;
+    if (Math.abs(dx) >= 48 || (Math.abs(dx) >= 24 && vel >= 0.4)) {
+      _photoLbLastSwipeAt = Date.now();
+      stepPhotoLightbox(dx < 0 ? 1 : -1);
+    } else if (Math.abs(dx) >= 10) {
+      _photoLbLastSwipeAt = Date.now();
+    }
+  };
+  const moveDrag = (x, y, ev) => {
+    if (!drag) return;
+    const dx = x - drag.x0;
+    const dy = y - drag.y0;
+    if (!drag.locked) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+        drag.locked = true;
+      } else if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+        drag = null;
+        resetImg();
+        return;
+      } else {
+        return;
+      }
+    }
+    if (ev && ev.cancelable) ev.preventDefault();
+    drag.dx = dx;
+    const img = $('photoLbImg');
+    if (img) {
+      img.classList.add('dragging');
+      img.style.transform = `translateX(${dx}px)`;
+      img.style.opacity = String(Math.max(0.55, 1 - Math.abs(dx) / 500));
+    }
+  };
+
+  target.addEventListener('touchstart', (e) => {
+    if (_photoLbState.urls.length < 2 || e.touches.length !== 1) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    const t = e.touches[0];
+    drag = { kind: 'touch', x0: t.clientX, y0: t.clientY, dx: 0, t0: Date.now(), locked: false };
+  }, { passive: true });
+  target.addEventListener('touchmove', (e) => {
+    if (!drag || drag.kind !== 'touch' || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    moveDrag(t.clientX, t.clientY, e);
+  }, { passive: false });
+  target.addEventListener('touchend', () => {
+    if (!drag || drag.kind !== 'touch') return;
+    finishDrag(drag.dx, Date.now() - drag.t0);
+  });
+  target.addEventListener('touchcancel', () => {
+    if (!drag || drag.kind !== 'touch') return;
+    drag = null;
+    resetImg();
+  });
+
+  target.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || _photoLbState.urls.length < 2) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    drag = { kind: 'mouse', x0: e.clientX, y0: e.clientY, dx: 0, t0: Date.now(), locked: false };
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!drag || drag.kind !== 'mouse') return;
+    moveDrag(e.clientX, e.clientY, e);
+  });
+  window.addEventListener('mouseup', () => {
+    if (!drag || drag.kind !== 'mouse') return;
+    finishDrag(drag.dx, Date.now() - drag.t0);
+  });
+}
+
+function onPhotoLbBackdropClick(ev) {
+  if (Date.now() - _photoLbLastSwipeAt <= 350) return;
+  const ov = $('photoLightboxOverlay');
+  if (ev && (ev.target === ov || (ev.target && ev.target.classList && ev.target.classList.contains('photo-lb-wrap')))) {
+    closePhotoLightbox();
+  }
+}
+
 function openPhotoLightbox(urls, idx) {
   const list = (Array.isArray(urls) ? urls : []).filter((u) => typeof u === 'string' && u);
   if (!list.length) return;
   _photoLbState = { urls: list, idx: Math.max(0, Math.min(list.length - 1, Number(idx) || 0)) };
+  bindPhotoLightboxSwipe_();
   renderPhotoLightbox_();
   const ov = $('photoLightboxOverlay');
   if (ov) ov.style.display = 'flex';
@@ -751,7 +853,13 @@ function openBlockLightbox(bKey) {
 
 function renderPhotoLightbox_() {
   const { urls, idx } = _photoLbState;
-  const img = $('photoLbImg'); if (img) img.src = urls[idx] || '';
+  const img = $('photoLbImg');
+  if (img) {
+    img.classList.remove('dragging');
+    img.style.transform = '';
+    img.style.opacity = '';
+    img.src = urls[idx] || '';
+  }
   const cnt = $('photoLbCount'); if (cnt) cnt.textContent = urls.length > 1 ? `${idx + 1} / ${urls.length}` : '';
   const prev = $('photoLbPrev'); if (prev) prev.style.display = urls.length > 1 ? 'flex' : 'none';
   const next = $('photoLbNext'); if (next) next.style.display = urls.length > 1 ? 'flex' : 'none';
@@ -767,7 +875,13 @@ function stepPhotoLightbox(dir) {
 function closePhotoLightbox() {
   const ov = $('photoLightboxOverlay');
   if (ov) ov.style.display = 'none';
-  const img = $('photoLbImg'); if (img) img.src = '';
+  const img = $('photoLbImg');
+  if (img) {
+    img.classList.remove('dragging');
+    img.style.transform = '';
+    img.style.opacity = '';
+    img.src = '';
+  }
 }
 
 let _cookPhotoCurrent = { url: '', urls: [], alt: '' };
@@ -10640,6 +10754,12 @@ if (typeof MutationObserver !== 'undefined') {
 }
 
 document.addEventListener('keydown', (e) => {
+  const lb = $('photoLightboxOverlay');
+  if (lb && lb.style.display === 'flex' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    stepPhotoLightbox(e.key === 'ArrowLeft' ? -1 : 1);
+    return;
+  }
   if (e.key !== 'Escape') return;
   const open = getOpenOverlays();
   if (open.length) {
@@ -10733,7 +10853,7 @@ Object.assign(window, {
   openBlockEdit, toggleBlockPreview,
   openCookBlock, openCookEventMeal,
   triggerRecPhotoUpload, onRecPhotoFilesSelected, setRecPhotoPrimary, moveRecPhoto, askDeleteRecPhoto,
-  selectFichePhoto, openPhotoLightbox, openRecetteLightbox, openBlockLightbox, stepPhotoLightbox, closePhotoLightbox,
+  selectFichePhoto, openPhotoLightbox, openRecetteLightbox, openBlockLightbox, stepPhotoLightbox, closePhotoLightbox, onPhotoLbBackdropClick,
   toggleCookPhoto, _cookPhotoUrls_,
   pickEvCat, pickEvCatAll, pickAllDays,
 });
