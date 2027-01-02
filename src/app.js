@@ -1942,6 +1942,7 @@ function openRecette(id, opts) {
   openRecetteId = id;
   syncPlanFiltersUi_();
   syncEtapesEditingChrome_();
+  const modeToggleOpen = $('recettesModeToggle'); if (modeToggleOpen) modeToggleOpen.style.display = 'none';
   $('viewRecettes').style.display = 'none';
   $('viewRecettesBody').style.display = 'none';
   renderRecetteDetail();
@@ -1968,6 +1969,7 @@ function closeRecette() {
   planCtx = null;
   $('viewRecetteDetail').style.display = 'none';
   if (currentView === 'recettes') {
+    const modeToggleClose = $('recettesModeToggle'); if (modeToggleClose) modeToggleClose.style.display = '';
     $('viewRecettes').style.display = '';
     $('viewRecettesBody').style.display = '';
   }
@@ -3632,7 +3634,7 @@ function restorePrepSelection_() {
   const el = document.querySelector(`.prep-ed-body[data-prep-id="${_lastPrepFocusId}"]`);
   if (!el) return null;
   el.focus();
-  if (_prepSavedRange) {
+  if (_prepSavedRange && document.contains(_prepSavedRange.startContainer)) {
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(_prepSavedRange);
@@ -3642,24 +3644,30 @@ function restorePrepSelection_() {
 
 function prepFmtCmd(cmd) {
   prepColorMenuOpen = false;
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = 'none';
   const el = restorePrepSelection_();
   if (!el) { msg('Clique d’abord dans une étape'); return; }
   document.execCommand(cmd, false, null);
   onPrepStepInput(_lastPrepFocusId, el);
+  savePrepSelection_();
 }
 
 function togglePrepColorMenu() {
   savePrepSelection_();
   prepColorMenuOpen = !prepColorMenuOpen;
-  renderRecetteEditNow_();
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = prepColorMenuOpen ? 'flex' : 'none';
 }
 
 function applyPrepColor(colorCls) {
   prepColorMenuOpen = false;
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = 'none';
   const el = restorePrepSelection_();
-  if (!el) { renderRecetteEditNow_(); msg('Sélectionne du texte dans une étape'); return; }
+  if (!el) { msg('Sélectionne du texte dans une étape'); return; }
   const sel = window.getSelection();
-  if (!sel || !sel.rangeCount || sel.isCollapsed) { renderRecetteEditNow_(); msg('Sélectionne le texte à colorer'); return; }
+  if (!sel || !sel.rangeCount || sel.isCollapsed) { msg('Sélectionne le texte à colorer'); return; }
   const range = sel.getRangeAt(0);
   if (colorCls && ETAPES_COLOR_IDS_.has(colorCls)) {
     const sp = document.createElement('span');
@@ -3677,7 +3685,16 @@ function applyPrepColor(colorCls) {
     range.insertNode(frag);
   }
   onPrepStepInput(_lastPrepFocusId, el);
-  renderRecetteEditNow_();
+  savePrepSelection_();
+}
+
+function blurPrepEditor_() {
+  prepColorMenuOpen = false;
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = 'none';
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
 }
 
 function openPrepImport() {
@@ -3903,9 +3920,7 @@ function renderRecetteEdit_(box) {
         `<div class="edit-rec-danger-wrap"><button type="button" class="edit-rec-danger-btn" onclick="askDeleteRecette('${jsStr(d.id)}',true)">🗑 Supprimer cette recette</button></div>` +
       `</div>`;
   } else {
-    const colorPopHtml = prepColorMenuOpen
-      ? `<div class="prep-color-pop">${ETAPES_COLORS_.map((c) => `<button type="button" class="prep-color-dot" title="${esc(c.label)}" aria-label="${esc(c.label)}" style="background:${c.hex}" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="applyPrepColor('${c.id}')"></button>`).join('')}</div>`
-      : '';
+    const colorPopHtml = `<div class="prep-color-pop" id="prepColorPop" style="display:${prepColorMenuOpen ? 'flex' : 'none'}">${ETAPES_COLORS_.map((c) => `<button type="button" class="prep-color-dot" title="${esc(c.label)}" aria-label="${esc(c.label)}" style="background:${c.hex}" onpointerdown="event.preventDefault()" onclick="applyPrepColor('${c.id}')"></button>`).join('')}</div>`;
     let n = 0;
     const rowsHtml = d.prep.length
       ? d.prep.map((it, idx) => {
@@ -3940,19 +3955,22 @@ function renderRecetteEdit_(box) {
         }).join('')
       : `<div class="count" style="text-align:center;padding:18px 8px">Aucune étape — utilise le bouton ＋ en bas ou « Importer ».</div>`;
     bodyHtml =
-      `<div class="prep-fmt-bar">` +
-        `<button type="button" class="prep-fmt-btn" title="Gras" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="prepFmtCmd('bold')"><strong>G</strong></button>` +
-        `<button type="button" class="prep-fmt-btn" title="Italique" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="prepFmtCmd('italic')"><em>I</em></button>` +
-        `<button type="button" class="prep-fmt-btn" title="Souligné" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="prepFmtCmd('underline')"><u>S</u></button>` +
-        `<span class="prep-color-wrap"><button type="button" class="prep-fmt-btn" title="Couleur du texte" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="togglePrepColorMenu()">A ▾</button>${colorPopHtml}</span>` +
+      `<div class="prep-top-bar">` +
+        `<div class="prep-ed-hint">Glisse le liseré gauche <strong>⋮⋮</strong> pour déplacer.</div>` +
         `<button type="button" class="prep-fmt-btn import-btn" onclick="openPrepImport()">📥 Importer</button>` +
       `</div>` +
-      `<div class="prep-ed-hint">Glisse le liseré gauche <strong>⋮⋮</strong> pour déplacer (une section emporte ses étapes).</div>` +
-      `<div class="prep-ed-list" id="prepEdList">${rowsHtml}</div>`;
+      `<div class="prep-ed-list" id="prepEdList">${rowsHtml}</div>` +
+      `<div class="prep-fmt-dock" id="prepFmtDock"><div class="prep-fmt-dock-inner">` +
+        `<button type="button" class="prep-fmt-btn" title="Gras" onpointerdown="event.preventDefault()" onclick="prepFmtCmd('bold')"><strong>G</strong></button>` +
+        `<button type="button" class="prep-fmt-btn" title="Italique" onpointerdown="event.preventDefault()" onclick="prepFmtCmd('italic')"><em>I</em></button>` +
+        `<button type="button" class="prep-fmt-btn" title="Souligné" onpointerdown="event.preventDefault()" onclick="prepFmtCmd('underline')"><u>S</u></button>` +
+        `<span class="prep-color-wrap"><button type="button" class="prep-fmt-btn" title="Couleur du texte" onpointerdown="event.preventDefault()" onclick="togglePrepColorMenu()">A ▾</button>${colorPopHtml}</span>` +
+        `<button type="button" class="prep-fmt-btn kb-done" title="Terminer la saisie" onclick="blurPrepEditor_()">✓</button>` +
+      `</div></div>`;
   }
 
   const fabHtml =
-    `<div class="edit-fab-wrap">` +
+    `<div class="edit-fab-wrap${recetteEditTab === 'prep' ? ' above-dock' : ''}">` +
       (recetteEditTab === 'prep' && editPrepFabOpen
         ? `<div class="edit-fab-menu"><button type="button" onclick="addDraftPrepStep()">＋ Étape</button><button type="button" class="sec" onclick="addDraftPrepSection()">＋ Section</button></div>`
         : '') +
@@ -4451,6 +4469,7 @@ function renderPlanning() {
   // ouverte ; seul le rendu de la fiche a lieu.
   const ficheOpen = !!openRecetteId;
   const recBody = $('viewRecettesBody');
+  if (toggle) toggle.style.display = (currentView === 'recettes' && !ficheOpen) ? '' : 'none';
   if (recBody && ficheOpen) recBody.style.display = 'none';
   if (listBox) listBox.style.display = (isCal || ficheOpen) ? 'none' : '';
   if (count) count.style.display = (isCal || ficheOpen) ? 'none' : '';
@@ -9699,7 +9718,7 @@ Object.assign(window, {
   addDraftPrepStep, addDraftPrepSection, addDraftPrepStepInSection,
   deleteDraftPrepItem, toggleDraftPrepType, onPrepSecInput, onPrepStepInput,
   savePrepSelection_, prepFmtCmd, togglePrepColorMenu, applyPrepColor,
-  openPrepImport, closePrepImport, doPrepImport, saveRecetteEdit,
+  openPrepImport, closePrepImport, doPrepImport, saveRecetteEdit, blurPrepEditor_,
   setRecapPanier, toggleRecapHideTaken, toggleRecapTaken, clearRecapTaken, confirmFinishRecap,
   recapIngClick, closeRecapPick, recapPickChoose,
   recapQtyStep, recapQtyResync, recapQtyOpenRecette, closeRecapQty,
@@ -9753,6 +9772,32 @@ Object.assign(window, {
   openCookBlock,
   pickEvCat, pickEvCatAll, pickAllDays,
 });
+
+// Suivi du viewport visuel (clavier virtuel mobile) pour garder popups et barre
+// de mise en forme toujours visibles au-dessus du clavier.
+function syncVisualViewport_() {
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : window.innerHeight;
+  const top = vv ? vv.offsetTop : 0;
+  const kb = Math.max(0, window.innerHeight - h - top);
+  document.documentElement.style.setProperty('--vv-h', Math.round(h) + 'px');
+  document.documentElement.style.setProperty('--vv-top', Math.round(top) + 'px');
+  document.documentElement.style.setProperty('--vv-kb', Math.round(kb) + 'px');
+  if (document.body) document.body.classList.toggle('kb-open', kb > 100);
+}
+if (typeof window !== 'undefined') {
+  syncVisualViewport_();
+  window.addEventListener('resize', syncVisualViewport_);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncVisualViewport_);
+    window.visualViewport.addEventListener('scroll', syncVisualViewport_);
+  }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('selectionchange', () => {
+    if (recetteEditing && recetteEditTab === 'prep') savePrepSelection_();
+  });
+}
 
 applyFiltersUi();
 updateFabVisibility();
