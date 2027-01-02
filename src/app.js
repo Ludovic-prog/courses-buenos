@@ -985,6 +985,7 @@ let editingCourseId = null;
 let editingRecetteId = null;
 let deleteTarget = null;
 let confirmCallback = null;
+let confirmAltCallback = null;
 let _lastRenderAt = 0;
 let _delPress = null;
 
@@ -1658,16 +1659,31 @@ async function saveEdit() {
   }
 }
 
-function openConfirm({ title, text, confirmLabel = 'Supprimer', confirmClass = 'danger', onConfirm }) {
+function openConfirm({ title, text, confirmLabel = 'Supprimer', confirmClass = 'danger', onConfirm, altLabel = '', altClass = '', onAlt = null, cancelLabel = 'Annuler' }) {
   deleteTarget = null;
   confirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
+  confirmAltCallback = typeof onAlt === 'function' ? onAlt : null;
   $('confirmTitle').textContent = title || 'Confirmer ?';
   $('confirmText').textContent = text || '';
+  const altBtn = $('confirmAltBtn');
+  if (altBtn) {
+    if (altLabel && confirmAltCallback) {
+      altBtn.textContent = altLabel;
+      altBtn.className = altClass || '';
+      altBtn.style.display = '';
+    } else {
+      altBtn.textContent = '';
+      altBtn.className = '';
+      altBtn.style.display = 'none';
+    }
+  }
   const btn = $('confirmActionBtn');
   if (btn) {
     btn.textContent = confirmLabel;
     btn.className = confirmClass;
   }
+  const cancelBtn = $('confirmCancelBtn');
+  if (cancelBtn) cancelBtn.textContent = cancelLabel || 'Annuler';
   $('confirmOverlay').style.display = 'flex';
 }
 function askDeleteCourse(id, skipPressGuard = false) {
@@ -1715,7 +1731,23 @@ function askDeleteIngredient(id) {
   const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
 }
-function closeConfirm() { $('confirmOverlay').style.display = 'none'; deleteTarget = null; confirmCallback = null; }
+function closeConfirm() {
+  $('confirmOverlay').style.display = 'none';
+  deleteTarget = null;
+  confirmCallback = null;
+  confirmAltCallback = null;
+  const altBtn = $('confirmAltBtn');
+  if (altBtn) { altBtn.style.display = 'none'; altBtn.textContent = ''; altBtn.className = ''; }
+  const cancelBtn = $('confirmCancelBtn');
+  if (cancelBtn) cancelBtn.textContent = 'Annuler';
+}
+async function doConfirmAlt() {
+  if (typeof confirmAltCallback === 'function') {
+    const fn = confirmAltCallback;
+    closeConfirm();
+    await fn();
+  }
+}
 
 async function doDelete() {
   if (typeof confirmCallback === 'function') {
@@ -1926,6 +1958,7 @@ function openRecette(id, opts) {
   if (!fromPlanning) {
     planCtx = null;
     ficheSession = null;
+    ficheAnchorPastPlacementId = null;
     const nextP = nextFuturePlacementForRecette_(id);
     ficheSelectedPlacementId = nextP ? nextP.id : null;
   }
@@ -1957,7 +1990,7 @@ function closeRecette() {
   ficheEtapesEditing = false; ficheEtapesDraft = null;
   recetteEditing = false; recetteEditDraft = null; recetteEditDirty = false;
   prepColorMenuOpen = false; editPrepFabOpen = false;
-  ficheSession = null; ficheSelectedPlacementId = null; fichePreviewOpen = false;
+  ficheSession = null; ficheSelectedPlacementId = null; ficheAnchorPastPlacementId = null; fichePreviewOpen = false;
   _ficheStage = null; _ficheRenderDeferred = false;
   const detBox = $('viewRecetteDetail'); if (detBox) delete detBox.dataset.editMounted;
   syncEtapesEditingChrome_();
@@ -2968,6 +3001,7 @@ let ficheEtapesForId = '';
 
 // État fiche #137
 let ficheSelectedPlacementId = null;
+let ficheAnchorPastPlacementId = null;
 let fichePreviewOpen = false;
 let ficheSession = null; // { items: [placementId...], idx }
 let _ficheStage = null;
@@ -3051,11 +3085,13 @@ function fichePlacementsForRecette_(recetteId, selectedId) {
       if (ta !== tb) return ta - tb;
       return (Number(a.ordre) || 0) - (Number(b.ordre) || 0);
     });
-  if (selectedId) {
-    const sel = DATA.planningPlacements.find((p) => p.id === selectedId && p.recetteId === recetteId);
-    if (sel && sel.date < today) return [sel, ...future];
-  }
-  return future;
+  const pastExtras = [];
+  [selectedId, ficheAnchorPastPlacementId].forEach((pid) => {
+    if (!pid || pastExtras.some((x) => x.id === pid)) return;
+    const found = DATA.planningPlacements.find((p) => p.id === pid && p.recetteId === recetteId);
+    if (found && found.date < today) pastExtras.push(found);
+  });
+  return pastExtras.length ? [...pastExtras, ...future] : future;
 }
 
 function fichePageHtml_(r, selPlId) {
@@ -3103,7 +3139,7 @@ function fichePageHtml_(r, selPlId) {
             const mt = mealById[p.repasId];
             const isSel = activePl && p.id === activePl.id;
             const isPast = p.date < today;
-            return `<div class="fiche-date-card${isSel ? ' selected' : ''}" onclick="selectFichePlacement('${jsStr(p.id)}')">` +
+            return `<div class="fiche-date-card${isSel ? ' selected' : ''}" onclick="selectFichePlacement('${jsStr(p.id)}',event)">` +
               basketBtnHtml_(p.aAcheter, `event.stopPropagation();toggleFicheDateBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du panier' : 'Prévoir dans les courses') +
               `<div class="fiche-date-main">` +
                 `<div class="fiche-date-title-row">` +
@@ -3111,12 +3147,12 @@ function fichePageHtml_(r, selPlId) {
                   (isPast ? `<span class="fiche-past-badge">Passée</span>` : '') +
                   (isSel && placements.length > 1 ? `<span class="fiche-active-badge">active</span>` : '') +
                 `</div>` +
-                `<div class="fiche-date-pers-row" onclick="event.stopPropagation()">` +
+                `<div class="fiche-date-pers-row">` +
                   `<span class="fiche-date-pers"><span aria-label="Personnes">👥</span><button type="button" aria-label="Moins de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',-1)">−</button><span class="n">${p.personnes}</span><button type="button" aria-label="Plus de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',1)">+</button></span>` +
                   `<span class="fiche-buy-state${p.aAcheter ? '' : ' off'}">${p.aAcheter ? 'Au panier' : 'Hors panier'}</span>` +
                 `</div>` +
               `</div>` +
-              `<div class="fiche-date-actions" onclick="event.stopPropagation()">` +
+              `<div class="fiche-date-actions">` +
                 `<button type="button" class="mini-iconbtn" title="Déplacer" aria-label="Déplacer" onclick="openPlanMove('${jsStr(p.id)}')">⇄</button>` +
                 `<button type="button" class="mini-iconbtn planctx-del" data-del="p${esc(p.id)}" title="Retirer du semainier" aria-label="Retirer du semainier" onclick="askDeletePlacement('${jsStr(p.id)}')">🗑</button>` +
               `</div>` +
@@ -3207,9 +3243,9 @@ function fichePageHtml_(r, selPlId) {
   const previewBodyHtml = fichePreviewOpen
     ? `<div class="fiche-preview-body">` +
         `<div>` +
-          `<div class="fiche-sec-label">Ingrédients (base ${personsOf(r)} pers.)</div>` +
+          `<div class="fiche-sec-label">Ingrédients (${activePl ? `pour le ${esc(fmtRecetteDate(activePl.date))} · ${activePers} pers.` : `base ${personsOf(r)} pers.`})</div>` +
           (ings.length
-            ? `<ul>${ings.map((i) => `<li><strong>${fmtQty((Number(i.base) || 0) * personsOf(r))}${i.unit ? ' ' + esc(i.unit) : ''}</strong> ${esc(i.name)}</li>`).join('')}</ul>`
+            ? `<ul>${ings.map((i) => `<li><strong>${fmtQty((Number(i.base) || 0) * activePers)}${i.unit ? ' ' + esc(i.unit) : ''}</strong> ${esc(i.name)}</li>`).join('')}</ul>`
             : `<div class="sub">Aucun ingrédient renseigné.</div>`) +
         `</div>` +
         `<div>` +
@@ -3238,11 +3274,17 @@ function getFicheActiveTarget_() {
   return { kind: 'recette', doc: r, recette: r };
 }
 
-function selectFichePlacement(placementId) {
-  if (Date.now() - _ficheSwipeAt < 400) return;
-  ficheSelectedPlacementId = placementId;
+function selectFichePlacement(placementId, ev) {
+  if (ev && ev.target && ev.target.closest && ev.target.closest('button,input,select,textarea')) return;
+  if (Date.now() - _ficheSwipeAt < 250) return;
   const p = DATA.planningPlacements.find((x) => x.id === placementId);
-  if (p) planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
+  if (!p) return;
+  ficheSelectedPlacementId = p.id;
+  planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
+  if (ficheSession && Array.isArray(ficheSession.items)) {
+    const sIdx = ficheSession.items.indexOf(p.id);
+    if (sIdx >= 0) ficheSession.idx = sIdx;
+  }
   renderRecetteDetail();
 }
 
@@ -3256,7 +3298,23 @@ async function toggleFicheDateBuy(placementId, v) {
   if (Date.now() - _ficheSwipeAt < 400) return;
   const p = DATA.planningPlacements.find((x) => x.id === placementId);
   ficheSelectedPlacementId = placementId;
-  await togglePlacementBuy(placementId, v);
+  if (p) {
+    planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
+    if (ficheSession && Array.isArray(ficheSession.items)) {
+      const sIdx = ficheSession.items.indexOf(p.id);
+      if (sIdx >= 0) ficheSession.idx = sIdx;
+    }
+    const prev = p.aAcheter;
+    p.aAcheter = v === true;
+    renderRecetteDetail();
+    const ok = await togglePlacementBuy(placementId, v);
+    if (ok === false) {
+      p.aAcheter = prev;
+      renderRecetteDetail();
+    }
+  } else {
+    await togglePlacementBuy(placementId, v);
+  }
   if (v && p) {
     const hadSaved = (Array.isArray(p.ingredientsExclus) && p.ingredientsExclus.length > 0)
       || (p.ingredientsAjustes && Object.keys(p.ingredientsAjustes).length > 0);
@@ -3374,6 +3432,7 @@ function ficheFinishStage_(stage, commit) {
       if (np) {
         openRecetteId = np.recetteId;
         ficheSelectedPlacementId = np.id;
+        ficheAnchorPastPlacementId = null;
         fichePreviewOpen = false;
         planCtx = { recetteId: np.recetteId, placementId: np.id, pers: np.personnes };
         window.scrollTo(0, 0);
@@ -3415,8 +3474,8 @@ function bindFicheSwipe_() {
     if (!cand || e.pointerId !== cand.id) return;
     const dx = e.clientX - cand.x0, dy = e.clientY - cand.y0;
     if (!cand.locked) {
-      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-      if (Math.abs(dy) > Math.abs(dx) * 1.1) { cand = null; return; }
+      if (Math.abs(dy) >= 12 && Math.abs(dy) > Math.abs(dx) * 1.1) { cand = null; return; }
+      if (Math.abs(dx) < 22 || Math.abs(dx) <= Math.abs(dy) * 1.4) return;
       const stage = ficheBuildStage_(dx < 0 ? 1 : -1);
       if (!stage) { cand = null; return; }
       cand.locked = true; cand.stage = stage; _ficheStage = stage;
@@ -3441,6 +3500,7 @@ function bindFicheSwipe_() {
   };
   body.addEventListener('pointerup', (e) => endCand(e, false));
   body.addEventListener('pointercancel', (e) => endCand(e, true));
+  body.addEventListener('lostpointercapture', (e) => endCand(e, true));
 }
 
 // ---------- Page d'édition de recette à 2 onglets (#137) ----------
@@ -3480,10 +3540,16 @@ function attemptCloseRecetteEdit() {
     return;
   }
   openConfirm({
-    title: 'Quitter sans enregistrer ?',
-    text: 'Les modifications en cours sur la recette seront perdues.',
-    confirmLabel: 'Quitter',
+    title: 'Modifications non enregistrées',
+    text: 'Tu as modifié cette recette sans enregistrer. Que veux-tu faire ?',
+    altLabel: 'Enregistrer',
+    altClass: 'confirm-save',
+    onAlt: async () => {
+      await saveRecetteEdit();
+    },
+    confirmLabel: 'Quitter sans enregistrer',
     confirmClass: 'danger',
+    cancelLabel: 'Continuer l’édition',
     onConfirm: async () => {
       recetteEditing = false;
       recetteEditDraft = null;
@@ -4837,9 +4903,11 @@ async function choosePlanAddMeal(type) {
 async function togglePlacementBuy(id, v) {
   try {
     await updateDoc(doc(db, 'planningPlacements', id), { aAcheter: v === true, updatedAt: serverTimestamp() });
+    return true;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `planningPlacements/${id}`);
     errorToast('Erreur de mise à jour du placement.');
+    return false;
   }
 }
 
@@ -5307,10 +5375,27 @@ async function stepPlacementPers(id, d) {
   const p = DATA.planningPlacements.find((x) => x.id === id); if (!p) return;
   const n = Math.max(1, Math.min(99, p.personnes + d));
   if (n === p.personnes) return;
+  const prev = p.personnes;
+  const inFiche = openRecetteId && p.recetteId === openRecetteId;
   setPlanPers_(n); // le dernier nombre utilisé devient le défaut des prochains placements
+  if (inFiche) {
+    ficheSelectedPlacementId = id;
+    planCtx = { recetteId: p.recetteId, placementId: p.id, pers: n };
+    if (ficheSession && Array.isArray(ficheSession.items)) {
+      const sIdx = ficheSession.items.indexOf(p.id);
+      if (sIdx >= 0) ficheSession.idx = sIdx;
+    }
+    p.personnes = n;
+    renderRecetteDetail();
+  }
   try {
     await updateDoc(doc(db, 'planningPlacements', id), { personnes: n, updatedAt: serverTimestamp() });
   } catch (err) {
+    if (inFiche) {
+      p.personnes = prev;
+      if (planCtx && planCtx.placementId === id) planCtx.pers = prev;
+      renderRecetteDetail();
+    }
     handleFirestoreError(err, OperationType.UPDATE, `planningPlacements/${id}`);
     errorToast('Erreur : nombre de personnes non enregistré.');
   }
@@ -5417,6 +5502,7 @@ function openRecetteFromPlanning(placementId) {
   const today = todayIso_();
   planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
   ficheSelectedPlacementId = p.id;
+  ficheAnchorPastPlacementId = p.date < today ? p.id : null;
   if (p.date >= today) {
     const items = ficheSessionItems_();
     const idx = items.indexOf(p.id);
@@ -9707,7 +9793,7 @@ Object.assign(window, {
   openAddRecette, closeAddRecette, openAddRecetteFromSearch,
   setNb, setPanier, addCourse, toggleRecette, addRecette,
   editCourse, editRecette, saveEdit, closeEdit, deleteCourseFromEdit,
-  askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doDelete,
+  askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doConfirmAlt, doDelete,
   openRecette, closeRecette, setPersons, stepIng, zeroIng, resyncIng, toggleWakeLock,
   openIngEdit, closeIngEdit, saveIngEdit, updateIngPerPersHint_,
   cookFromFiche, selectFichePlacement, toggleFichePreview, toggleFicheDateBuy,

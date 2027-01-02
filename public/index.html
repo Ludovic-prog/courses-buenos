@@ -145,8 +145,9 @@
 <div class="overlay" id="confirmOverlay" style="z-index:65" onclick="if(event.target===this)closeConfirm()"><div class="sheet">
   <h2 id="confirmTitle">Supprimer ?</h2>
   <div id="confirmText"></div>
+  <button id="confirmAltBtn" style="display:none" onclick="doConfirmAlt()"></button>
   <button class="danger" id="confirmActionBtn" onclick="doDelete()">Supprimer</button>
-  <button class="grey" onclick="closeConfirm()">Annuler</button>
+  <button class="grey" id="confirmCancelBtn" onclick="closeConfirm()">Annuler</button>
 </div></div>
 <div class="overlay" id="ingEditOverlay" style="z-index:60" onclick="if(event.target===this)closeIngEdit()"><div class="sheet">
   <h2 id="ingEditTitle">Nouvel ingrédient</h2>

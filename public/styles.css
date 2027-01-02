@@ -89,6 +89,8 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
   .sheet button{width:100%;margin-top:10px;padding:13px;border:0;border-radius:10px;background:#28511f;color:#fff;font-size:17px;font-weight:700}
   .sheet button.grey{background:#8a9a8a}
   .sheet button.danger{background:#c62828}
+  .sheet button.confirm-save{background:#e67e22;color:#fff}
+  .sheet button.confirm-save:active{background:#d35400}
   .selcircle{flex:none;width:26px;height:26px;border:2px solid #2f6fd0;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;cursor:pointer;background:#fff}
   .selcircle.on{background:#2f6fd0}
   .actions{display:flex;gap:6px;padding:8px 12px 0;align-items:center}
@@ -746,12 +748,12 @@ body.drag-on [data-droptarget].drop-hover{outline:2px solid #28511f;outline-offs
 .fiche-sec-hint{font-size:12px;color:#5a6b5a}
 .fiche-date-list{display:flex;flex-direction:column;gap:8px}
 .fiche-date-card{display:flex;align-items:flex-start;gap:10px;background:#fff;border:1.5px solid #d5e2d5;border-radius:13px;padding:10px;cursor:pointer;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease}
-.fiche-date-card.selected{border-color:#28511f;background:#edf6ec;box-shadow:0 2px 8px rgba(40,81,31,.12)}
+.fiche-date-card.selected{border-color:#28511f;border-width:2px;border-left:5px solid #28511f;background:#e5f3e4;box-shadow:0 2px 10px rgba(40,81,31,.16)}
 .fiche-date-main{flex:1;min-width:0}
 .fiche-date-title-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fiche-date-title{font-size:14.5px;font-weight:700;color:#1c2b1c}
 .fiche-past-badge{font-size:11px;font-weight:800;background:#eceff1;color:#546e7a;border-radius:999px;padding:2px 7px}
-.fiche-active-badge{margin-left:auto;font-size:11px;font-weight:800;color:#28511f;background:#fff;border:1px solid #b9cbb9;border-radius:999px;padding:1px 7px}
+.fiche-active-badge{margin-left:auto;font-size:11px;font-weight:800;color:#fff;background:#28511f;border:1px solid #28511f;border-radius:999px;padding:2px 8px}
 .fiche-date-pers-row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
 .fiche-date-pers{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #c8d8c8;border-radius:999px;padding:2px 7px}
 .fiche-date-pers button{width:28px;height:28px;padding:0;border-radius:50%;border:1px solid #b9cbb9;background:#fff;color:#28511f;font-size:16px;font-weight:800;line-height:1;cursor:pointer}
