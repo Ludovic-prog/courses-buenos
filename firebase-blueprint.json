@@ -65,6 +65,22 @@
           "maxProperties": 200,
           "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1000000 }
         },
+        "photos": {
+          "type": "array",
+          "description": "Liste optionnelle de 5 photos max stockées en WebP (original <= 1600px + miniature 240px) dans le bucket GCS privé, servies via /api/media/...",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 8, "maxLength": 40 },
+              "w": { "type": "integer", "minimum": 1, "maximum": 4096 },
+              "h": { "type": "integer", "minimum": 1, "maximum": 4096 },
+              "size": { "type": "integer", "minimum": 1, "maximum": 5000000 },
+              "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 }
+            },
+            "required": ["id", "w", "h", "size", "createdAt"]
+          }
+        },
         "ajoutePar": { "type": "string", "maxLength": 80 },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "description": "Firestore timestamp" },

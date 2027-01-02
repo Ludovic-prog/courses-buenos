@@ -59,6 +59,7 @@ jobs:
         run: |
           node --check server.js
           node --check agent-api.js
+          node --check media-storage.js
 
       - name: Build du frontend et packaging production
         run: |

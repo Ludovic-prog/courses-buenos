@@ -6,6 +6,7 @@ const { initializeApp, getApps } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { createAgentModule } = require('./agent-api');
+const { createMediaService, parseMultipartPhoto, isValidPhotoId } = require('./media-storage');
 
 const firebaseConfig = require('./firebase-applet-config.json');
 
@@ -17,6 +18,14 @@ const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 const adminAuth = getAuth(adminApp);
 
 const HOUSEHOLD_ID = 'famille-bueno';
+const MEDIA_BUCKET = process.env.MEDIA_BUCKET || 'courses-buenos-media-reflected-processor-r3zd3';
+const mediaService = createMediaService({
+  adminApp,
+  db,
+  bucketName: MEDIA_BUCKET,
+  keyPrefix: `${firebaseConfig.firestoreDatabaseId}/${HOUSEHOLD_ID}`,
+  householdId: HOUSEHOLD_ID,
+});
 const ADMIN_EMAIL = 'ludovicbueno@gmail.com';
 const DEFAULT_MEMBER_NAMES = {
   'ludovicbueno@gmail.com': 'Ludovic',
@@ -644,6 +653,29 @@ async function buildInvitedEventsPayload(email, decodedUser) {
         });
       }
     }
+    // #135/#138 : héritage photo en lecture seule depuis le catalogue pour les blocs liés
+    const recIds = [...new Set(eventBlocks.map((b) => b.recetteId).filter((id) => typeof id === 'string' && id.length >= 1 && id.length <= 128 && !id.includes('/')))];
+    if (recIds.length > 0) {
+      const refs = recIds.map((id) => db.collection('recettes').doc(id));
+      const recSnaps = await db.getAll(...refs);
+      const photoByRecId = new Map();
+      for (const rs of recSnaps) {
+        if (!rs.exists) continue;
+        const rd = rs.data() || {};
+        if (rd.householdId !== HOUSEHOLD_ID) continue;
+        const dec = mediaService.decoratePhotos(rs.id, rd.photos);
+        if (dec.length > 0) {
+          photoByRecId.set(rs.id, { full: dec[0].url, thumb: dec[0].thumbUrl });
+        }
+      }
+      for (const b of eventBlocks) {
+        const ph = b.recetteId ? photoByRecId.get(b.recetteId) : null;
+        if (ph) {
+          b.inheritedPhotoUrl = ph.full;
+          b.inheritedThumbUrl = ph.thumb;
+        }
+      }
+    }
   }
 
   return {
@@ -707,7 +739,14 @@ function handleApiError(res, err) {
 
 const app = express();
 app.set('trust proxy', true);
-app.use(express.json({ limit: '250kb' }));
+const jsonDefault = express.json({ limit: '250kb' });
+const jsonLargeMedia = express.json({ limit: '16mb' });
+app.use((req, res, next) => {
+  if (req.method === 'POST' && (req.path === '/mcp' || /^\/api\/(agent\/)?recettes\/[^/]+\/photos\/?$/.test(req.path))) {
+    return jsonLargeMedia(req, res, next);
+  }
+  return jsonDefault(req, res, next);
+});
 
 app.get('/api/health', (req, res) => {
   const payload = { status: 'ok', seeded: seedState.seeded, migrated: seedState.migrated };
@@ -735,11 +774,162 @@ app.get('/invite', (req, res) => {
 
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
+// ---------- Signed Media Cookie (cb_media) & Authenticated Media Proxy (#135) ----------
+const MEDIA_COOKIE_NAME = 'cb_media';
+const MEDIA_COOKIE_TTL_SEC = 86400; // 24h
+let _mediaCookieSecretCache = null;
+const _mediaAuthCache = new Map(); // cacheKey -> { ok, exp }
+
+async function getMediaCookieSecret() {
+  if (_mediaCookieSecretCache) return _mediaCookieSecretCache;
+  const ref = db.collection('_serverSecrets').doc('mediaCookie');
+  const snap = await ref.get();
+  if (snap.exists && typeof (snap.data() || {}).secret === 'string' && snap.data().secret.length >= 32) {
+    _mediaCookieSecretCache = snap.data().secret;
+    return _mediaCookieSecretCache;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    await ref.create({ secret: generated, createdAt: FieldValue.serverTimestamp() });
+    _mediaCookieSecretCache = generated;
+  } catch (_) {
+    const retry = await ref.get();
+    _mediaCookieSecretCache = (retry.exists && (retry.data() || {}).secret) || generated;
+  }
+  return _mediaCookieSecretCache;
+}
+
+function isHttpsReq(req) {
+  return req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = String(req.headers.cookie || '');
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+async function setMediaCookie(req, res, email, role) {
+  try {
+    const secret = await getMediaCookieSecret();
+    const payloadObj = { e: String(email || '').toLowerCase(), r: String(role || ''), exp: Math.floor(Date.now() / 1000) + MEDIA_COOKIE_TTL_SEC };
+    const payload = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+    const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    const parts = [
+      `${MEDIA_COOKIE_NAME}=${encodeURIComponent(`${payload}.${sig}`)}`,
+      'Path=/api/media',
+      `Max-Age=${MEDIA_COOKIE_TTL_SEC}`,
+      'HttpOnly',
+      'SameSite=Lax',
+    ];
+    if (isHttpsReq(req)) parts.push('Secure');
+    res.setHeader('Set-Cookie', parts.join('; '));
+  } catch (_) { /* best-effort */ }
+}
+
+function clearMediaCookie(req, res) {
+  const parts = [`${MEDIA_COOKIE_NAME}=`, 'Path=/api/media', 'Max-Age=0', 'HttpOnly', 'SameSite=Lax'];
+  if (isHttpsReq(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+async function verifyMediaCookie(req) {
+  const raw = parseCookies(req)[MEDIA_COOKIE_NAME];
+  if (!raw) return null;
+  const dot = raw.indexOf('.');
+  if (dot < 1) return null;
+  const payload = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  if (!payload || !sig) return null;
+  const secret = await getMediaCookieSecret();
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  let parsed;
+  try { parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch (_) { return null; }
+  if (!parsed || typeof parsed.e !== 'string' || typeof parsed.exp !== 'number') return null;
+  if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
+  return { email: parsed.e.toLowerCase(), role: String(parsed.r || '') };
+}
+
+async function isFamilyAuthorizedCached(email) {
+  if (email === ADMIN_EMAIL) return true;
+  const key = `fam:${email}`;
+  const now = Date.now();
+  const cached = _mediaAuthCache.get(key);
+  if (cached && cached.exp > now) return cached.ok;
+  const cfg = await getConfig();
+  const ok = cfg.invitedEmails.includes(email);
+  if (_mediaAuthCache.size > 500) _mediaAuthCache.clear();
+  _mediaAuthCache.set(key, { ok, exp: now + 60000 });
+  return ok;
+}
+
+async function isEventGuestAllowedForRecette(email, recetteId) {
+  const key = `eg:${email}:${recetteId}`;
+  const now = Date.now();
+  const cached = _mediaAuthCache.get(key);
+  if (cached && cached.exp > now) return cached.ok;
+  let ok = false;
+  const evSnap = await db.collection('events').where('invitedEmails', 'array-contains', email).get();
+  if (!evSnap.empty) {
+    const evIds = evSnap.docs.map((d) => d.id);
+    const blockSnaps = await Promise.all(evIds.map((evId) => db.collection('eventRecipeBlocks').where('eventId', '==', evId).get()));
+    for (const bs of blockSnaps) {
+      if (bs.docs.some((d) => (d.data() || {}).recetteId === recetteId)) {
+        ok = true;
+        break;
+      }
+    }
+  }
+  if (_mediaAuthCache.size > 500) _mediaAuthCache.clear();
+  _mediaAuthCache.set(key, { ok, exp: now + 60000 });
+  return ok;
+}
+
+async function authorizeMediaRequest(req, recetteId) {
+  const auth = String(req.headers.authorization || '');
+  if (auth.startsWith('Bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token.startsWith('cb_') && agentMod && typeof agentMod.authenticateAgentRequest === 'function') {
+      await agentMod.authenticateAgentRequest(req);
+      return true;
+    }
+    if (token) {
+      let decoded;
+      try { decoded = await adminAuth.verifyIdToken(token); } catch (_) { return false; }
+      const email = String((decoded && decoded.email) || '').toLowerCase();
+      if (!email || !decoded.email_verified) return false;
+      if (await isFamilyAuthorizedCached(email)) return true;
+      return isEventGuestAllowedForRecette(email, recetteId);
+    }
+  }
+  const c = await verifyMediaCookie(req);
+  if (!c) return false;
+  if (c.role === 'admin' || c.role === 'family') {
+    if (await isFamilyAuthorizedCached(c.email)) return true;
+  }
+  if (c.role === 'event_guest') {
+    return isEventGuestAllowedForRecette(c.email, recetteId);
+  }
+  return false;
+}
+
 // ---------- Role / Bootstrap Endpoint ----------
 app.get('/api/me', requireVerifiedUser, async (req, res) => {
   try {
     const cfg = await getConfig();
     if (req.callerEmail === ADMIN_EMAIL) {
+      await setMediaCookie(req, res, req.callerEmail, 'admin');
       return res.json({
         role: 'admin',
         email: req.callerEmail,
@@ -749,6 +939,7 @@ app.get('/api/me', requireVerifiedUser, async (req, res) => {
       });
     }
     if (cfg.invitedEmails.includes(req.callerEmail)) {
+      await setMediaCookie(req, res, req.callerEmail, 'family');
       return res.json({
         role: 'family',
         email: req.callerEmail,
@@ -759,6 +950,7 @@ app.get('/api/me', requireVerifiedUser, async (req, res) => {
     }
     const evSnap = await db.collection('events').where('invitedEmails', 'array-contains', req.callerEmail).limit(1).get();
     if (!evSnap.empty) {
+      await setMediaCookie(req, res, req.callerEmail, 'event_guest');
       const names = (evSnap.docs[0].data() || {}).invitedNames;
       return res.json({
         role: 'event_guest',
@@ -768,7 +960,105 @@ app.get('/api/me', requireVerifiedUser, async (req, res) => {
         eventCats: cfg.eventCats,
       });
     }
+    clearMediaCookie(req, res);
     return res.json({ role: 'denied', email: req.callerEmail });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.post('/api/media/logout', (req, res) => {
+  clearMediaCookie(req, res);
+  return res.json({ ok: true });
+});
+
+app.get('/api/media/recettes/:recetteId/:photoId/:variant', async (req, res) => {
+  try {
+    const recetteId = cleanStr(req.params.recetteId, 128);
+    const photoId = cleanStr(req.params.photoId, 40);
+    const variant = req.params.variant === 'thumb' ? 'thumb' : (req.params.variant === 'full' ? 'full' : '');
+    if (!recetteId || recetteId.includes('/') || !isValidPhotoId(photoId) || !variant) {
+      return res.status(400).json({ error: 'Paramètres média invalides.' });
+    }
+    let allowed = false;
+    try {
+      allowed = await authorizeMediaRequest(req, recetteId);
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) return res.status(err.status).json({ error: err.message });
+      return res.status(401).json({ error: 'Authentification requise.' });
+    }
+    if (!allowed) return res.status(401).json({ error: 'Accès média non autorisé.' });
+
+    const etag = `"${photoId}-${variant}"`;
+    if (req.headers['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
+    const stream = await mediaService.getRecipePhotoStream(recetteId, photoId, variant);
+    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('ETag', etag);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(404).end();
+      else res.end();
+    });
+    return stream.pipe(res);
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+// ---------- Family Recipe Photo CRUD Endpoints (#135) ----------
+app.post(
+  '/api/recettes/:id/photos',
+  requireFamilyUser,
+  express.raw({ type: 'image/*', limit: '12mb' }),
+  express.json({ limit: '16mb' }),
+  async (req, res) => {
+    try {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      let input;
+      if (ct.startsWith('multipart/form-data')) {
+        input = { buffer: await parseMultipartPhoto(req) };
+      } else if (ct.startsWith('image/') && Buffer.isBuffer(req.body)) {
+        input = { buffer: req.body };
+      } else {
+        const b = req.body && typeof req.body === 'object' ? req.body : {};
+        if (b.imageBase64 || b.dataBase64 || b.base64) {
+          input = { base64: b.imageBase64 || b.dataBase64 || b.base64 };
+        } else if (b.url) {
+          input = { url: b.url };
+        } else {
+          input = {};
+        }
+      }
+      const out = await mediaService.addRecettePhoto(req.params.id, input);
+      return res.status(201).json(out);
+    } catch (err) {
+      return handleApiError(res, err);
+    }
+  }
+);
+
+app.patch('/api/recettes/:id/photos/reorder', requireFamilyUser, async (req, res) => {
+  try {
+    return res.json(await mediaService.reorderRecettePhotos(req.params.id, req.body || {}));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.delete('/api/recettes/:id/photos/:photoId', requireFamilyUser, async (req, res) => {
+  try {
+    return res.json(await mediaService.deleteRecettePhoto(req.params.id, req.params.photoId));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.delete('/api/recettes/:id/photos', requireFamilyUser, async (req, res) => {
+  try {
+    return res.json(await mediaService.deleteAllRecettePhotos(req.params.id));
   } catch (err) {
     return handleApiError(res, err);
   }
@@ -2401,6 +2691,7 @@ const agentMod = createAgentModule({
   safeOrigin,
   handleApiError,
   requireVerifiedUser,
+  mediaService,
 });
 app.use('/api/account/agent-tokens', agentMod.accountTokensRouter);
 app.use('/api/agent', agentMod.agentRestRouter);
