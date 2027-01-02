@@ -455,6 +455,7 @@ function mapIng(docSnap) {
     rayon: d.rayon || 'Autre',
     mode: d.mode === 'ajusté' ? 'ajusté' : 'suivi',
     adj: Number(d.adj) || 0,
+    ordre: (typeof d.ordre === 'number' && Number.isFinite(d.ordre) && d.ordre >= 0 && d.ordre <= 100000) ? Math.round(d.ordre) : null,
     createdByUid: d.createdByUid || '',
   };
 }
@@ -1931,8 +1932,12 @@ function cookIngQty_(r, ing, pers) {
   return (Number(ing.base) || 0) * pers;
 }
 function ingsOf(recetteId) {
-  return DATA.recetteIngs.filter((i) => i.recetteId === recetteId)
-    .sort((a, b) => a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name));
+  return DATA.recetteIngs.filter((i) => i.recetteId === recetteId).sort((a, b) => {
+    const hasA = a.ordre != null, hasB = b.ordre != null;
+    if (hasA && hasB && a.ordre !== b.ordre) return a.ordre - b.ordre;
+    if (hasA !== hasB) return hasA ? -1 : 1;
+    return a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name);
+  });
 }
 function nextFuturePlacementForRecette_(recetteId) {
   const today = todayIso_();
@@ -3935,6 +3940,70 @@ function bindEditPrepDrag_() {
   });
 }
 
+function bindEditIngDrag_() {
+  const listEl = $('editIngList');
+  if (!listEl) return;
+  listEl.querySelectorAll('.edit-ing-handle').forEach((handle) => {
+    handle.addEventListener('pointerdown', (ev) => {
+      const d = recetteEditDraft; if (!d) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const srcIdx = Number(handle.dataset.dragIdx);
+      const arr = d.ings;
+      const srcItem = arr[srcIdx]; if (!srcItem) return;
+      const nodes = [...listEl.querySelectorAll('.edit-ing-row')];
+      if (nodes[srcIdx]) nodes[srcIdx].classList.add('dragging-src');
+      const tot = (Number(srcItem.base) || 0) * d.basePersons;
+      const unitStr = srcItem.unit ? ' ' + esc(srcItem.unit) : '';
+      const ghost = document.createElement('div');
+      ghost.className = 'prep-drag-ghost';
+      ghost.innerHTML = `${esc(srcItem.name || 'Ingrédient')} <span style="color:#5a6b5a;font-weight:600">(${fmtQty(tot)}${unitStr})</span>`;
+      ghost.style.left = Math.max(8, ev.clientX - 30) + 'px';
+      ghost.style.top = (ev.clientY - 22) + 'px';
+      document.body.appendChild(ghost);
+      let dropTarget = null;
+      const clearMarkers = () => nodes.forEach((n) => n.classList.remove('prep-drop-before', 'prep-drop-after'));
+      const onMove = (me) => {
+        ghost.style.left = Math.max(8, me.clientX - 30) + 'px';
+        ghost.style.top = (me.clientY - 22) + 'px';
+        if (me.clientY < 70) window.scrollBy(0, -10);
+        else if (me.clientY > window.innerHeight - 70) window.scrollBy(0, 10);
+        clearMarkers();
+        dropTarget = null;
+        for (let i = 0; i < nodes.length; i++) {
+          if (i === srcIdx) continue;
+          const rect = nodes[i].getBoundingClientRect();
+          if (me.clientY >= rect.top - 6 && me.clientY <= rect.bottom + 6) {
+            const before = me.clientY < rect.top + rect.height / 2;
+            nodes[i].classList.add(before ? 'prep-drop-before' : 'prep-drop-after');
+            dropTarget = { idx: i, before };
+            break;
+          }
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        ghost.remove();
+        clearMarkers();
+        nodes.forEach((n) => n.classList.remove('dragging-src'));
+        if (!dropTarget) return;
+        const [moved] = arr.splice(srcIdx, 1);
+        let insertAt = dropTarget.before ? dropTarget.idx : dropTarget.idx + 1;
+        if (dropTarget.idx > srcIdx) insertAt -= 1;
+        insertAt = Math.max(0, Math.min(arr.length, insertAt));
+        arr.splice(insertAt, 0, moved);
+        recetteEditDirty = true;
+        renderRecetteEditNow_();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  });
+}
+
 async function saveRecetteEdit() {
   const d = recetteEditDraft; if (!d) return;
   const titre = String(d.titre || '').trim().slice(0, 200);
@@ -3955,8 +4024,9 @@ async function saveRecetteEdit() {
   d.deletedIngIds.forEach((iid) => {
     batch.delete(doc(db, 'recetteIngredients', iid));
   });
-  d.ings.forEach((ing) => {
+  d.ings.forEach((ing, idx) => {
     const base = Math.max(0.0001, Math.min(100000, Math.round((Number(ing.base) || 0.0001) * 10000) / 10000));
+    const ordre = Math.max(0, Math.min(100000, idx));
     if (String(ing.id).startsWith('tmp-')) {
       const ref = doc(collection(db, 'recetteIngredients'));
       batch.set(ref, {
@@ -3968,6 +4038,7 @@ async function saveRecetteEdit() {
         rayon: validRayon(ing.rayon),
         mode: 'suivi',
         adj: 0,
+        ordre,
         createdByUid: currentUser.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -3978,6 +4049,7 @@ async function saveRecetteEdit() {
         base,
         unit: String(ing.unit || '').slice(0, 20),
         rayon: validRayon(ing.rayon),
+        ordre,
         updatedAt: serverTimestamp(),
       });
     }
@@ -4045,15 +4117,19 @@ function renderRecetteEdit_(box) {
             `<button type="button" class="chip${recetteEditRecalcMode === 'keep' ? ' on' : ''}" onclick="setEditRecalcMode('keep')">Garder saisies</button>` +
           `</div>` +
         `</div>` +
-        `<div class="edit-ing-list">` +
+        (d.ings.length > 1 ? `<div class="prep-ed-hint">Glisse le liseré gauche <strong>⋮⋮</strong> pour réordonner.</div>` : '') +
+        `<div class="edit-ing-list" id="editIngList">` +
           (d.ings.length
-            ? d.ings.map((ing) => {
+            ? d.ings.map((ing, idx) => {
                 const tot = (Number(ing.base) || 0) * d.basePersons;
                 const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
-                return `<div class="edit-ing-row" onclick="openIngEdit('${jsStr(ing.id)}')">` +
-                  `<div class="edit-ing-main"><div class="edit-ing-name">${esc(ing.name)}</div><div class="edit-ing-sub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
-                  `<div class="edit-ing-tot"><div class="edit-ing-qty">${fmtQty(tot)}${unitStr}</div><div class="edit-ing-for">pour ${d.basePersons}</div></div>` +
-                  `<button type="button" class="prep-ed-mini del" title="Supprimer" aria-label="Supprimer" onclick="event.stopPropagation();deleteDraftIng('${jsStr(ing.id)}')">🗑</button>` +
+                return `<div class="edit-ing-row" data-ing-idx="${idx}">` +
+                  `<div class="edit-ing-handle" data-drag-idx="${idx}" title="Glisser pour déplacer" onclick="event.stopPropagation()">⋮⋮</div>` +
+                  `<div class="edit-ing-content" onclick="openIngEdit('${jsStr(ing.id)}')">` +
+                    `<div class="edit-ing-main"><div class="edit-ing-name">${esc(ing.name)}</div><div class="edit-ing-sub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
+                    `<div class="edit-ing-tot"><div class="edit-ing-qty">${fmtQty(tot)}${unitStr}</div><div class="edit-ing-for">pour ${d.basePersons}</div></div>` +
+                    `<button type="button" class="prep-ed-mini del" title="Supprimer" aria-label="Supprimer" onclick="event.stopPropagation();deleteDraftIng('${jsStr(ing.id)}')">🗑</button>` +
+                  `</div>` +
                 `</div>`;
               }).join('')
             : `<div class="count" style="text-align:center;padding:18px 8px">Aucun ingrédient — touche le bouton ＋ en bas.</div>`) +
@@ -4120,7 +4196,8 @@ function renderRecetteEdit_(box) {
 
   box.innerHTML = headHtml + metaHtml + tabsHtml + bodyHtml + fabHtml;
   box.style.display = '';
-  if (recetteEditTab === 'prep') bindEditPrepDrag_();
+  if (recetteEditTab === 'ings') bindEditIngDrag_();
+  else if (recetteEditTab === 'prep') bindEditPrepDrag_();
 }
 
 function renderRecetteDetail() {

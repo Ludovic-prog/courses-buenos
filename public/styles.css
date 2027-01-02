@@ -829,8 +829,15 @@ body.drag-on [data-droptarget].drop-hover{outline:2px solid #28511f;outline-offs
 .edit-recalc-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid #edf3ed;font-size:12px;color:#5a6b5a}
 .edit-recalc-row .chip{padding:4px 10px;font-size:12px;font-weight:700}
 
-.edit-ing-list{margin-top:10px;display:flex;flex-direction:column;gap:7px}
-.edit-ing-row{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #dfe8df;border-radius:12px;padding:10px 11px;cursor:pointer}
+.edit-ing-list{margin-top:8px;display:flex;flex-direction:column;gap:7px}
+.edit-ing-row{position:relative;display:flex;align-items:stretch;background:#fff;border:1px solid #dfe8df;border-radius:12px;overflow:hidden;padding:0}
+.edit-ing-row.dragging-src{opacity:.32}
+.edit-ing-row.prep-drop-before::before,.edit-ing-row.prep-drop-after::after{content:'';position:absolute;left:0;right:0;height:3px;background:#28511f;z-index:8;border-radius:999px}
+.edit-ing-row.prep-drop-before::before{top:-2px}
+.edit-ing-row.prep-drop-after::after{bottom:-2px}
+.edit-ing-handle{flex:none;width:28px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;letter-spacing:-1px;touch-action:none;-webkit-user-select:none;user-select:none;cursor:grab;background:#cfe0cf;color:#28511f}
+.edit-ing-handle:active{cursor:grabbing}
+.edit-ing-content{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:10px 11px;cursor:pointer}
 .edit-ing-main{flex:1;min-width:0}
 .edit-ing-name{font-size:14.5px;font-weight:700;color:#1c2b1c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .edit-ing-sub{font-size:12px;color:#5a6b5a;margin-top:2px}
