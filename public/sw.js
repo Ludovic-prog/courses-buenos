@@ -1,4 +1,4 @@
-const CACHE_NAME = 'courses-buenos-shell-v8';
+const CACHE_NAME = 'courses-buenos-shell-v9';
 const MEDIA_CACHE = 'courses-buenos-media-v1';
 const MEDIA_CACHE_MAX_ENTRIES = 250;
 const APP_SHELL = [

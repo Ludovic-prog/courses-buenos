@@ -361,13 +361,20 @@ function createGcsAdapter({ adminApp, bucketName }) {
   };
 }
 
-function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, adapter }) {
+function createMediaService({ adminApp, db, bucketName, dbId, adapter }) {
   const storage = adapter || createGcsAdapter({ adminApp, bucketName });
-  const prefix = String(keyPrefix || '').replace(/^\/+|\/+$/g, '');
+  const dbPrefix = String(dbId || '').replace(/^\/+|\/+$/g, '');
 
-  function objectKey(recetteId, photoId, variant) {
+  function assertHouseholdId(rawHouseholdId) {
+    const hid = String(rawHouseholdId || '').trim();
+    if (!isValidDocId(hid)) throw httpError(400, 'Identifiant de foyer invalide.');
+    return hid;
+  }
+
+  function objectKey(householdId, recetteId, photoId, variant) {
+    const hid = assertHouseholdId(householdId);
     const v = variant === 'thumb' ? 'thumb' : 'main';
-    return `${prefix}/recettes/${recetteId}/${photoId}_${v}.webp`;
+    return `${dbPrefix}/${hid}/recettes/${recetteId}/${photoId}_${v}.webp`;
   }
 
   async function resolveInputBuffer(input) {
@@ -378,7 +385,8 @@ function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, 
     throw httpError(400, 'Fournissez un fichier (multipart), une image base64 ou une URL https://.');
   }
 
-  async function addRecettePhoto(rawRecetteId, input) {
+  async function addRecettePhoto(rawHouseholdId, rawRecetteId, input) {
+    const householdId = assertHouseholdId(rawHouseholdId);
     const recetteId = String(rawRecetteId || '').trim();
     if (!isValidDocId(recetteId)) throw httpError(400, 'Identifiant de recette invalide.');
     const ref = db.collection('recettes').doc(recetteId);
@@ -394,8 +402,8 @@ function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, 
     const rawBuf = await resolveInputBuffer(input);
     const processed = await processRecipePhotoBuffer(rawBuf);
     const photoId = 'p_' + crypto.randomBytes(9).toString('hex');
-    const mainKey = objectKey(recetteId, photoId, 'main');
-    const thumbKey = objectKey(recetteId, photoId, 'thumb');
+    const mainKey = objectKey(householdId, recetteId, photoId, 'main');
+    const thumbKey = objectKey(householdId, recetteId, photoId, 'thumb');
 
     await Promise.all([
       storage.putObject(mainKey, processed.mainBuffer, 'image/webp'),
@@ -442,7 +450,8 @@ function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, 
     return { photo, photos: decorated };
   }
 
-  async function reorderRecettePhotos(rawRecetteId, payload) {
+  async function reorderRecettePhotos(rawHouseholdId, rawRecetteId, payload) {
+    const householdId = assertHouseholdId(rawHouseholdId);
     const recetteId = String(rawRecetteId || '').trim();
     if (!isValidDocId(recetteId)) throw httpError(400, 'Identifiant de recette invalide.');
     const body = payload && typeof payload === 'object' ? payload : {};
@@ -487,7 +496,8 @@ function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, 
     return { photos: decoratePhotos(recetteId, nextPhotos) };
   }
 
-  async function deleteRecettePhoto(rawRecetteId, rawPhotoId) {
+  async function deleteRecettePhoto(rawHouseholdId, rawRecetteId, rawPhotoId) {
+    const householdId = assertHouseholdId(rawHouseholdId);
     const recetteId = String(rawRecetteId || '').trim();
     const photoId = String(rawPhotoId || '').trim();
     if (!isValidDocId(recetteId) || !isValidPhotoId(photoId)) {
@@ -513,14 +523,15 @@ function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, 
     });
 
     await Promise.all([
-      storage.deleteObject(objectKey(recetteId, photoId, 'main')),
-      storage.deleteObject(objectKey(recetteId, photoId, 'thumb')),
+      storage.deleteObject(objectKey(householdId, recetteId, photoId, 'main')),
+      storage.deleteObject(objectKey(householdId, recetteId, photoId, 'thumb')),
     ]);
 
     return { deleted: true, photos: decoratePhotos(recetteId, nextPhotos) };
   }
 
-  async function deleteAllRecettePhotos(rawRecetteId, knownPhotos) {
+  async function deleteAllRecettePhotos(rawHouseholdId, rawRecetteId, knownPhotos) {
+    const householdId = assertHouseholdId(rawHouseholdId);
     const recetteId = String(rawRecetteId || '').trim();
     if (!isValidDocId(recetteId)) throw httpError(400, 'Identifiant de recette invalide.');
     let photos = Array.isArray(knownPhotos) ? sanitizePhotoList(knownPhotos) : null;
@@ -540,8 +551,8 @@ function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, 
 
     if (photos.length) {
       await Promise.all(photos.flatMap((p) => [
-        storage.deleteObject(objectKey(recetteId, p.id, 'main')),
-        storage.deleteObject(objectKey(recetteId, p.id, 'thumb')),
+        storage.deleteObject(objectKey(householdId, recetteId, p.id, 'main')),
+        storage.deleteObject(objectKey(householdId, recetteId, p.id, 'thumb')),
       ]));
     }
     if (docExists && photos.length) {
@@ -553,14 +564,15 @@ function createMediaService({ adminApp, db, bucketName, keyPrefix, householdId, 
     return { deletedCount: photos.length };
   }
 
-  async function getRecipePhotoStream(rawRecetteId, rawPhotoId, variant) {
+  async function getRecipePhotoStream(rawHouseholdId, rawRecetteId, rawPhotoId, variant) {
+    const householdId = assertHouseholdId(rawHouseholdId);
     const recetteId = String(rawRecetteId || '').trim();
     const photoId = String(rawPhotoId || '').trim();
     const normVariant = variant === 'thumb' ? 'thumb' : (variant === 'full' ? 'main' : null);
     if (!isValidDocId(recetteId) || !isValidPhotoId(photoId) || !normVariant) {
       throw httpError(400, 'Paramètres média invalides.');
     }
-    const key = objectKey(recetteId, photoId, normVariant);
+    const key = objectKey(householdId, recetteId, photoId, normVariant);
     const exists = await storage.exists(key);
     if (!exists) throw httpError(404, 'Photo introuvable.');
     return storage.createReadStream(key);

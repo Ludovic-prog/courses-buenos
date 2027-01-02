@@ -1,6 +1,6 @@
 {
-  "name": "Lia fait les courses",
-  "short_name": "Lia fait les courses",
+  "name": "Lia fait tes repas",
+  "short_name": "Lia fait tes repas",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

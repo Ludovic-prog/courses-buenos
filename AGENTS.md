@@ -1,4 +1,4 @@
-# Instructions projet — Lia fait les courses (Courses — Famille Bueno)
+# Instructions projet — Lia fait tes repas (ex « Lia fait les courses » / « Courses — Famille Bueno »)
 
 Avant toute analyse ou modification dans ce dépôt, **lis d’abord [`SUIVI.md`](./SUIVI.md)** : il contient l’architecture, les URLs actives, la configuration Google Cloud / Firebase, les contraintes connues et l’historique des évolutions.
 

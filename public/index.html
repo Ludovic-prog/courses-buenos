@@ -3,25 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lia fait les courses</title>
+<title>Lia fait tes repas</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/assets/icon-512.png">
 <meta name="theme-color" content="#28511f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Lia fait les courses">
+<meta name="apple-mobile-web-app-title" content="Lia fait tes repas">
 <link rel="apple-touch-icon" href="/assets/icon-512.png">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <div id="authGate" class="auth-gate">
-  <img src="/assets/logo.png" alt="Lia fait les courses">
-  <h1>Lia fait les courses</h1>
+  <img src="/assets/logo.png" alt="Lia fait tes repas">
+  <h1>Lia fait tes repas</h1>
   <p id="authSubtitle">Connecte-toi avec ton compte Google pour accéder aux courses partagées, aux recettes, au semainier et aux événements de ton foyer.</p>
   <button id="googleSignInBtn" class="gbtn" type="button" onclick="handleGoogleSignIn()">Se connecter avec Google</button>
   <button id="authSwitchBtn" class="gbtn gbtn-sec" type="button" style="display:none" onclick="signOutFamily()">Changer de compte</button>
   <div id="authError" class="auth-err" style="display:none" role="alert"></div>
   <a id="authOpenLink" class="auth-link" style="display:none" href="/" target="_blank" rel="noopener noreferrer">Ouvrir dans le navigateur pour se connecter</a>
+</div>
+<div id="onboardingGate" class="auth-gate" style="display:none">
+  <img src="/assets/logo.png" alt="Lia fait tes repas">
+  <h1>Bienvenue sur Lia fait tes repas</h1>
+  <p id="onboardingSub">Crée ton foyer ou rejoins un foyer existant avec un code d’invitation pour commencer.</p>
+  <div id="trousseauCandidatesBox" class="onboard-card" style="display:none"></div>
+  <div class="onboard-tabs seg" role="tablist">
+    <button type="button" id="onboardTabCreate" class="on" role="tab" aria-selected="true" onclick="setOnboardingTab('create')">Créer un foyer</button>
+    <button type="button" id="onboardTabJoin" role="tab" aria-selected="false" onclick="setOnboardingTab('join')">Rejoindre</button>
+  </div>
+  <div id="onboardCreatePane" class="onboard-card">
+    <label>Nom du foyer *
+      <input id="onboardHouseholdName" placeholder="Ex. Maison, Coloc, Famille…" maxlength="100" onkeydown="if(event.key==='Enter')createHouseholdFromOnboarding()">
+    </label>
+    <button type="button" class="gbtn" onclick="createHouseholdFromOnboarding()">Créer mon foyer</button>
+  </div>
+  <div id="onboardJoinPane" class="onboard-card" style="display:none">
+    <label>Code d’invitation *
+      <input id="onboardJoinCode" placeholder="Ex. LIA-AB12CD" maxlength="20" autocapitalize="characters" onkeydown="if(event.key==='Enter')joinHouseholdFromOnboarding()">
+    </label>
+    <label>Ton prénom (optionnel)
+      <input id="onboardJoinName" placeholder="Ex. Alex" maxlength="80" onkeydown="if(event.key==='Enter')joinHouseholdFromOnboarding()">
+    </label>
+    <button type="button" class="gbtn" onclick="joinHouseholdFromOnboarding()">Rejoindre ce foyer</button>
+  </div>
+  <div id="onboardingMsg" class="member-msg" role="status" aria-live="polite"></div>
+  <button type="button" class="gbtn gbtn-sec" onclick="signOutFamily()">Changer de compte</button>
 </div>
 <div id="appShell" style="display:none">
 <div class="sticky">
@@ -29,13 +56,15 @@
 <div id="syncToast"></div>
 <div id="offlineBanner" class="offline-banner" role="status" aria-live="polite" style="display:none">📡 Hors-ligne — les modifications seront synchronisées au retour du réseau</div>
 <div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
+<div id="readerBanner" class="reader-banner" style="display:none">👁 Mode lecteur — consultation uniquement sur ce foyer</div>
 <div id="eventGuestBanner" class="guest-banner" style="display:none"><span class="guest-banner-text">Accès invité — tu vois uniquement les événements partagés avec ton compte.</span><button type="button" class="guest-account-btn" onclick="openAccount()">👤 Moi</button></div>
 <div class="tabs">
   <div class="sidebar-only sidebar-brand">
     <span class="sidebar-logo" aria-hidden="true">🛒</span>
     <div class="sidebar-brand-txt">
-      <div class="sidebar-title">Lia fait les courses</div>
-      <div class="sidebar-sub">Suite Lia fait pour toi</div>
+      <div class="sidebar-title">Lia fait tes repas</div>
+      <div class="sidebar-sub" id="sidebarHouseholdName">Suite Lia fait pour toi</div>
+      <select id="sidebarHouseholdSelect" class="sidebar-hh-select" style="display:none" aria-label="Changer de foyer" onchange="switchHousehold(this.value)"></select>
     </div>
   </div>
   <button id="tabCourses" class="on" onclick="show('courses')"><span class="ic">🛒</span>Courses</button>
@@ -140,18 +169,29 @@
       <button type="button" class="account-signout-btn" onclick="signOutFamily()">⎋ Déconnexion</button>
     </div>
 
+    <div id="accountHouseholdsSection" class="account-panel" style="display:none">
+      <div class="flabel" style="padding-left:0">🏠 Mes foyers</div>
+      <div id="accountHouseholdsList" class="member-list"></div>
+      <div class="token-actions" style="margin-top:8px">
+        <button type="button" onclick="openHouseholdAction('create')">＋ Créer un foyer</button>
+        <button type="button" class="grey" onclick="openHouseholdAction('join')">🔑 Rejoindre un foyer</button>
+      </div>
+      <div id="accountChildProfiles" class="child-profiles-row" style="display:none"></div>
+    </div>
+
     <div id="accountAdminSection" class="account-panel" style="display:none">
       <div class="flabel" style="padding-left:0">⚙️ Administration</div>
-      <div class="adminnote" style="margin-bottom:8px">Rayons partagés, catégories d’événements et personnes autorisées.</div>
+      <div class="adminnote" style="margin-bottom:8px">Rayons partagés, magasins / paniers, catégories d’événements, rôles et invitations.</div>
       <button type="button" class="account-admin-btn" onclick="openAdminFromAccount()">⚙️ Ouvrir l’administration</button>
     </div>
 
     <div class="account-grid">
-      <div class="account-panel">
+      <div class="account-panel" id="accountTokensPanel">
         <div class="flabel" style="padding-left:0">🤖 Mes jetons Agents IA (API &amp; MCP)</div>
-        <div class="adminnote" style="margin-bottom:8px">Crée un jeton personnel pour ton assistant IA (ex. Gemini, ChatGPT, Claude, Lia…). Le jeton s’affiche une seule fois et tu peux le révoquer à tout moment.</div>
+        <div class="adminnote" style="margin-bottom:8px">Crée un jeton personnel lié au foyer actif pour ton assistant IA (ex. Gemini, ChatGPT, Claude, Lia…). Le jeton s’affiche une seule fois et tu peux le révoquer à tout moment.</div>
+        <div id="accountTokensReadOnly" class="adminnote" style="display:none;color:#8a5200">👁 Ton rôle Lecteur ne permet pas de créer de jeton Agent IA sur ce foyer.</div>
         <div id="accountTokensList" class="member-list"></div>
-        <div class="member-form">
+        <div class="member-form" id="accountTokensForm">
           <input id="accountAgentLabel" placeholder="Nom de l’assistant, ex. Gemini, Lia, Mon assistant" maxlength="80" oninput="updateAccountPrompt()" onkeydown="if(event.key==='Enter')createAccountToken()">
           <select id="accountAgentScope" onchange="updateAccountPrompt()"></select>
           <button type="button" class="agent-create-btn" onclick="createAccountToken()">Générer un jeton</button>
@@ -529,18 +569,63 @@
   <div class="adminadd"><input id="adminNewEventCat" placeholder="Nouvelle catégorie, ex. Apéro" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('eventCat')"><button onclick="addAdminItem('eventCat')">Ajouter</button></div>
   <div class="admindirty" id="adminDirty"></div><div class="adminwarn" id="adminWarn"></div><div class="adminfoot"><button class="grey" onclick="cancelAdmin()">Annuler</button><button id="adminSave" onclick="saveAdmin()" disabled>Enregistrer</button></div>
   <div id="adminMembersSection" class="member-section" style="display:none">
-    <div class="flabel" style="padding-left:0">Personnes autorisées (accès complet)</div>
-    <div class="adminnote" style="margin-bottom:8px">Seules ces adresses Google peuvent voir et modifier l’ensemble des courses, recettes et événements.</div>
+    <div class="flabel" style="padding-left:0">Nom du foyer</div>
+    <div class="adminadd" style="margin-bottom:12px">
+      <input id="adminHouseholdName" placeholder="Nom du foyer" maxlength="100" onkeydown="if(event.key==='Enter')renameCurrentHousehold()">
+      <button type="button" onclick="renameCurrentHousehold()">Renommer</button>
+    </div>
+    <div class="flabel" style="padding-left:0">Membres du foyer et rôles</div>
+    <div class="adminnote" style="margin-bottom:8px">Propriétaire et Admin foyer gèrent les membres et invitations. Membre modifie les données. Lecteur consulte uniquement.</div>
     <div id="adminMembersList" class="member-list"></div>
     <div class="member-form">
       <input id="adminNewMemberEmail" type="email" placeholder="Email Google, ex. prenom@gmail.com" maxlength="320" onkeydown="if(event.key==='Enter')addFamilyMember()">
       <div class="member-form-row">
         <input id="adminNewMemberName" placeholder="Prénom (optionnel)" maxlength="80" onkeydown="if(event.key==='Enter')addFamilyMember()">
+        <select id="adminNewMemberRole" aria-label="Rôle du membre">
+          <option value="member" selected>Membre</option>
+          <option value="admin">Admin foyer</option>
+          <option value="reader">Lecteur</option>
+        </select>
         <button type="button" onclick="addFamilyMember()">Ajouter</button>
       </div>
     </div>
     <div id="adminMembersMsg" class="member-msg"></div>
+
+    <div class="flabel" style="padding-left:0;margin-top:14px">🔑 Codes d’invitation au foyer</div>
+    <div class="adminnote" style="margin-bottom:8px">Génère un code temporaire (7 jours) à partager pour rejoindre ce foyer.</div>
+    <div id="adminInvitesList" class="member-list"></div>
+    <div class="member-form-row">
+      <select id="adminInviteRole" aria-label="Rôle attribué par le code">
+        <option value="member" selected>Membre</option>
+        <option value="reader">Lecteur</option>
+        <option value="admin">Admin foyer</option>
+      </select>
+      <button type="button" onclick="createHouseholdInvite()">Générer un code</button>
+    </div>
+    <div id="adminInviteReveal" class="token-reveal" style="display:none">
+      <div class="token-reveal-title">Code généré — affiché une seule fois</div>
+      <input id="adminInviteCodeValue" readonly>
+      <div class="token-actions">
+        <button type="button" onclick="copyHouseholdInviteCode()">Copier le code</button>
+        <button type="button" class="grey" onclick="copyHouseholdInviteLink()">Copier le lien</button>
+      </div>
+    </div>
+    <div id="adminInvitesMsg" class="member-msg"></div>
   </div>
+</div></div>
+<div class="overlay center" id="householdActionOverlay" onclick="if(event.target===this)closeHouseholdAction()"><div class="sheet">
+  <h2 id="hhActionTitle">🏠 Nouveau foyer</h2>
+  <div id="hhActionCreatePane">
+    <label style="font-size:13px;color:#5a6b5a">Nom du foyer *<input id="hhCreateName" placeholder="Ex. Maison, Coloc, Vacances…" maxlength="100" style="margin-top:4px" onkeydown="if(event.key==='Enter')submitCreateHousehold()"></label>
+    <button type="button" onclick="submitCreateHousehold()">Créer le foyer</button>
+  </div>
+  <div id="hhActionJoinPane" style="display:none">
+    <label style="font-size:13px;color:#5a6b5a">Code d’invitation *<input id="hhJoinCode" placeholder="Ex. LIA-AB12CD" maxlength="20" autocapitalize="characters" style="margin-top:4px" onkeydown="if(event.key==='Enter')submitJoinHousehold()"></label>
+    <label style="font-size:13px;color:#5a6b5a;display:block;margin-top:8px">Ton prénom (optionnel)<input id="hhJoinName" placeholder="Ex. Alex" maxlength="80" style="margin-top:4px" onkeydown="if(event.key==='Enter')submitJoinHousehold()"></label>
+    <button type="button" onclick="submitJoinHousehold()">Rejoindre le foyer</button>
+  </div>
+  <div id="hhActionMsg" class="member-msg"></div>
+  <button type="button" class="grey" onclick="closeHouseholdAction()">Annuler</button>
 </div></div>
 <div class="overlay" id="eventAccessOverlay" onclick="if(event.target===this)closeEventAccess()"><div class="sheet">
   <h2>👥 Personnes autorisées</h2>

@@ -17,16 +17,20 @@ const adminApp = getApps().length
 const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 const adminAuth = getAuth(adminApp);
 
-const HOUSEHOLD_ID = 'famille-bueno';
+const DEFAULT_HOUSEHOLD_ID = 'famille-bueno';
 const MEDIA_BUCKET = process.env.MEDIA_BUCKET || 'courses-buenos-media-reflected-processor-r3zd3';
 const mediaService = createMediaService({
   adminApp,
   db,
   bucketName: MEDIA_BUCKET,
-  keyPrefix: `${firebaseConfig.firestoreDatabaseId}/${HOUSEHOLD_ID}`,
-  householdId: HOUSEHOLD_ID,
+  dbId: firebaseConfig.firestoreDatabaseId,
 });
-const ADMIN_EMAIL = 'ludovicbueno@gmail.com';
+const BOOTSTRAP_ADMIN_EMAIL = String(process.env.BOOTSTRAP_ADMIN_EMAIL || 'ludovicbueno@gmail.com').trim().toLowerCase();
+const VALID_ROLES = ['owner', 'admin', 'member', 'reader'];
+const ASSIGNABLE_ROLES = ['admin', 'member', 'reader'];
+const MAX_OWNED_HOUSEHOLDS = 5;
+const MAX_INVITES_PER_HOUSEHOLD = 10;
+const INVITE_TTL_DAYS = 7;
 const DEFAULT_STORES = ['Supermarché', 'Marché', 'Bio'];
 const LEGACY_STORES = ['Panier Auchan', 'Panier Leclerc'];
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
@@ -58,7 +62,7 @@ async function commitInChunks(ops) {
   }
 }
 
-function normalizeEmailList(list, ensureAdmin) {
+function normalizeEmailList(list, ensureEmail) {
   const out = [];
   const seen = new Set();
   for (const raw of (Array.isArray(list) ? list : [])) {
@@ -67,14 +71,15 @@ function normalizeEmailList(list, ensureAdmin) {
     seen.add(em);
     out.push(em);
   }
-  if (ensureAdmin && !seen.has(ADMIN_EMAIL)) {
-    out.unshift(ADMIN_EMAIL);
+  const reqEm = typeof ensureEmail === 'string' ? ensureEmail.trim().toLowerCase() : (ensureEmail ? BOOTSTRAP_ADMIN_EMAIL : '');
+  if (reqEm && !seen.has(reqEm)) {
+    out.unshift(reqEm);
   }
   return out;
 }
 
 async function ensureSeeded() {
-  const householdRef = db.collection('households').doc(HOUSEHOLD_ID);
+  const householdRef = db.collection('households').doc(DEFAULT_HOUSEHOLD_ID);
   try {
     const snap = await householdRef.get();
     if (snap.exists) {
@@ -89,10 +94,15 @@ async function ensureSeeded() {
     const raw = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
     const now = FieldValue.serverTimestamp();
     const ops = [];
-    const invitedEmails = normalizeEmailList(raw.household.invitedEmails, true);
+    const ownerEmail = String((raw.household && raw.household.ownerEmail) || BOOTSTRAP_ADMIN_EMAIL).trim().toLowerCase();
+    const invitedEmails = normalizeEmailList(raw.household.invitedEmails, ownerEmail);
     const memberNames = raw.household.memberNames && typeof raw.household.memberNames === 'object' && !Array.isArray(raw.household.memberNames)
       ? { ...raw.household.memberNames }
       : {};
+    const memberRoles = {};
+    for (const em of invitedEmails) {
+      memberRoles[em] = em === ownerEmail ? 'owner' : 'member';
+    }
     const stores = Array.isArray(raw.household.stores)
       ? raw.household.stores.map((s) => cleanStr(s, 40)).filter((s) => s && s !== 'Vide' && s !== 'Tous' && s !== 'À répartir').slice(0, 12)
       : DEFAULT_STORES;
@@ -102,9 +112,11 @@ async function ensureSeeded() {
       data: {
         name: raw.household.name || 'Mon foyer',
         ownerId: raw.household.ownerId || '',
+        ownerEmail,
         memberIds: Array.isArray(raw.household.memberIds) ? raw.household.memberIds : [],
         invitedEmails,
         memberNames,
+        memberRoles,
         themes: Array.isArray(raw.household.themes) && raw.household.themes.length ? raw.household.themes : DEFAULT_THEMES,
         eventCats: Array.isArray(raw.household.eventCats) && raw.household.eventCats.length ? raw.household.eventCats : DEFAULT_EVENT_CATS,
         stores,
@@ -155,11 +167,23 @@ async function ensureSeeded() {
 async function ensureSchemaMigrated() {
   try {
     const now = FieldValue.serverTimestamp();
-    const householdRef = db.collection('households').doc(HOUSEHOLD_ID);
+    // Bootstrap platform admin document if missing
+    if (BOOTSTRAP_ADMIN_EMAIL && EMAIL_RE.test(BOOTSTRAP_ADMIN_EMAIL)) {
+      const adminRef = db.collection('admins').doc(BOOTSTRAP_ADMIN_EMAIL);
+      const adminSnap = await adminRef.get();
+      if (!adminSnap.exists) {
+        await adminRef.set({ role: 'superadmin', createdAt: now });
+      }
+    }
+
+    const householdRef = db.collection('households').doc(DEFAULT_HOUSEHOLD_ID);
     const hhSnap = await householdRef.get();
     if (hhSnap.exists) {
       const hh = hhSnap.data() || {};
-      const nextEmails = normalizeEmailList(hh.invitedEmails, true);
+      const ownerEmail = typeof hh.ownerEmail === 'string' && hh.ownerEmail.trim()
+        ? hh.ownerEmail.trim().toLowerCase()
+        : BOOTSTRAP_ADMIN_EMAIL;
+      const nextEmails = normalizeEmailList(hh.invitedEmails, ownerEmail);
       const rawEmails = Array.isArray(hh.invitedEmails) ? hh.invitedEmails : [];
       const emailsChanged = nextEmails.length !== rawEmails.length || nextEmails.some((e, i) => e !== rawEmails[i]);
 
@@ -172,12 +196,20 @@ async function ensureSchemaMigrated() {
         namesChanged = true;
       }
 
-      if (emailsChanged || namesChanged) {
-        await householdRef.update({
-          invitedEmails: nextEmails,
-          memberNames: nextNames,
-          updatedAt: now,
-        });
+      const upd = {};
+      if (emailsChanged) upd.invitedEmails = nextEmails;
+      if (namesChanged) upd.memberNames = nextNames;
+      if (!hh.ownerEmail) upd.ownerEmail = ownerEmail;
+      if (!hh.memberRoles || typeof hh.memberRoles !== 'object' || Array.isArray(hh.memberRoles)) {
+        const roles = {};
+        for (const em of nextEmails) {
+          roles[em] = em === ownerEmail ? 'owner' : 'member';
+        }
+        upd.memberRoles = roles;
+      }
+      if (Object.keys(upd).length) {
+        upd.updatedAt = now;
+        await householdRef.update(upd);
       }
     }
 
@@ -362,27 +394,188 @@ function displayNameFrom(email, mapObj, decodedUser) {
   return 'Invité';
 }
 
-async function getConfig() {
-  const snap = await db.collection('households').doc(HOUSEHOLD_ID).get();
+function isValidSingleSegmentId(id) {
+  const s = String(id || '').trim();
+  return s.length >= 1 && s.length <= 128 && !s.includes('/') && s !== '.' && s !== '..';
+}
+
+function resolveMemberRole(hhData, emailLower) {
+  const em = String(emailLower || '').trim().toLowerCase();
+  if (!em || !hhData) return null;
+  const invited = Array.isArray(hhData.invitedEmails)
+    ? hhData.invitedEmails.map((e) => String(e || '').trim().toLowerCase())
+    : [];
+  const ownerEmail = String(hhData.ownerEmail || '').trim().toLowerCase();
+  if (!invited.includes(em) && em !== ownerEmail) return null;
+  if (ownerEmail && em === ownerEmail) return 'owner';
+  const roles = hhData.memberRoles && typeof hhData.memberRoles === 'object' && !Array.isArray(hhData.memberRoles)
+    ? hhData.memberRoles
+    : {};
+  const r = String(roles[em] || '').trim().toLowerCase();
+  if (VALID_ROLES.includes(r)) return r;
+  return 'member';
+}
+
+const _platformAdminCache = new Map();
+async function isPlatformAdmin(emailLower) {
+  const em = String(emailLower || '').trim().toLowerCase();
+  if (!em) return false;
+  const now = Date.now();
+  const cached = _platformAdminCache.get(em);
+  if (cached && cached.exp > now) return cached.ok;
+  let ok = false;
+  try {
+    const snap = await db.collection('admins').doc(em).get();
+    ok = snap.exists;
+  } catch (_) {
+    ok = false;
+  }
+  if (_platformAdminCache.size > 500) _platformAdminCache.clear();
+  _platformAdminCache.set(em, { ok, exp: now + 60000 });
+  return ok;
+}
+
+function normalizeHouseholdDoc(id, d) {
+  const data = d || {};
+  const ownerEmail = String(data.ownerEmail || '').trim().toLowerCase();
+  const invitedEmails = normalizeEmailList(data.invitedEmails, ownerEmail || false);
+  const memberNames = data.memberNames && typeof data.memberNames === 'object' && !Array.isArray(data.memberNames)
+    ? { ...data.memberNames }
+    : {};
+  const memberRoles = data.memberRoles && typeof data.memberRoles === 'object' && !Array.isArray(data.memberRoles)
+    ? { ...data.memberRoles }
+    : {};
+  if (ownerEmail) memberRoles[ownerEmail] = 'owner';
+  const defaultStoresForHh = id === DEFAULT_HOUSEHOLD_ID ? LEGACY_STORES : DEFAULT_STORES;
+  return {
+    id,
+    exists: true,
+    householdName: data.name || 'Mon foyer',
+    ownerEmail,
+    themes: Array.isArray(data.themes) && data.themes.length ? data.themes : DEFAULT_THEMES,
+    eventCats: Array.isArray(data.eventCats) && data.eventCats.length ? data.eventCats : DEFAULT_EVENT_CATS,
+    stores: Array.isArray(data.stores) ? data.stores : defaultStoresForHh,
+    invitedEmails,
+    memberNames,
+    memberRoles,
+    linkedTrousseauHouseholdId: typeof data.linkedTrousseauHouseholdId === 'string' ? data.linkedTrousseauHouseholdId : '',
+    childProfiles: Array.isArray(data.childProfiles) ? data.childProfiles.slice(0, 12) : [],
+  };
+}
+
+async function getHouseholdConfig(householdId) {
+  const hid = isValidSingleSegmentId(householdId) ? String(householdId).trim() : DEFAULT_HOUSEHOLD_ID;
+  const snap = await db.collection('households').doc(hid).get();
   if (!snap.exists) {
     return {
+      id: hid,
+      exists: false,
       householdName: 'Mon foyer',
+      ownerEmail: '',
       themes: DEFAULT_THEMES,
       eventCats: DEFAULT_EVENT_CATS,
-      stores: DEFAULT_STORES,
-      invitedEmails: [ADMIN_EMAIL],
+      stores: hid === DEFAULT_HOUSEHOLD_ID ? LEGACY_STORES : DEFAULT_STORES,
+      invitedEmails: [],
       memberNames: {},
+      memberRoles: {},
+      linkedTrousseauHouseholdId: '',
+      childProfiles: [],
     };
   }
-  const d = snap.data() || {};
-  return {
-    householdName: d.name || 'Mon foyer',
-    themes: Array.isArray(d.themes) && d.themes.length ? d.themes : DEFAULT_THEMES,
-    eventCats: Array.isArray(d.eventCats) && d.eventCats.length ? d.eventCats : DEFAULT_EVENT_CATS,
-    stores: Array.isArray(d.stores) ? d.stores : LEGACY_STORES,
-    invitedEmails: normalizeEmailList(d.invitedEmails, true),
-    memberNames: d.memberNames && typeof d.memberNames === 'object' && !Array.isArray(d.memberNames) ? d.memberNames : {},
-  };
+  return normalizeHouseholdDoc(snap.id, snap.data());
+}
+
+async function getConfig() {
+  return getHouseholdConfig(DEFAULT_HOUSEHOLD_ID);
+}
+
+async function getUserHouseholds(emailLower) {
+  const em = String(emailLower || '').trim().toLowerCase();
+  if (!em) return [];
+  const snap = await db.collection('households').where('invitedEmails', 'array-contains', em).get();
+  const out = [];
+  for (const doc of snap.docs) {
+    const cfg = normalizeHouseholdDoc(doc.id, doc.data());
+    const role = resolveMemberRole(cfg, em);
+    if (!role) continue;
+    out.push({
+      id: cfg.id,
+      name: cfg.householdName,
+      role,
+      ownerEmail: cfg.ownerEmail,
+      memberCount: cfg.invitedEmails.length,
+      linkedTrousseauHouseholdId: cfg.linkedTrousseauHouseholdId,
+      childProfiles: cfg.childProfiles,
+      cfg,
+    });
+  }
+  out.sort((a, b) => {
+    if (a.id === DEFAULT_HOUSEHOLD_ID) return -1;
+    if (b.id === DEFAULT_HOUSEHOLD_ID) return 1;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'fr');
+  });
+  return out;
+}
+
+function summarizeHouseholdsForClient(list) {
+  return list.map((h) => ({
+    id: h.id,
+    name: h.name,
+    role: h.role,
+    ownerEmail: h.ownerEmail,
+    memberCount: h.memberCount,
+    linkedTrousseauHouseholdId: h.linkedTrousseauHouseholdId || '',
+  }));
+}
+
+async function resolveActiveHouseholdForReq(req, opts = {}) {
+  const email = req.callerEmail;
+  const rawHhId = opts.householdId
+    || (req.params && req.params.householdId)
+    || req.headers['x-household-id']
+    || (req.query && req.query.householdId)
+    || (req.body && req.body.householdId)
+    || '';
+  const requestedHhId = String(rawHhId || '').trim();
+  let cfg;
+  if (requestedHhId) {
+    if (!isValidSingleSegmentId(requestedHhId)) {
+      const err = new Error('Identifiant de foyer invalide.');
+      err.status = 400;
+      throw err;
+    }
+    cfg = await getHouseholdConfig(requestedHhId);
+    if (!cfg.exists) {
+      const err = new Error('Foyer introuvable.');
+      err.status = 404;
+      throw err;
+    }
+  } else {
+    const list = await getUserHouseholds(email);
+    if (!list.length) {
+      const err = new Error('Aucun foyer associé à ce compte.');
+      err.status = 403;
+      throw err;
+    }
+    cfg = list[0].cfg;
+  }
+  const role = resolveMemberRole(cfg, email);
+  if (!role) {
+    const err = new Error('Accès refusé à ce foyer.');
+    err.status = 403;
+    throw err;
+  }
+  if (opts.requireWrite && role === 'reader') {
+    const err = new Error('Mode lecteur : modification non autorisée sur ce foyer.');
+    err.status = 403;
+    throw err;
+  }
+  if (opts.requireManager && role !== 'owner' && role !== 'admin') {
+    const err = new Error('Action réservée au propriétaire ou à un administrateur du foyer.');
+    err.status = 403;
+    throw err;
+  }
+  return { householdId: cfg.id, cfg, role };
 }
 
 function validRayon(r, themes) {
@@ -429,11 +622,10 @@ async function requireVerifiedUser(req, res, next) {
 async function requireFamilyUser(req, res, next) {
   return requireVerifiedUser(req, res, async () => {
     try {
-      if (req.callerEmail === ADMIN_EMAIL) return next();
-      const cfg = await getConfig();
-      if (!cfg.invitedEmails.includes(req.callerEmail)) {
-        return res.status(403).json({ error: 'Accès réservé aux personnes autorisées.' });
-      }
+      const ctx = await resolveActiveHouseholdForReq(req, { requireWrite: true });
+      req.activeHouseholdId = ctx.householdId;
+      req.activeHouseholdCfg = ctx.cfg;
+      req.activeRole = ctx.role;
       return next();
     } catch (err) {
       return handleApiError(res, err);
@@ -442,11 +634,16 @@ async function requireFamilyUser(req, res, next) {
 }
 
 async function requireAdmin(req, res, next) {
-  return requireVerifiedUser(req, res, () => {
-    if (req.callerEmail !== ADMIN_EMAIL) {
-      return res.status(403).json({ error: 'Action réservée à l’administrateur.' });
+  return requireVerifiedUser(req, res, async () => {
+    try {
+      const ctx = await resolveActiveHouseholdForReq(req, { requireManager: true });
+      req.activeHouseholdId = ctx.householdId;
+      req.activeHouseholdCfg = ctx.cfg;
+      req.activeRole = ctx.role;
+      return next();
+    } catch (err) {
+      return handleApiError(res, err);
     }
-    return next();
   });
 }
 
@@ -488,6 +685,7 @@ async function resolveGuestEvent(codeRaw) {
           }
           return {
             id: evSnap.id,
+            householdId: isValidSingleSegmentId(ev.householdId) ? String(ev.householdId).trim() : DEFAULT_HOUSEHOLD_ID,
             name: ev.name || '',
             expiration: share.expirationDisplay || ev.expiration || '',
             dateDebut: ev.dateDebut || '',
@@ -550,8 +748,9 @@ function validEventMealSlot(ev, jourRaw, repasRaw) {
 }
 
 async function buildGuestData(ev) {
+  const hhId = isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID;
   const [cfg, itemsSnap, titlesSnap, blocksSnap] = await Promise.all([
-    getConfig(),
+    getHouseholdConfig(hhId),
     db.collection('eventItems').where('eventId', '==', ev.id).get(),
     db.collection('mealTitles').where('eventId', '==', ev.id).get(),
     db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
@@ -591,13 +790,13 @@ async function buildGuestData(ev) {
 }
 
 async function buildInvitedEventsPayload(email, decodedUser) {
-  const [cfg, eventsSnap] = await Promise.all([
-    getConfig(),
-    db.collection('events').where('invitedEmails', 'array-contains', email).get(),
-  ]);
+  const eventsSnap = await db.collection('events').where('invitedEmails', 'array-contains', email).get();
 
+  const evHouseholdById = new Map();
   const events = eventsSnap.docs.map((doc) => {
     const d = doc.data() || {};
+    const hhId = isValidSingleSegmentId(d.householdId) ? String(d.householdId).trim() : DEFAULT_HOUSEHOLD_ID;
+    evHouseholdById.set(doc.id, hhId);
     // Strip invitedEmails / invitedNames so guests cannot see other guests' PII
     return {
       id: doc.id,
@@ -610,6 +809,9 @@ async function buildInvitedEventsPayload(email, decodedUser) {
       dateFin: d.dateFin || '',
     };
   }).sort((a, b) => String(a.created).localeCompare(String(b.created)));
+
+  const firstHhId = events.length > 0 ? evHouseholdById.get(events[0].id) : DEFAULT_HOUSEHOLD_ID;
+  const cfg = await getHouseholdConfig(firstHhId);
 
   let displayName = '';
   for (const doc of eventsSnap.docs) {
@@ -629,12 +831,13 @@ async function buildInvitedEventsPayload(email, decodedUser) {
       db.collection('eventItems').where('eventId', '==', ev.id).get(),
       db.collection('mealTitles').where('eventId', '==', ev.id).get(),
       db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
+      getHouseholdConfig(evHouseholdById.get(ev.id)),
     ])));
     for (let i = 0; i < perEventSnaps.length; i++) {
-      const [itemsSnap, titlesSnap, blocksSnap] = perEventSnaps[i];
+      const [itemsSnap, titlesSnap, blocksSnap, evCfg] = perEventSnaps[i];
       const evId = events[i].id;
       for (const doc of itemsSnap.docs) {
-        eventItems.push(serializeEventItemForClient(doc, cfg, evId));
+        eventItems.push(serializeEventItemForClient(doc, evCfg, evId));
       }
       for (const doc of blocksSnap.docs) {
         eventBlocks.push(serializeEventBlockForClient(doc, evId));
@@ -652,26 +855,25 @@ async function buildInvitedEventsPayload(email, decodedUser) {
         });
       }
     }
-    // #135/#138 : héritage photo en lecture seule depuis le catalogue pour les blocs liés
+    // #135/#138 : héritage photo en lecture seule depuis le catalogue du MÊME foyer
     const recIds = [...new Set(eventBlocks.map((b) => b.recetteId).filter((id) => typeof id === 'string' && id.length >= 1 && id.length <= 128 && !id.includes('/')))];
     if (recIds.length > 0) {
       const refs = recIds.map((id) => db.collection('recettes').doc(id));
       const recSnaps = await db.getAll(...refs);
-      const photoByRecId = new Map();
+      const recById = new Map();
       for (const rs of recSnaps) {
         if (!rs.exists) continue;
-        const rd = rs.data() || {};
-        if (rd.householdId !== HOUSEHOLD_ID) continue;
-        const dec = mediaService.decoratePhotos(rs.id, rd.photos);
-        if (dec.length > 0) {
-          photoByRecId.set(rs.id, { full: dec[0].url, thumb: dec[0].thumbUrl });
-        }
+        recById.set(rs.id, rs.data() || {});
       }
       for (const b of eventBlocks) {
-        const ph = b.recetteId ? photoByRecId.get(b.recetteId) : null;
-        if (ph) {
-          b.inheritedPhotoUrl = ph.full;
-          b.inheritedThumbUrl = ph.thumb;
+        const rd = b.recetteId ? recById.get(b.recetteId) : null;
+        if (!rd) continue;
+        const evHhId = evHouseholdById.get(b.eventId);
+        if (rd.householdId !== evHhId) continue;
+        const dec = mediaService.decoratePhotos(b.recetteId, rd.photos);
+        if (dec.length > 0) {
+          b.inheritedPhotoUrl = dec[0].url;
+          b.inheritedThumbUrl = dec[0].thumbUrl;
         }
       }
     }
@@ -702,22 +904,25 @@ async function resolveInvitedEvent(req, eventIdRaw) {
     throw err;
   }
   const ev = evSnap.data() || {};
+  const evHouseholdId = isValidSingleSegmentId(ev.householdId) ? String(ev.householdId).trim() : DEFAULT_HOUSEHOLD_ID;
   const invited = normalizeEmailList(ev.invitedEmails, false);
-  const cfg = await getConfig();
-  const isFamilyOrAdmin = req.callerEmail === ADMIN_EMAIL || cfg.invitedEmails.includes(req.callerEmail);
-  if (!isFamilyOrAdmin && !invited.includes(req.callerEmail)) {
-    const err = new Error('Accès refusé à cet événement.');
+  const cfg = await getHouseholdConfig(evHouseholdId);
+  const memberRole = cfg.exists ? resolveMemberRole(cfg, req.callerEmail) : null;
+  const isWritableMember = memberRole && memberRole !== 'reader';
+  if (!isWritableMember && !invited.includes(req.callerEmail)) {
+    const err = new Error(memberRole === 'reader' ? 'Mode lecteur : modification non autorisée.' : 'Accès refusé à cet événement.');
     err.status = 403;
     throw err;
   }
   const displayName = displayNameFrom(
     req.callerEmail,
-    isFamilyOrAdmin ? cfg.memberNames : ev.invitedNames,
+    memberRole ? cfg.memberNames : ev.invitedNames,
     req.authUser
   );
   return {
     event: {
       id: evSnap.id,
+      householdId: evHouseholdId,
       name: ev.name || '',
       dateDebut: ev.dateDebut || '',
       dateFin: ev.dateFin || '',
@@ -860,14 +1065,13 @@ async function verifyMediaCookie(req) {
   return { email: parsed.e.toLowerCase(), role: String(parsed.r || '') };
 }
 
-async function isFamilyAuthorizedCached(email) {
-  if (email === ADMIN_EMAIL) return true;
-  const key = `fam:${email}`;
+async function isMemberOfHouseholdCached(email, householdId) {
+  const key = `hhm:${householdId}:${email}`;
   const now = Date.now();
   const cached = _mediaAuthCache.get(key);
   if (cached && cached.exp > now) return cached.ok;
-  const cfg = await getConfig();
-  const ok = cfg.invitedEmails.includes(email);
+  const cfg = await getHouseholdConfig(householdId);
+  const ok = cfg.exists && cfg.invitedEmails.includes(email);
   if (_mediaAuthCache.size > 500) _mediaAuthCache.clear();
   _mediaAuthCache.set(key, { ok, exp: now + 60000 });
   return ok;
@@ -895,78 +1099,97 @@ async function isEventGuestAllowedForRecette(email, recetteId) {
   return ok;
 }
 
-async function authorizeMediaRequest(req, recetteId) {
+async function authorizeMediaRequest(req, recetteId, recetteHouseholdId) {
   const auth = String(req.headers.authorization || '');
   if (auth.startsWith('Bearer ')) {
     const token = auth.slice(7).trim();
     if (token.startsWith('cb_') && agentMod && typeof agentMod.authenticateAgentRequest === 'function') {
-      await agentMod.authenticateAgentRequest(req);
-      return true;
+      const agent = await agentMod.authenticateAgentRequest(req);
+      if (agent.householdId !== recetteHouseholdId) return false;
+      if (agent.scope === 'full') return true;
+      // Event-scoped agent: recipe must belong to a block in that event
+      if (!agent.eventId) return false;
+      const bSnap = await db.collection('eventRecipeBlocks').where('eventId', '==', agent.eventId).get();
+      return bSnap.docs.some((d) => (d.data() || {}).recetteId === recetteId);
     }
     if (token) {
       let decoded;
       try { decoded = await adminAuth.verifyIdToken(token); } catch (_) { return false; }
       const email = String((decoded && decoded.email) || '').toLowerCase();
       if (!email || !decoded.email_verified) return false;
-      if (await isFamilyAuthorizedCached(email)) return true;
+      if (await isMemberOfHouseholdCached(email, recetteHouseholdId)) return true;
       return isEventGuestAllowedForRecette(email, recetteId);
     }
   }
   const c = await verifyMediaCookie(req);
   if (!c) return false;
-  if (c.role === 'admin' || c.role === 'family') {
-    if (await isFamilyAuthorizedCached(c.email)) return true;
+  if (c.role === 'owner' || c.role === 'admin' || c.role === 'member' || c.role === 'reader' || c.role === 'family') {
+    if (await isMemberOfHouseholdCached(c.email, recetteHouseholdId)) return true;
   }
   if (c.role === 'event_guest') {
     return isEventGuestAllowedForRecette(c.email, recetteId);
   }
-  return false;
+  return isEventGuestAllowedForRecette(c.email, recetteId);
 }
 
 // ---------- Role / Bootstrap Endpoint ----------
 app.get('/api/me', requireVerifiedUser, async (req, res) => {
   try {
-    const cfg = await getConfig();
-    if (req.callerEmail === ADMIN_EMAIL) {
-      await setMediaCookie(req, res, req.callerEmail, 'admin');
+    const [households, isSuperAdmin] = await Promise.all([
+      getUserHouseholds(req.callerEmail),
+      isPlatformAdmin(req.callerEmail),
+    ]);
+    if (households.length > 0) {
+      const requestedHhId = String(req.headers['x-household-id'] || (req.query && req.query.householdId) || '').trim();
+      const active = (requestedHhId && households.find((h) => h.id === requestedHhId)) || households[0];
+      const cfg = active.cfg;
+      await setMediaCookie(req, res, req.callerEmail, active.role);
       return res.json({
-        role: 'admin',
+        status: 'member',
+        role: active.role,
+        isSuperAdmin,
         email: req.callerEmail,
         displayName: displayNameFrom(req.callerEmail, cfg.memberNames, req.authUser),
+        activeHouseholdId: cfg.id,
         householdName: cfg.householdName,
+        ownerEmail: cfg.ownerEmail,
         themes: cfg.themes,
         eventCats: cfg.eventCats,
         stores: cfg.stores,
-      });
-    }
-    if (cfg.invitedEmails.includes(req.callerEmail)) {
-      await setMediaCookie(req, res, req.callerEmail, 'family');
-      return res.json({
-        role: 'family',
-        email: req.callerEmail,
-        displayName: displayNameFrom(req.callerEmail, cfg.memberNames, req.authUser),
-        householdName: cfg.householdName,
-        themes: cfg.themes,
-        eventCats: cfg.eventCats,
-        stores: cfg.stores,
+        linkedTrousseauHouseholdId: cfg.linkedTrousseauHouseholdId || '',
+        childProfiles: cfg.childProfiles || [],
+        households: summarizeHouseholdsForClient(households),
       });
     }
     const evSnap = await db.collection('events').where('invitedEmails', 'array-contains', req.callerEmail).limit(1).get();
     if (!evSnap.empty) {
+      const evData = evSnap.docs[0].data() || {};
+      const names = evData.invitedNames;
       await setMediaCookie(req, res, req.callerEmail, 'event_guest');
-      const names = (evSnap.docs[0].data() || {}).invitedNames;
       return res.json({
+        status: 'event_guest',
         role: 'event_guest',
+        isSuperAdmin,
         email: req.callerEmail,
         displayName: displayNameFrom(req.callerEmail, names, req.authUser),
-        householdName: cfg.householdName,
-        themes: cfg.themes,
-        eventCats: cfg.eventCats,
-        stores: cfg.stores,
+        activeHouseholdId: '',
+        householdName: '',
+        themes: DEFAULT_THEMES,
+        eventCats: DEFAULT_EVENT_CATS,
+        stores: DEFAULT_STORES,
+        households: [],
       });
     }
     clearMediaCookie(req, res);
-    return res.json({ role: 'denied', email: req.callerEmail });
+    return res.json({
+      status: 'onboarding',
+      role: 'onboarding',
+      isSuperAdmin,
+      email: req.callerEmail,
+      displayName: displayNameFrom(req.callerEmail, {}, req.authUser),
+      activeHouseholdId: '',
+      households: [],
+    });
   } catch (err) {
     return handleApiError(res, err);
   }
@@ -985,9 +1208,17 @@ app.get('/api/media/recettes/:recetteId/:photoId/:variant', async (req, res) => 
     if (!recetteId || recetteId.includes('/') || !isValidPhotoId(photoId) || !variant) {
       return res.status(400).json({ error: 'Paramètres média invalides.' });
     }
+    const recSnap = await db.collection('recettes').doc(recetteId).get();
+    if (!recSnap.exists) {
+      return res.status(404).json({ error: 'Recette introuvable.' });
+    }
+    const recHhId = isValidSingleSegmentId((recSnap.data() || {}).householdId)
+      ? String((recSnap.data() || {}).householdId).trim()
+      : DEFAULT_HOUSEHOLD_ID;
+
     let allowed = false;
     try {
-      allowed = await authorizeMediaRequest(req, recetteId);
+      allowed = await authorizeMediaRequest(req, recetteId, recHhId);
     } catch (err) {
       if (err && (err.status === 401 || err.status === 403)) return res.status(err.status).json({ error: err.message });
       return res.status(401).json({ error: 'Authentification requise.' });
@@ -998,7 +1229,7 @@ app.get('/api/media/recettes/:recetteId/:photoId/:variant', async (req, res) => 
     if (req.headers['if-none-match'] === etag) {
       return res.status(304).end();
     }
-    const stream = await mediaService.getRecipePhotoStream(recetteId, photoId, variant);
+    const stream = await mediaService.getRecipePhotoStream(recHhId, recetteId, photoId, variant);
     res.setHeader('Content-Type', 'image/webp');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1013,14 +1244,35 @@ app.get('/api/media/recettes/:recetteId/:photoId/:variant', async (req, res) => 
   }
 });
 
-// ---------- Family Recipe Photo CRUD Endpoints (#135) ----------
+// ---------- Household-Scoped Recipe Photo CRUD Endpoints (#135) ----------
+async function assertRecipeWritableByCaller(req, rawRecetteId) {
+  const recetteId = cleanStr(rawRecetteId, 128);
+  if (!isValidSingleSegmentId(recetteId)) {
+    const err = new Error('Identifiant de recette invalide.');
+    err.status = 400;
+    throw err;
+  }
+  const snap = await db.collection('recettes').doc(recetteId).get();
+  if (!snap.exists) {
+    const err = new Error('Recette introuvable.');
+    err.status = 404;
+    throw err;
+  }
+  const hhId = isValidSingleSegmentId((snap.data() || {}).householdId)
+    ? String((snap.data() || {}).householdId).trim()
+    : DEFAULT_HOUSEHOLD_ID;
+  await resolveActiveHouseholdForReq(req, { householdId: hhId, requireWrite: true });
+  return { recetteId, householdId: hhId };
+}
+
 app.post(
   '/api/recettes/:id/photos',
-  requireFamilyUser,
+  requireVerifiedUser,
   express.raw({ type: 'image/*', limit: '12mb' }),
   express.json({ limit: '16mb' }),
   async (req, res) => {
     try {
+      const { recetteId, householdId } = await assertRecipeWritableByCaller(req, req.params.id);
       const ct = String(req.headers['content-type'] || '').toLowerCase();
       let input;
       if (ct.startsWith('multipart/form-data')) {
@@ -1037,7 +1289,7 @@ app.post(
           input = {};
         }
       }
-      const out = await mediaService.addRecettePhoto(req.params.id, input);
+      const out = await mediaService.addRecettePhoto(householdId, recetteId, input);
       return res.status(201).json(out);
     } catch (err) {
       return handleApiError(res, err);
@@ -1045,96 +1297,571 @@ app.post(
   }
 );
 
-app.patch('/api/recettes/:id/photos/reorder', requireFamilyUser, async (req, res) => {
+app.patch('/api/recettes/:id/photos/reorder', requireVerifiedUser, async (req, res) => {
   try {
-    return res.json(await mediaService.reorderRecettePhotos(req.params.id, req.body || {}));
+    const { recetteId, householdId } = await assertRecipeWritableByCaller(req, req.params.id);
+    return res.json(await mediaService.reorderRecettePhotos(householdId, recetteId, req.body || {}));
   } catch (err) {
     return handleApiError(res, err);
   }
 });
 
-app.delete('/api/recettes/:id/photos/:photoId', requireFamilyUser, async (req, res) => {
+app.delete('/api/recettes/:id/photos/:photoId', requireVerifiedUser, async (req, res) => {
   try {
-    return res.json(await mediaService.deleteRecettePhoto(req.params.id, req.params.photoId));
+    const { recetteId, householdId } = await assertRecipeWritableByCaller(req, req.params.id);
+    return res.json(await mediaService.deleteRecettePhoto(householdId, recetteId, req.params.photoId));
   } catch (err) {
     return handleApiError(res, err);
   }
 });
 
-app.delete('/api/recettes/:id/photos', requireFamilyUser, async (req, res) => {
+app.delete('/api/recettes/:id/photos', requireVerifiedUser, async (req, res) => {
   try {
-    return res.json(await mediaService.deleteAllRecettePhotos(req.params.id));
+    const { recetteId, householdId } = await assertRecipeWritableByCaller(req, req.params.id);
+    return res.json(await mediaService.deleteAllRecettePhotos(householdId, recetteId));
   } catch (err) {
     return handleApiError(res, err);
   }
 });
 
-// ---------- Admin Full-App Access Management ----------
-app.post('/api/admin/members', requireAdmin, async (req, res) => {
+// ---------- Household Management, Roles, Invites & Trousseau Bridge (Lot 3 #154) ----------
+function hashHouseholdInviteCode(code) {
+  return crypto
+    .createHash('sha256')
+    .update(`lia-hh-invite:${String(code || '').trim().toUpperCase()}`, 'utf8')
+    .digest('hex');
+}
+
+function generateHouseholdInviteCode() {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(6);
+  let tail = '';
+  for (let i = 0; i < 6; i++) tail += alphabet.charAt(bytes[i] % alphabet.length);
+  return `LIA-${tail}`;
+}
+
+function sanitizeStoresInput(raw) {
+  if (!Array.isArray(raw)) return DEFAULT_STORES.slice();
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const s = cleanStr(item, 40);
+    if (!s) continue;
+    const low = s.toLowerCase();
+    if (['vide', 'tous', 'à répartir', 'a repartir'].includes(low) || seen.has(low)) continue;
+    seen.add(low);
+    out.push(s);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+const _joinRateLimits = new Map();
+function checkJoinRateLimit(key) {
+  const rec = _joinRateLimits.get(key);
+  if (!rec) return;
+  if (rec.until && rec.until > Date.now()) {
+    const err = new Error('Trop de tentatives. Réessaie dans quelques minutes.');
+    err.status = 429;
+    throw err;
+  }
+  if (Date.now() - rec.windowStart > 10 * 60 * 1000) {
+    _joinRateLimits.delete(key);
+  }
+}
+function recordJoinFailure(key) {
+  const now = Date.now();
+  const rec = _joinRateLimits.get(key);
+  if (!rec || now - rec.windowStart > 10 * 60 * 1000) {
+    _joinRateLimits.set(key, { n: 1, windowStart: now, until: 0 });
+  } else {
+    rec.n += 1;
+    if (rec.n >= 10) rec.until = now + 10 * 60 * 1000;
+  }
+  if (_joinRateLimits.size > 500) _joinRateLimits.clear();
+}
+
+async function fetchTrousseauCandidatesForEmail(emailLower) {
   try {
-    const email = normalizeValidEmail(req.body && req.body.email);
-    const name = cleanStr(req.body && req.body.name, 80);
-    const hhRef = db.collection('households').doc(HOUSEHOLD_ID);
-    const snap = await hhRef.get();
-    if (!snap.exists) return res.status(404).json({ error: 'Configuration familiale introuvable.' });
-
-    const hh = snap.data() || {};
-    const invitedEmails = normalizeEmailList(hh.invitedEmails, true);
-    const memberNames = hh.memberNames && typeof hh.memberNames === 'object' && !Array.isArray(hh.memberNames)
-      ? { ...hh.memberNames }
-      : {};
-
-    if (invitedEmails.includes(email)) {
-      return res.status(409).json({ error: 'Cette adresse est déjà autorisée.' });
+    const tdb = getFirestore(adminApp, 'trousseau-db');
+    const [invSnap, ownSnap] = await Promise.all([
+      tdb.collection('households').where('invitedEmails', 'array-contains', emailLower).limit(10).get().catch(() => ({ docs: [] })),
+      tdb.collection('households').where('ownerEmail', '==', emailLower).limit(10).get().catch(() => ({ docs: [] })),
+    ]);
+    const byId = new Map();
+    for (const d of [...(invSnap.docs || []), ...(ownSnap.docs || [])]) {
+      const data = d.data() || {};
+      const children = Array.isArray(data.children)
+        ? data.children.map((c) => cleanStr(typeof c === 'string' ? c : (c && (c.name || c.prenom || c.label)), 80)).filter(Boolean).slice(0, 12)
+        : Array.isArray(data.childProfiles)
+          ? data.childProfiles.map((c) => cleanStr(typeof c === 'string' ? c : (c && (c.name || c.prenom)), 80)).filter(Boolean).slice(0, 12)
+          : [];
+      byId.set(d.id, {
+        id: d.id,
+        name: cleanStr(data.name || 'Foyer Lia fait ta valise', 100),
+        childProfiles: children,
+      });
     }
-    if (invitedEmails.length >= 20) {
-      return res.status(400).json({ error: 'Nombre maximum de personnes autorisées atteint (20).' });
-    }
-    invitedEmails.push(email);
-    if (name) memberNames[email] = name;
+    return Array.from(byId.values());
+  } catch (_) {
+    return [];
+  }
+}
 
-    await hhRef.update({
-      invitedEmails,
-      memberNames,
-      updatedAt: FieldValue.serverTimestamp(),
+app.get('/api/households', requireVerifiedUser, async (req, res) => {
+  try {
+    const households = await getUserHouseholds(req.callerEmail);
+    return res.json({ households: summarizeHouseholdsForClient(households) });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.get('/api/households/trousseau-candidates', requireVerifiedUser, async (req, res) => {
+  try {
+    const candidates = await fetchTrousseauCandidatesForEmail(req.callerEmail);
+    return res.json({ candidates });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.post('/api/households/join', requireVerifiedUser, async (req, res) => {
+  try {
+    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    const rateKey = `${req.callerEmail}|${clientIp}`;
+    checkJoinRateLimit(rateKey);
+
+    const rawCode = cleanStr(req.body && req.body.code, 32).toUpperCase().replace(/\s+/g, '');
+    if (!rawCode || rawCode.length < 6) {
+      recordJoinFailure(rateKey);
+      return res.status(400).json({ error: 'Code d’invitation invalide.' });
+    }
+    const displayName = cleanStr(req.body && req.body.name, 80);
+    const codeHash = hashHouseholdInviteCode(rawCode);
+    const invSnap = await db.collection('householdInvites').where('codeHash', '==', codeHash).limit(5).get();
+    const nowMs = Date.now();
+    const validDoc = invSnap.docs.find((d) => {
+      const data = d.data() || {};
+      if (data.active !== true) return false;
+      const expMs = Date.parse(data.expiresAtIso || '');
+      if (Number.isFinite(expMs) && expMs < nowMs) return false;
+      const maxUses = typeof data.maxUses === 'number' ? data.maxUses : 5;
+      const uses = typeof data.usesCount === 'number' ? data.usesCount : 0;
+      return uses < maxUses;
     });
-    return res.json({ invitedEmails, memberNames });
+    if (!validDoc) {
+      recordJoinFailure(rateKey);
+      return res.status(403).json({ error: 'Code d’invitation invalide, expiré ou épuisé.' });
+    }
+
+    const invData = validDoc.data() || {};
+    const hhId = cleanStr(invData.householdId, 128);
+    if (!isValidSingleSegmentId(hhId)) {
+      return res.status(400).json({ error: 'Foyer cible invalide.' });
+    }
+    const hhRef = db.collection('households').doc(hhId);
+    const assignedRole = ASSIGNABLE_ROLES.includes(invData.role) ? invData.role : 'member';
+
+    const result = await db.runTransaction(async (tx) => {
+      const [hhSnap, freshInvSnap] = await Promise.all([tx.get(hhRef), tx.get(validDoc.ref)]);
+      if (!hhSnap.exists) {
+        const err = new Error('Ce foyer n’existe plus.');
+        err.status = 404;
+        throw err;
+      }
+      const freshInv = freshInvSnap.exists ? (freshInvSnap.data() || {}) : {};
+      if (freshInv.active !== true || (freshInv.usesCount || 0) >= (freshInv.maxUses || 5)) {
+        const err = new Error('Code d’invitation expiré ou épuisé.');
+        err.status = 403;
+        throw err;
+      }
+      const hh = hhSnap.data() || {};
+      const invitedEmails = normalizeEmailList(hh.invitedEmails, hh.ownerEmail || false);
+      const memberNames = hh.memberNames && typeof hh.memberNames === 'object' && !Array.isArray(hh.memberNames)
+        ? { ...hh.memberNames }
+        : {};
+      const memberRoles = hh.memberRoles && typeof hh.memberRoles === 'object' && !Array.isArray(hh.memberRoles)
+        ? { ...hh.memberRoles }
+        : {};
+      const alreadyMember = invitedEmails.includes(req.callerEmail);
+      if (!alreadyMember) {
+        if (invitedEmails.length >= 20) {
+          const err = new Error('Ce foyer a atteint le nombre maximum de membres (20).');
+          err.status = 400;
+          throw err;
+        }
+        invitedEmails.push(req.callerEmail);
+        memberRoles[req.callerEmail] = assignedRole;
+      }
+      if (displayName && !memberNames[req.callerEmail]) memberNames[req.callerEmail] = displayName;
+      const now = FieldValue.serverTimestamp();
+      const nextUses = (freshInv.usesCount || 0) + (alreadyMember ? 0 : 1);
+      tx.update(hhRef, { invitedEmails, memberNames, memberRoles, updatedAt: now });
+      if (!alreadyMember) {
+        tx.update(validDoc.ref, {
+          usesCount: nextUses,
+          active: nextUses < (freshInv.maxUses || 5),
+        });
+      }
+      return {
+        householdId: hhId,
+        name: hh.name || 'Mon foyer',
+        role: alreadyMember ? resolveMemberRole(hh, req.callerEmail) : assignedRole,
+        alreadyMember,
+      };
+    });
+
+    _joinRateLimits.delete(rateKey);
+    _mediaAuthCache.clear();
+    return res.json(result);
   } catch (err) {
     return handleApiError(res, err);
   }
 });
 
-app.delete('/api/admin/members/:email', requireAdmin, async (req, res) => {
+app.post('/api/households', requireVerifiedUser, async (req, res) => {
   try {
-    const email = normalizeValidEmail(req.params.email);
-    if (email === ADMIN_EMAIL) {
-      return res.status(400).json({ error: 'Impossible de retirer l’administrateur.' });
+    const name = cleanStr(req.body && req.body.name, 100);
+    if (!name) return res.status(400).json({ error: 'Nom du foyer manquant.' });
+    const existing = await getUserHouseholds(req.callerEmail);
+    const ownedCount = existing.filter((h) => h.role === 'owner').length;
+    if (ownedCount >= MAX_OWNED_HOUSEHOLDS) {
+      return res.status(400).json({ error: `Nombre maximum de foyers créés atteint (${MAX_OWNED_HOUSEHOLDS}).` });
     }
-    const hhRef = db.collection('households').doc(HOUSEHOLD_ID);
-    const snap = await hhRef.get();
-    if (!snap.exists) return res.status(404).json({ error: 'Configuration familiale introuvable.' });
-
-    const hh = snap.data() || {};
-    const invitedEmails = normalizeEmailList(hh.invitedEmails, true).filter((e) => e !== email);
-    const memberNames = hh.memberNames && typeof hh.memberNames === 'object' && !Array.isArray(hh.memberNames)
-      ? { ...hh.memberNames }
-      : {};
-    delete memberNames[email];
-
-    await hhRef.update({
-      invitedEmails,
-      memberNames,
+    const stores = sanitizeStoresInput(req.body && req.body.stores);
+    const linkedTrousseauHouseholdId = cleanStr(req.body && req.body.linkTrousseauHouseholdId, 128);
+    let childProfiles = [];
+    if (linkedTrousseauHouseholdId) {
+      const candidates = await fetchTrousseauCandidatesForEmail(req.callerEmail);
+      const match = candidates.find((c) => c.id === linkedTrousseauHouseholdId);
+      if (match) childProfiles = match.childProfiles;
+    }
+    const ownerName = cleanStr((req.body && req.body.ownerName) || displayNameFrom(req.callerEmail, {}, req.authUser), 80);
+    const memberNames = ownerName ? { [req.callerEmail]: ownerName } : {};
+    const hhRef = db.collection('households').doc();
+    const now = FieldValue.serverTimestamp();
+    await hhRef.set({
+      name,
+      ownerId: req.authUser.uid || '',
+      ownerEmail: req.callerEmail,
       memberIds: [],
+      invitedEmails: [req.callerEmail],
+      memberNames,
+      memberRoles: { [req.callerEmail]: 'owner' },
+      themes: DEFAULT_THEMES,
+      eventCats: DEFAULT_EVENT_CATS,
+      stores,
+      ...(linkedTrousseauHouseholdId ? { linkedTrousseauHouseholdId } : {}),
+      ...(childProfiles.length ? { childProfiles } : {}),
+      createdAt: now,
+      updatedAt: now,
+    });
+    _mediaAuthCache.clear();
+    return res.status(201).json({
+      householdId: hhRef.id,
+      name,
+      role: 'owner',
+      stores,
+    });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.patch('/api/households/:householdId', requireVerifiedUser, async (req, res) => {
+  try {
+    const { householdId } = await resolveActiveHouseholdForReq(req, { requireManager: true });
+    const name = cleanStr(req.body && req.body.name, 100);
+    if (!name) return res.status(400).json({ error: 'Nom du foyer manquant.' });
+    await db.collection('households').doc(householdId).update({
+      name,
       updatedAt: FieldValue.serverTimestamp(),
     });
-    return res.json({ invitedEmails, memberNames });
+    return res.json({ householdId, name });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+async function handleAddHouseholdMember(req, res, targetHhId) {
+  const { householdId } = await resolveActiveHouseholdForReq(req, { householdId: targetHhId, requireManager: true });
+  const email = normalizeValidEmail(req.body && req.body.email);
+  const name = cleanStr(req.body && req.body.name, 80);
+  const requestedRole = String((req.body && req.body.role) || 'member').trim().toLowerCase();
+  const role = ASSIGNABLE_ROLES.includes(requestedRole) ? requestedRole : 'member';
+
+  const hhRef = db.collection('households').doc(householdId);
+  const snap = await hhRef.get();
+  if (!snap.exists) return res.status(404).json({ error: 'Foyer introuvable.' });
+
+  const hh = snap.data() || {};
+  const invitedEmails = normalizeEmailList(hh.invitedEmails, hh.ownerEmail || false);
+  const memberNames = hh.memberNames && typeof hh.memberNames === 'object' && !Array.isArray(hh.memberNames)
+    ? { ...hh.memberNames }
+    : {};
+  const memberRoles = hh.memberRoles && typeof hh.memberRoles === 'object' && !Array.isArray(hh.memberRoles)
+    ? { ...hh.memberRoles }
+    : {};
+
+  if (invitedEmails.includes(email)) {
+    return res.status(409).json({ error: 'Cette adresse est déjà membre de ce foyer.' });
+  }
+  if (invitedEmails.length >= 20) {
+    return res.status(400).json({ error: 'Nombre maximum de membres atteint (20).' });
+  }
+  invitedEmails.push(email);
+  if (name) memberNames[email] = name;
+  memberRoles[email] = role;
+
+  await hhRef.update({
+    invitedEmails,
+    memberNames,
+    memberRoles,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  _mediaAuthCache.clear();
+  return res.json({ invitedEmails, memberNames, memberRoles });
+}
+
+async function handleDeleteHouseholdMember(req, res, targetHhId) {
+  const { householdId, role: callerRole } = await resolveActiveHouseholdForReq(req, { householdId: targetHhId });
+  const email = normalizeValidEmail(req.params.email);
+  const isSelfLeave = email === req.callerEmail;
+  if (!isSelfLeave && callerRole !== 'owner' && callerRole !== 'admin') {
+    return res.status(403).json({ error: 'Action réservée au propriétaire ou à un administrateur du foyer.' });
+  }
+
+  const hhRef = db.collection('households').doc(householdId);
+  const snap = await hhRef.get();
+  if (!snap.exists) return res.status(404).json({ error: 'Foyer introuvable.' });
+
+  const hh = snap.data() || {};
+  const ownerEmail = String(hh.ownerEmail || '').trim().toLowerCase();
+  if (ownerEmail && email === ownerEmail) {
+    return res.status(400).json({ error: 'Impossible de retirer le propriétaire du foyer.' });
+  }
+  const invitedEmails = normalizeEmailList(hh.invitedEmails, ownerEmail || false).filter((e) => e !== email);
+  const memberNames = hh.memberNames && typeof hh.memberNames === 'object' && !Array.isArray(hh.memberNames)
+    ? { ...hh.memberNames }
+    : {};
+  const memberRoles = hh.memberRoles && typeof hh.memberRoles === 'object' && !Array.isArray(hh.memberRoles)
+    ? { ...hh.memberRoles }
+    : {};
+  delete memberNames[email];
+  delete memberRoles[email];
+
+  await hhRef.update({
+    invitedEmails,
+    memberNames,
+    memberRoles,
+    memberIds: [],
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  _mediaAuthCache.clear();
+  return res.json({ invitedEmails, memberNames, memberRoles, left: isSelfLeave });
+}
+
+app.post('/api/households/:householdId/members', requireVerifiedUser, async (req, res) => {
+  try {
+    return await handleAddHouseholdMember(req, res, req.params.householdId);
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.patch('/api/households/:householdId/members/:email', requireVerifiedUser, async (req, res) => {
+  try {
+    const { householdId } = await resolveActiveHouseholdForReq(req, { requireManager: true });
+    const email = normalizeValidEmail(req.params.email);
+    const hhRef = db.collection('households').doc(householdId);
+    const snap = await hhRef.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Foyer introuvable.' });
+
+    const hh = snap.data() || {};
+    const ownerEmail = String(hh.ownerEmail || '').trim().toLowerCase();
+    const invitedEmails = normalizeEmailList(hh.invitedEmails, ownerEmail || false);
+    if (!invitedEmails.includes(email)) {
+      return res.status(404).json({ error: 'Membre introuvable dans ce foyer.' });
+    }
+    const memberNames = hh.memberNames && typeof hh.memberNames === 'object' && !Array.isArray(hh.memberNames)
+      ? { ...hh.memberNames }
+      : {};
+    const memberRoles = hh.memberRoles && typeof hh.memberRoles === 'object' && !Array.isArray(hh.memberRoles)
+      ? { ...hh.memberRoles }
+      : {};
+
+    if (req.body && req.body.name !== undefined) {
+      const n = cleanStr(req.body.name, 80);
+      if (n) memberNames[email] = n;
+      else delete memberNames[email];
+    }
+    if (req.body && req.body.role !== undefined) {
+      if (ownerEmail && email === ownerEmail) {
+        return res.status(400).json({ error: 'Le rôle du propriétaire ne peut pas être modifié.' });
+      }
+      const nextRole = String(req.body.role || '').trim().toLowerCase();
+      if (!ASSIGNABLE_ROLES.includes(nextRole)) {
+        return res.status(400).json({ error: 'Rôle invalide (admin, member ou reader).' });
+      }
+      memberRoles[email] = nextRole;
+    }
+
+    await hhRef.update({
+      memberNames,
+      memberRoles,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    _mediaAuthCache.clear();
+    return res.json({ invitedEmails, memberNames, memberRoles });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.delete('/api/households/:householdId/members/:email', requireVerifiedUser, async (req, res) => {
+  try {
+    return await handleDeleteHouseholdMember(req, res, req.params.householdId);
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+// Backward-compatible aliases for active household
+app.post('/api/admin/members', requireVerifiedUser, async (req, res) => {
+  try {
+    return await handleAddHouseholdMember(req, res, undefined);
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.delete('/api/admin/members/:email', requireVerifiedUser, async (req, res) => {
+  try {
+    return await handleDeleteHouseholdMember(req, res, undefined);
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+// Household Invite Codes (SHA-256 hashed in householdInvites)
+app.get('/api/households/:householdId/invites', requireVerifiedUser, async (req, res) => {
+  try {
+    const { householdId } = await resolveActiveHouseholdForReq(req, { requireManager: true });
+    const snap = await db.collection('householdInvites').where('householdId', '==', householdId).get();
+    const nowMs = Date.now();
+    const invites = snap.docs
+      .filter((d) => {
+        const data = d.data() || {};
+        if (data.active !== true) return false;
+        const expMs = Date.parse(data.expiresAtIso || '');
+        if (Number.isFinite(expMs) && expMs < nowMs) return false;
+        return (data.usesCount || 0) < (data.maxUses || 5);
+      })
+      .map((d) => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          codePrefix: data.codePrefix || 'LIA-',
+          role: ASSIGNABLE_ROLES.includes(data.role) ? data.role : 'member',
+          usesCount: data.usesCount || 0,
+          maxUses: data.maxUses || 5,
+          expiresAtIso: data.expiresAtIso || '',
+          createdByEmail: data.createdByEmail || '',
+        };
+      });
+    return res.json({ invites });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.post('/api/households/:householdId/invites', requireVerifiedUser, async (req, res) => {
+  try {
+    const { householdId } = await resolveActiveHouseholdForReq(req, { requireManager: true });
+    const existingSnap = await db.collection('householdInvites').where('householdId', '==', householdId).get();
+    const nowMs = Date.now();
+    const activeCount = existingSnap.docs.filter((d) => {
+      const data = d.data() || {};
+      const expMs = Date.parse(data.expiresAtIso || '');
+      return data.active === true && (!Number.isFinite(expMs) || expMs >= nowMs) && (data.usesCount || 0) < (data.maxUses || 5);
+    }).length;
+    if (activeCount >= MAX_INVITES_PER_HOUSEHOLD) {
+      return res.status(400).json({ error: `Nombre maximum de codes d’invitation actifs atteint (${MAX_INVITES_PER_HOUSEHOLD}).` });
+    }
+    const reqRole = String((req.body && req.body.role) || 'member').trim().toLowerCase();
+    const role = ASSIGNABLE_ROLES.includes(reqRole) ? reqRole : 'member';
+    const maxUses = Math.max(1, Math.min(50, Math.round(Number(req.body && req.body.maxUses) || 5)));
+    const rawCode = generateHouseholdInviteCode();
+    const codeHash = hashHouseholdInviteCode(rawCode);
+    const expiresAtIso = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000).toISOString();
+    const ref = await db.collection('householdInvites').add({
+      householdId,
+      codeHash,
+      codePrefix: rawCode.slice(0, 6),
+      role,
+      active: true,
+      maxUses,
+      usesCount: 0,
+      expiresAtIso,
+      createdByEmail: req.callerEmail,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    const joinUrl = `${safeOrigin(req)}/?join=${encodeURIComponent(rawCode)}`;
+    return res.status(201).json({
+      id: ref.id,
+      code: rawCode,
+      codePrefix: rawCode.slice(0, 6),
+      role,
+      maxUses,
+      usesCount: 0,
+      expiresAtIso,
+      joinUrl,
+    });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.delete('/api/households/:householdId/invites/:inviteId', requireVerifiedUser, async (req, res) => {
+  try {
+    const { householdId } = await resolveActiveHouseholdForReq(req, { requireManager: true });
+    const inviteId = cleanStr(req.params.inviteId, 128);
+    if (!isValidSingleSegmentId(inviteId)) return res.status(400).json({ error: 'Identifiant invalide.' });
+    const ref = db.collection('householdInvites').doc(inviteId);
+    const snap = await ref.get();
+    if (!snap.exists || (snap.data() || {}).householdId !== householdId) {
+      return res.status(404).json({ error: 'Code d’invitation introuvable.' });
+    }
+    await ref.delete();
+    return res.json({ revoked: true, id: inviteId });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.post('/api/households/:householdId/sync-trousseau', requireVerifiedUser, async (req, res) => {
+  try {
+    const { householdId, cfg } = await resolveActiveHouseholdForReq(req, { requireManager: true });
+    const targetId = cleanStr((req.body && req.body.trousseauHouseholdId) || cfg.linkedTrousseauHouseholdId, 128);
+    const candidates = await fetchTrousseauCandidatesForEmail(req.callerEmail);
+    const match = targetId ? candidates.find((c) => c.id === targetId) : candidates[0];
+    if (!match) {
+      return res.json({ synced: false, childProfiles: cfg.childProfiles || [] });
+    }
+    await db.collection('households').doc(householdId).update({
+      linkedTrousseauHouseholdId: match.id,
+      childProfiles: match.childProfiles,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return res.json({ synced: true, linkedTrousseauHouseholdId: match.id, childProfiles: match.childProfiles });
   } catch (err) {
     return handleApiError(res, err);
   }
 });
 
 // ---------- Per-Event Access Management (Family & Admin) ----------
-app.post('/api/events/:eventId/members', requireFamilyUser, async (req, res) => {
+app.post('/api/events/:eventId/members', requireVerifiedUser, async (req, res) => {
   try {
     const eventId = cleanStr(req.params.eventId, 128);
     if (!eventId) return res.status(400).json({ error: 'Identifiant d’événement invalide.' });
@@ -1144,6 +1871,8 @@ app.post('/api/events/:eventId/members', requireFamilyUser, async (req, res) => 
     const evRef = db.collection('events').doc(eventId);
     const evSnap = await evRef.get();
     if (!evSnap.exists) return res.status(404).json({ error: 'Événement introuvable.' });
+    const _evHh = isValidSingleSegmentId((evSnap.data() || {}).householdId) ? String((evSnap.data() || {}).householdId).trim() : DEFAULT_HOUSEHOLD_ID;
+    await resolveActiveHouseholdForReq(req, { householdId: _evHh, requireWrite: true });
 
     const ev = evSnap.data() || {};
     const invitedEmails = normalizeEmailList(ev.invitedEmails, false);
@@ -1171,7 +1900,7 @@ app.post('/api/events/:eventId/members', requireFamilyUser, async (req, res) => 
   }
 });
 
-app.delete('/api/events/:eventId/members/:email', requireFamilyUser, async (req, res) => {
+app.delete('/api/events/:eventId/members/:email', requireVerifiedUser, async (req, res) => {
   try {
     const eventId = cleanStr(req.params.eventId, 128);
     if (!eventId) return res.status(400).json({ error: 'Identifiant d’événement invalide.' });
@@ -1180,6 +1909,8 @@ app.delete('/api/events/:eventId/members/:email', requireFamilyUser, async (req,
     const evRef = db.collection('events').doc(eventId);
     const evSnap = await evRef.get();
     if (!evSnap.exists) return res.status(404).json({ error: 'Événement introuvable.' });
+    const _evHh = isValidSingleSegmentId((evSnap.data() || {}).householdId) ? String((evSnap.data() || {}).householdId).trim() : DEFAULT_HOUSEHOLD_ID;
+    await resolveActiveHouseholdForReq(req, { householdId: _evHh, requireWrite: true });
 
     const ev = evSnap.data() || {};
     const invitedEmails = normalizeEmailList(ev.invitedEmails, false).filter((e) => e !== email);
@@ -1314,7 +2045,7 @@ async function applyEventItemMovesBatch({ eventId, ev, cfg, actorName, actorUid,
       } else {
         const newRef = db.collection('eventItems').doc();
         const newData = {
-          householdId: HOUSEHOLD_ID,
+          householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
           eventId,
           name: cleanStr(cur.name, 200) || 'Article',
           rayon: validRayon(cur.rayon, cfg.themes),
@@ -1412,7 +2143,7 @@ async function createEventBlock_({ ev, cfg, actorName, actorUid, body }) {
   const batch = db.batch();
   const ref = db.collection('eventRecipeBlocks').doc();
   batch.set(ref, {
-    householdId: HOUSEHOLD_ID,
+    householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
     eventId: ev.id,
     jour: dest.jour,
     repas: dest.repas,
@@ -1436,7 +2167,7 @@ async function createEventBlock_({ ev, cfg, actorName, actorUid, body }) {
       const quantite = Math.max(1, Math.min(999, Math.round(Number(raw.quantite) || 1)));
       const itemRef = db.collection('eventItems').doc();
       batch.set(itemRef, {
-        householdId: HOUSEHOLD_ID,
+        householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
         eventId: ev.id,
         name,
         rayon: validRayon(raw.rayon, cfg.themes),
@@ -1542,7 +2273,7 @@ async function saveEventBlockFull_({ ev, cfg, actorName, actorUid, blockId, body
     } else {
       const itemRef = db.collection('eventItems').doc();
       batch.set(itemRef, {
-        householdId: HOUSEHOLD_ID,
+        householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
         eventId: ev.id,
         name,
         rayon,
@@ -1721,7 +2452,7 @@ async function convertPartToBlock_({ ev, cfg, actorName, actorUid, body }) {
   const batch = db.batch();
   const ref = db.collection('eventRecipeBlocks').doc();
   batch.set(ref, {
-    householdId: HOUSEHOLD_ID,
+    householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
     eventId: ev.id,
     jour: dest.jour,
     repas: dest.repas,
@@ -1908,7 +2639,7 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
     if (!dup) {
       const now = FieldValue.serverTimestamp();
       const data = {
-        householdId: HOUSEHOLD_ID,
+        householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
         eventId: ev.id,
         name,
         rayon,
@@ -2041,7 +2772,7 @@ app.put('/api/invited-events/:eventId/meal-title', requireVerifiedUser, async (r
     } else {
       const now = FieldValue.serverTimestamp();
       await db.collection('mealTitles').add({
-        householdId: HOUSEHOLD_ID,
+        householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
         eventId: ev.id,
         jour: slot.jour,
         repas: slot.repas,
@@ -2177,13 +2908,15 @@ app.post('/api/invited-events/:eventId/meals/clear', requireVerifiedUser, async 
 });
 
 // ---------- Family Share Endpoints (Authenticated) ----------
-app.post('/api/events/:eventId/share', requireFamilyUser, async (req, res) => {
+app.post('/api/events/:eventId/share', requireVerifiedUser, async (req, res) => {
   try {
     const eventId = cleanStr(req.params.eventId, 128);
     if (!eventId) return res.status(400).json({ error: 'Identifiant d’événement invalide.' });
     const evRef = db.collection('events').doc(eventId);
     const evSnap = await evRef.get();
     if (!evSnap.exists) return res.status(404).json({ error: 'Événement introuvable.' });
+    const _evHh = isValidSingleSegmentId((evSnap.data() || {}).householdId) ? String((evSnap.data() || {}).householdId).trim() : DEFAULT_HOUSEHOLD_ID;
+    await resolveActiveHouseholdForReq(req, { householdId: _evHh, requireWrite: true });
 
     const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
     const bytes = crypto.randomBytes(10);
@@ -2220,13 +2953,15 @@ app.post('/api/events/:eventId/share', requireFamilyUser, async (req, res) => {
   }
 });
 
-app.delete('/api/events/:eventId/share', requireFamilyUser, async (req, res) => {
+app.delete('/api/events/:eventId/share', requireVerifiedUser, async (req, res) => {
   try {
     const eventId = cleanStr(req.params.eventId, 128);
     if (!eventId) return res.status(400).json({ error: 'Identifiant d’événement invalide.' });
     const evRef = db.collection('events').doc(eventId);
     const evSnap = await evRef.get();
     if (!evSnap.exists) return res.status(404).json({ error: 'Événement introuvable.' });
+    const _evHh = isValidSingleSegmentId((evSnap.data() || {}).householdId) ? String((evSnap.data() || {}).householdId).trim() : DEFAULT_HOUSEHOLD_ID;
+    await resolveActiveHouseholdForReq(req, { householdId: _evHh, requireWrite: true });
 
     const batch = db.batch();
     batch.delete(db.collection('eventShares').doc(eventId));
@@ -2257,7 +2992,7 @@ app.post('/api/guest/items/move-batch', async (req, res) => {
     const body = req.body || {};
     const prenom = requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const cfg = await getConfig();
+    const cfg = await getHouseholdConfig(ev.householdId);
     await applyEventItemMovesBatch({
       eventId: ev.id,
       ev,
@@ -2280,7 +3015,7 @@ app.post('/api/guest/blocks', async (req, res) => {
     const body = req.body || {};
     const prenom = requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const cfg = await getConfig();
+    const cfg = await getHouseholdConfig(ev.householdId);
     await createEventBlock_({
       ev,
       cfg,
@@ -2299,7 +3034,7 @@ app.put('/api/guest/blocks/:blockId', async (req, res) => {
     const body = req.body || {};
     const prenom = requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const cfg = await getConfig();
+    const cfg = await getHouseholdConfig(ev.householdId);
     await saveEventBlockFull_({
       ev,
       cfg,
@@ -2319,7 +3054,7 @@ app.patch('/api/guest/blocks/:blockId', async (req, res) => {
     const body = req.body || {};
     const prenom = requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const cfg = await getConfig();
+    const cfg = await getHouseholdConfig(ev.householdId);
     await patchEventBlock_({
       ev,
       cfg,
@@ -2350,7 +3085,7 @@ app.post('/api/guest/items', async (req, res) => {
     const body = req.body || {};
     const prenom = requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const cfg = await getConfig();
+    const cfg = await getHouseholdConfig(ev.householdId);
 
     const name = cleanStr(body.name, 200);
     if (!name) return res.status(400).json({ error: 'Nom de l’article manquant' });
@@ -2397,7 +3132,7 @@ app.post('/api/guest/items', async (req, res) => {
     if (!dup) {
       const now = FieldValue.serverTimestamp();
       await db.collection('eventItems').add({
-        householdId: HOUSEHOLD_ID,
+        householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
         eventId: ev.id,
         name,
         rayon,
@@ -2440,7 +3175,7 @@ app.patch('/api/guest/items/:itemId', async (req, res) => {
       return res.status(404).json({ error: 'Article introuvable dans cet événement' });
     }
 
-    const cfg = await getConfig();
+    const cfg = await getHouseholdConfig(ev.householdId);
     const cur = snap.data() || {};
     const fields = body.fields && typeof body.fields === 'object' ? body.fields : {};
     const next = {
@@ -2536,7 +3271,7 @@ app.put('/api/guest/meal-title', async (req, res) => {
     } else {
       const now = FieldValue.serverTimestamp();
       await db.collection('mealTitles').add({
-        householdId: HOUSEHOLD_ID,
+        householdId: (isValidSingleSegmentId(ev.householdId) ? ev.householdId : DEFAULT_HOUSEHOLD_ID),
         eventId: ev.id,
         jour: slot.jour,
         repas: slot.repas,
@@ -2683,9 +3418,10 @@ app.post('/api/guest/meals/clear', async (req, res) => {
 const agentMod = createAgentModule({
   db,
   FieldValue,
-  HOUSEHOLD_ID,
-  ADMIN_EMAIL,
-  getConfig,
+  DEFAULT_HOUSEHOLD_ID,
+  getHouseholdConfig,
+  getUserHouseholds,
+  resolveMemberRole,
   validRayon,
   validSlot,
   validDay,
