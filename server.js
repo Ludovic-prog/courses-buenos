@@ -26,6 +26,8 @@ const DEFAULT_MEMBER_NAMES = {
 };
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 const MEALS = ['Midi', 'Soir'];
+const MEAL_TYPES = ['Petit déjeuner', 'Brunch', 'Midi', 'Goûter', 'Dîner'];
+const RECETTE_CATS = ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'];
 const PARTS = ['Entrée', 'Plat', 'Dessert'];
 const DEFAULT_THEMES = [
   'Fruits et légumes', 'Viandes et poissons', 'Crèmerie et œufs', 'Boulangerie',
@@ -268,6 +270,75 @@ function cleanQteFields_(src) {
   return { qteNombre: n, qteUnite: cleanStr(b.qteUnite, 40) };
 }
 
+function cleanOrdreField_(val) {
+  if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 100000) return val;
+  return null;
+}
+
+function mapEventRepas(slot) {
+  const s = String(slot || '').trim();
+  if (s === 'Soir') return 'Dîner';
+  return s;
+}
+
+function isMealTypeOrLegacy(slot) {
+  const m = mapEventRepas(slot);
+  return MEAL_TYPES.includes(m);
+}
+
+function validEventSlot(slot, eventCats, hasDay) {
+  const m = mapEventRepas(slot);
+  if (hasDay) {
+    return MEAL_TYPES.includes(m) ? m : 'Dîner';
+  }
+  const cats = Array.isArray(eventCats) ? eventCats : DEFAULT_EVENT_CATS;
+  if (cats.includes(m)) return m;
+  if (MEAL_TYPES.includes(m)) return m;
+  return 'À classer';
+}
+
+function serializeEventItemForClient(doc, cfg, fallbackEventId) {
+  const d = doc.data() || {};
+  const jour = d.jour || '';
+  const ordre = cleanOrdreField_(d.ordre);
+  const item = {
+    id: doc.id,
+    eventId: d.eventId || fallbackEventId || '',
+    name: d.name || '',
+    rayon: validRayon(d.rayon, cfg.themes),
+    quantite: Math.max(1, Math.min(999, Math.round(Number(d.quantite) || 1))),
+    achete: d.achete === true,
+    ajoutePar: d.ajoutePar || '',
+    modifiePar: d.modifiePar || '',
+    jour,
+    repas: validEventSlot(d.repas, cfg.eventCats, !!jour),
+    image: d.image || '',
+    partie: d.partie || '',
+    commentaire: d.commentaire || '',
+    qteNombre: typeof d.qteNombre === 'number' && Number.isFinite(d.qteNombre) ? d.qteNombre : null,
+    qteUnite: d.qteUnite || '',
+    blocId: d.blocId || '',
+  };
+  if (ordre !== null) item.ordre = ordre;
+  return item;
+}
+
+function serializeEventBlockForClient(doc, fallbackEventId) {
+  const d = doc.data() || {};
+  return {
+    id: doc.id,
+    eventId: d.eventId || fallbackEventId || '',
+    jour: d.jour || '',
+    repas: mapEventRepas(d.repas) || 'Dîner',
+    titre: d.titre || '',
+    categorie: RECETTE_CATS.includes(d.categorie) ? d.categorie : 'Plat',
+    recetteId: d.recetteId || '',
+    personnes: Math.max(1, Math.min(99, Math.round(Number(d.personnes) || 4))),
+    preparation: d.preparation || '',
+    ordre: Number(d.ordre) || 0,
+  };
+}
+
 function normalizeValidEmail(raw) {
   const email = String(raw || '').trim().toLowerCase();
   if (!email || email.length > 320 || !EMAIL_RE.test(email)) {
@@ -312,8 +383,8 @@ function validRayon(r, themes) {
 }
 
 function validSlot(slot, eventCats) {
-  // #122 : l'interface famille écrit « Dîner » ; les flux invités restent sur
-  // l'ancien vocabulaire Midi/Soir — on normalise à la frontière serveur.
+  // #122 : l'interface famille écrit « Dîner » ; les flux hérités peuvent
+  // envoyer Midi/Soir — on normalise pour les catégories/anciens titres.
   const s = String(slot || '').trim() === 'Dîner' ? 'Soir' : String(slot || '').trim();
   return MEALS.concat(eventCats).includes(s) ? s : 'À classer';
 }
@@ -439,7 +510,8 @@ function requirePrenom(prenomRaw) {
 
 function validMealSlot(ev, jourRaw, repasRaw) {
   const jour = validDay(jourRaw);
-  const repas = String(repasRaw || '').trim();
+  const raw = String(repasRaw || '').trim();
+  const repas = raw === 'Dîner' ? 'Soir' : raw;
   if (!jour || !MEALS.includes(repas)) {
     const err = new Error('Jour ou repas invalide');
     err.status = 400;
@@ -453,33 +525,32 @@ function validMealSlot(ev, jourRaw, repasRaw) {
   return { jour, repas };
 }
 
+function validEventMealSlot(ev, jourRaw, repasRaw) {
+  const jour = validDay(jourRaw);
+  const repas = mapEventRepas(repasRaw);
+  if (!jour || !MEAL_TYPES.includes(repas)) {
+    const err = new Error('Jour ou repas invalide');
+    err.status = 400;
+    throw err;
+  }
+  if (!ev.dateDebut || jour < ev.dateDebut || jour > ev.dateFin) {
+    const err = new Error('Repas hors des dates de l’événement');
+    err.status = 400;
+    throw err;
+  }
+  return { jour, repas };
+}
+
 async function buildGuestData(ev) {
-  const [cfg, itemsSnap, titlesSnap] = await Promise.all([
+  const [cfg, itemsSnap, titlesSnap, blocksSnap] = await Promise.all([
     getConfig(),
     db.collection('eventItems').where('eventId', '==', ev.id).get(),
     db.collection('mealTitles').where('eventId', '==', ev.id).get(),
+    db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
   ]);
 
-  const items = itemsSnap.docs.map((doc) => {
-    const d = doc.data() || {};
-    return {
-      id: doc.id,
-      eventId: d.eventId || ev.id,
-      name: d.name || '',
-      rayon: validRayon(d.rayon, cfg.themes),
-      quantite: Math.max(1, Math.min(999, Math.round(Number(d.quantite) || 1))),
-      achete: d.achete === true,
-      ajoutePar: d.ajoutePar || '',
-      modifiePar: d.modifiePar || '',
-      jour: d.jour || '',
-      repas: validSlot(d.repas, cfg.eventCats),
-      image: d.image || '',
-      partie: d.partie || '',
-      commentaire: d.commentaire || '',
-      qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
-      qteUnite: d.qteUnite || '',
-    };
-  });
+  const items = itemsSnap.docs.map((doc) => serializeEventItemForClient(doc, cfg, ev.id));
+  const eventBlocks = blocksSnap.docs.map((doc) => serializeEventBlockForClient(doc, ev.id));
 
   const mealTitles = titlesSnap.docs.map((doc) => {
     const d = doc.data() || {};
@@ -503,6 +574,7 @@ async function buildGuestData(ev) {
       dateFin: ev.dateFin,
     },
     items,
+    eventBlocks,
     mealTitles,
     themes: cfg.themes,
     eventCats: cfg.eventCats,
@@ -543,37 +615,27 @@ async function buildInvitedEventsPayload(email, decodedUser) {
 
   const eventItems = [];
   const mealTitles = [];
+  const eventBlocks = [];
   if (events.length > 0) {
     const perEventSnaps = await Promise.all(events.map((ev) => Promise.all([
       db.collection('eventItems').where('eventId', '==', ev.id).get(),
       db.collection('mealTitles').where('eventId', '==', ev.id).get(),
+      db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
     ])));
-    for (const [itemsSnap, titlesSnap] of perEventSnaps) {
+    for (let i = 0; i < perEventSnaps.length; i++) {
+      const [itemsSnap, titlesSnap, blocksSnap] = perEventSnaps[i];
+      const evId = events[i].id;
       for (const doc of itemsSnap.docs) {
-        const d = doc.data() || {};
-        eventItems.push({
-          id: doc.id,
-          eventId: d.eventId || '',
-          name: d.name || '',
-          rayon: validRayon(d.rayon, cfg.themes),
-          quantite: Math.max(1, Math.min(999, Math.round(Number(d.quantite) || 1))),
-          achete: d.achete === true,
-          ajoutePar: d.ajoutePar || '',
-          modifiePar: d.modifiePar || '',
-          jour: d.jour || '',
-          repas: validSlot(d.repas, cfg.eventCats),
-          image: d.image || '',
-          partie: d.partie || '',
-          commentaire: d.commentaire || '',
-          qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
-          qteUnite: d.qteUnite || '',
-        });
+        eventItems.push(serializeEventItemForClient(doc, cfg, evId));
+      }
+      for (const doc of blocksSnap.docs) {
+        eventBlocks.push(serializeEventBlockForClient(doc, evId));
       }
       for (const doc of titlesSnap.docs) {
         const d = doc.data() || {};
         mealTitles.push({
           id: doc.id,
-          eventId: d.eventId || '',
+          eventId: d.eventId || evId,
           jour: d.jour || '',
           repas: d.repas || 'Midi',
           titre: d.titre || '',
@@ -587,6 +649,7 @@ async function buildInvitedEventsPayload(email, decodedUser) {
   return {
     events,
     eventItems,
+    eventBlocks,
     mealTitles,
     themes: cfg.themes,
     eventCats: cfg.eventCats,
@@ -644,7 +707,7 @@ function handleApiError(res, err) {
 
 const app = express();
 app.set('trust proxy', true);
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '250kb' }));
 
 app.get('/api/health', (req, res) => {
   const payload = { status: 'ok', seeded: seedState.seeded, migrated: seedState.migrated };
@@ -850,6 +913,23 @@ app.get('/api/invited-events', requireVerifiedUser, async (req, res) => {
   }
 });
 
+function resolveTargetSlot_(ev, cfg, rawJour, rawRepas) {
+  let targetJour = validDay(rawJour);
+  let targetRepas = mapEventRepas(rawRepas);
+  if (MEAL_TYPES.includes(targetRepas) && targetJour && ev.dateDebut && targetJour >= ev.dateDebut && targetJour <= ev.dateFin) {
+    return { jour: targetJour, repas: targetRepas, isMeal: true };
+  }
+  if (MEAL_TYPES.includes(targetRepas)) {
+    // Un type de repas sans date valide est reclassé dans « À classer » (sauf si catégorie homonyme sans jour).
+    if (!targetJour && cfg.eventCats.includes(targetRepas)) {
+      return { jour: '', repas: targetRepas, isMeal: false };
+    }
+    return { jour: '', repas: 'À classer', isMeal: false };
+  }
+  const cat = cfg.eventCats.includes(targetRepas) ? targetRepas : 'À classer';
+  return { jour: '', repas: cat, isMeal: false };
+}
+
 async function applyEventItemMovesBatch({ eventId, ev, cfg, actorName, actorUid, moves, destJour, destRepas, destPartie }) {
   if (!Array.isArray(moves) || !moves.length) {
     const err = new Error('Aucun article sélectionné');
@@ -861,26 +941,19 @@ async function applyEventItemMovesBatch({ eventId, ev, cfg, actorName, actorUid,
     err.status = 400;
     throw err;
   }
-  let targetRepas = validSlot(destRepas, cfg.eventCats);
-  let targetJour = validDay(destJour);
-  if (MEALS.includes(targetRepas)) {
-    if (!ev.dateDebut || !targetJour || targetJour < ev.dateDebut || targetJour > ev.dateFin) {
-      targetRepas = 'À classer';
-      targetJour = '';
-    }
-  } else {
-    targetJour = '';
-  }
-  const fallbackPartie = MEALS.includes(targetRepas) ? (validPart(destPartie) || 'Plat') : '';
+  const dest = resolveTargetSlot_(ev, cfg, destJour, destRepas);
+  const targetRepas = dest.repas;
+  const targetJour = dest.jour;
+  const fallbackPartie = dest.isMeal ? (validPart(destPartie) || 'Plat') : '';
 
   const snap = await db.collection('eventItems').where('eventId', '==', eventId).get();
   const docsById = new Map();
   snap.docs.forEach((d) => docsById.set(d.id, { ref: d.ref, data: { ...(d.data() || {}) } }));
 
   const destSlotKey = (it) => {
-    const r = validSlot(it.repas, cfg.eventCats);
-    const j = MEALS.includes(r) ? (it.jour || '') : '';
-    const p = MEALS.includes(r) ? (validPart(it.partie) || 'Plat') : '';
+    const j = it.jour || '';
+    const r = validEventSlot(it.repas, cfg.eventCats, !!j);
+    const p = (j && MEAL_TYPES.includes(r)) ? (validPart(it.partie) || 'Plat') : '';
     return `${j}|${r}|${p}|${validRayon(it.rayon, cfg.themes)}|${norm(it.name)}`;
   };
 
@@ -896,11 +969,11 @@ async function applyEventItemMovesBatch({ eventId, ev, cfg, actorName, actorUid,
     const cur = entry.data;
     const curQty = Math.max(1, Math.min(999, Math.round(Number(cur.quantite) || 1)));
     const moveQty = Math.max(1, Math.min(curQty, Math.round(Number(mv.qty) || curQty)));
-    const targetPartie = MEALS.includes(targetRepas) ? (validPart(cur.partie) || fallbackPartie || 'Plat') : '';
+    const targetPartie = dest.isMeal ? (validPart(cur.partie) || fallbackPartie || 'Plat') : '';
 
     // Skip no-op moves (already in destination slot)
-    const curRepas = validSlot(cur.repas, cfg.eventCats);
-    const curJour = MEALS.includes(curRepas) ? (cur.jour || '') : '';
+    const curJour = cur.jour || '';
+    const curRepas = validEventSlot(cur.repas, cfg.eventCats, !!curJour);
     if (curRepas === targetRepas && curJour === targetJour) continue;
 
     if (moveQty >= curQty) {
@@ -976,6 +1049,500 @@ async function applyEventItemMovesBatch({ eventId, ev, cfg, actorName, actorUid,
   return movedCount;
 }
 
+async function updateEventMeta_(ev, cfg, body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const name = b.name !== undefined ? cleanStr(b.name, 200) : ev.name;
+  if (!name) {
+    const err = new Error('Nom de l’événement manquant.');
+    err.status = 400;
+    throw err;
+  }
+  let debut = b.dateDebut !== undefined ? validDay(b.dateDebut) : (ev.dateDebut || '');
+  let fin = b.dateFin !== undefined ? validDay(b.dateFin) : (ev.dateFin || '');
+  if (debut && !fin) fin = debut;
+  if (!debut && fin) debut = fin;
+  if (debut && fin < debut) fin = debut;
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  batch.update(db.collection('events').doc(ev.id), {
+    name,
+    dateDebut: debut,
+    dateFin: fin,
+    updatedAt: now,
+  });
+
+  if (debut !== (ev.dateDebut || '') || fin !== (ev.dateFin || '')) {
+    const [itemsSnap, blocksSnap] = await Promise.all([
+      db.collection('eventItems').where('eventId', '==', ev.id).get(),
+      db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
+    ]);
+    itemsSnap.docs.forEach((docSnap) => {
+      const it = docSnap.data() || {};
+      const legacyCat = !it.jour && cfg.eventCats.includes(it.repas);
+      const isMeal = isMealTypeOrLegacy(it.repas);
+      if (!legacyCat && isMeal && (!debut || !it.jour || it.jour < debut || it.jour > fin)) {
+        batch.update(docSnap.ref, { jour: '', repas: 'À classer', partie: '', blocId: '', updatedAt: now });
+      }
+    });
+    blocksSnap.docs.forEach((docSnap) => {
+      const bl = docSnap.data() || {};
+      if (bl.jour && (!debut || bl.jour < debut || bl.jour > fin)) {
+        batch.update(docSnap.ref, { jour: '', repas: 'À classer', updatedAt: now });
+      }
+    });
+  }
+  await batch.commit();
+}
+
+async function createEventBlock_({ ev, cfg, actorName, actorUid, body }) {
+  const b = body && typeof body === 'object' ? body : {};
+  const titre = cleanStr(b.titre, 200);
+  if (!titre) {
+    const err = new Error('Titre du bloc manquant.');
+    err.status = 400;
+    throw err;
+  }
+  const dest = resolveTargetSlot_(ev, cfg, b.jour, b.repas);
+  const categorie = RECETTE_CATS.includes(b.categorie) ? b.categorie : 'Plat';
+  const personnes = Math.max(1, Math.min(99, Math.round(Number(b.personnes) || 4)));
+  const preparation = String(b.preparation == null ? '' : b.preparation).slice(0, 10000);
+  const existingBlocksSnap = await db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get();
+  const ordre = existingBlocksSnap.docs.filter((d) => {
+    const x = d.data() || {};
+    return mapEventRepas(x.repas) === dest.repas && (x.jour || '') === dest.jour;
+  }).length;
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  const ref = db.collection('eventRecipeBlocks').doc();
+  batch.set(ref, {
+    householdId: HOUSEHOLD_ID,
+    eventId: ev.id,
+    jour: dest.jour,
+    repas: dest.repas,
+    titre,
+    categorie,
+    recetteId: '',
+    personnes,
+    preparation,
+    ordre: Math.min(100000, ordre),
+    createdByUid: cleanStr(actorUid, 128) || 'guest',
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  if (Array.isArray(b.items)) {
+    const slice = b.items.slice(0, 200);
+    slice.forEach((raw, idx) => {
+      const name = cleanStr(raw && raw.name, 200);
+      if (!name) return;
+      const qte = cleanQteFields_(raw);
+      const quantite = Math.max(1, Math.min(999, Math.round(Number(raw.quantite) || 1)));
+      const itemRef = db.collection('eventItems').doc();
+      batch.set(itemRef, {
+        householdId: HOUSEHOLD_ID,
+        eventId: ev.id,
+        name,
+        rayon: validRayon(raw.rayon, cfg.themes),
+        quantite,
+        achete: false,
+        ajoutePar: actorName,
+        modifiePar: '',
+        jour: dest.jour,
+        repas: dest.repas,
+        image: '',
+        partie: '',
+        commentaire: cleanStr(raw.commentaire, 1000),
+        qteNombre: qte.qteNombre,
+        qteUnite: qte.qteUnite,
+        blocId: ref.id,
+        ordre: Math.min(100000, idx),
+        createdByUid: cleanStr(actorUid, 128) || 'guest',
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+  }
+
+  await batch.commit();
+  return ref.id;
+}
+
+async function saveEventBlockFull_({ ev, cfg, actorName, actorUid, blockId, body }) {
+  const id = cleanStr(blockId, 128);
+  if (!id) {
+    const err = new Error('Identifiant de bloc invalide.');
+    err.status = 400;
+    throw err;
+  }
+  const blockRef = db.collection('eventRecipeBlocks').doc(id);
+  const blockSnap = await blockRef.get();
+  if (!blockSnap.exists || (blockSnap.data() || {}).eventId !== ev.id) {
+    const err = new Error('Bloc recette introuvable dans cet événement.');
+    err.status = 404;
+    throw err;
+  }
+  const curBlock = blockSnap.data() || {};
+  const b = body && typeof body === 'object' ? body : {};
+  const titre = cleanStr(b.titre, 200);
+  if (!titre) {
+    const err = new Error('Titre du bloc manquant.');
+    err.status = 400;
+    throw err;
+  }
+  const categorie = RECETTE_CATS.includes(b.categorie) ? b.categorie : 'Plat';
+  const personnes = Math.max(1, Math.min(99, Math.round(Number(b.personnes) || 4)));
+  const preparation = String(b.preparation == null ? '' : b.preparation).slice(0, 10000);
+
+  const itemsSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
+  const blockItemMap = new Map();
+  itemsSnap.docs.forEach((d) => {
+    const x = d.data() || {};
+    if (x.blocId === id) blockItemMap.set(d.id, d.ref);
+  });
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  batch.update(blockRef, {
+    titre,
+    categorie,
+    personnes,
+    preparation,
+    updatedAt: now,
+  });
+
+  const deletedIds = Array.isArray(b.deletedItemIds) ? b.deletedItemIds : [];
+  for (const rawDelId of deletedIds.slice(0, 200)) {
+    const delId = cleanStr(rawDelId, 128);
+    if (!delId || !blockItemMap.has(delId)) continue;
+    batch.delete(blockItemMap.get(delId));
+    blockItemMap.delete(delId);
+  }
+
+  const destJour = curBlock.jour || '';
+  const destRepas = validEventSlot(curBlock.repas, cfg.eventCats, !!destJour);
+  const incomingItems = Array.isArray(b.items) ? b.items.slice(0, 200) : [];
+  incomingItems.forEach((raw, idx) => {
+    const name = cleanStr(raw && raw.name, 200);
+    if (!name) return;
+    const qte = cleanQteFields_(raw);
+    const quantite = Math.max(1, Math.min(999, Math.round(Number(raw.quantite) || 1)));
+    const rayon = validRayon(raw.rayon, cfg.themes);
+    const commentaire = cleanStr(raw.commentaire, 1000);
+    const ordre = Math.min(100000, idx);
+    const itemId = cleanStr(raw && raw.id, 128);
+    if (itemId && !itemId.startsWith('tmp-') && blockItemMap.has(itemId)) {
+      batch.update(blockItemMap.get(itemId), {
+        name,
+        rayon,
+        quantite,
+        qteNombre: qte.qteNombre,
+        qteUnite: qte.qteUnite,
+        commentaire,
+        ordre,
+        modifiePar: actorName,
+        updatedAt: now,
+      });
+    } else {
+      const itemRef = db.collection('eventItems').doc();
+      batch.set(itemRef, {
+        householdId: HOUSEHOLD_ID,
+        eventId: ev.id,
+        name,
+        rayon,
+        quantite,
+        achete: false,
+        ajoutePar: actorName,
+        modifiePar: '',
+        jour: destJour,
+        repas: destRepas,
+        image: '',
+        partie: '',
+        commentaire,
+        qteNombre: qte.qteNombre,
+        qteUnite: qte.qteUnite,
+        blocId: id,
+        ordre,
+        createdByUid: cleanStr(actorUid, 128) || 'guest',
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  });
+
+  await batch.commit();
+}
+
+async function patchEventBlock_({ ev, cfg, actorName, blockId, body }) {
+  const id = cleanStr(blockId, 128);
+  if (!id) {
+    const err = new Error('Identifiant de bloc invalide.');
+    err.status = 400;
+    throw err;
+  }
+  const blockRef = db.collection('eventRecipeBlocks').doc(id);
+  const blockSnap = await blockRef.get();
+  if (!blockSnap.exists || (blockSnap.data() || {}).eventId !== ev.id) {
+    const err = new Error('Bloc recette introuvable dans cet événement.');
+    err.status = 404;
+    throw err;
+  }
+  const cur = blockSnap.data() || {};
+  const b = body && typeof body === 'object' ? body : {};
+  const now = FieldValue.serverTimestamp();
+  const upd = { updatedAt: now };
+
+  if (b.titre !== undefined) {
+    const t = cleanStr(b.titre, 200);
+    if (!t) {
+      const err = new Error('Titre du bloc manquant.');
+      err.status = 400;
+      throw err;
+    }
+    upd.titre = t;
+  }
+  if (b.categorie !== undefined && RECETTE_CATS.includes(b.categorie)) {
+    upd.categorie = b.categorie;
+  }
+  if (b.personnes !== undefined) {
+    upd.personnes = Math.max(1, Math.min(99, Math.round(Number(b.personnes) || 4)));
+  }
+  if (b.preparation !== undefined) {
+    upd.preparation = String(b.preparation == null ? '' : b.preparation).slice(0, 10000);
+  }
+  if (b.ordre !== undefined) {
+    const ord = cleanOrdreField_(Number(b.ordre));
+    if (ord !== null) upd.ordre = ord;
+  }
+
+  let moved = false;
+  let nextJour = cur.jour || '';
+  let nextRepas = validEventSlot(cur.repas, cfg.eventCats, !!nextJour);
+  if (b.jour !== undefined || b.repas !== undefined) {
+    const dest = resolveTargetSlot_(
+      ev,
+      cfg,
+      b.jour !== undefined ? b.jour : cur.jour,
+      b.repas !== undefined ? b.repas : cur.repas
+    );
+    if (dest.jour !== nextJour || dest.repas !== nextRepas) {
+      moved = true;
+      nextJour = dest.jour;
+      nextRepas = dest.repas;
+      upd.jour = nextJour;
+      upd.repas = nextRepas;
+      if (b.ordre === undefined) {
+        const blocksSnap = await db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get();
+        upd.ordre = Math.min(100000, blocksSnap.docs.filter((d) => {
+          const x = d.data() || {};
+          return d.id !== id && mapEventRepas(x.repas) === nextRepas && (x.jour || '') === nextJour;
+        }).length);
+      }
+    }
+  }
+
+  const batch = db.batch();
+  batch.update(blockRef, upd);
+  if (moved) {
+    const itemsSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
+    itemsSnap.docs.forEach((docSnap) => {
+      const it = docSnap.data() || {};
+      if (it.blocId === id) {
+        batch.update(docSnap.ref, {
+          jour: nextJour,
+          repas: nextRepas,
+          modifiePar: actorName,
+          updatedAt: now,
+        });
+      }
+    });
+  }
+  await batch.commit();
+}
+
+async function deleteEventBlock_({ ev, blockId }) {
+  const id = cleanStr(blockId, 128);
+  if (!id) {
+    const err = new Error('Identifiant de bloc invalide.');
+    err.status = 400;
+    throw err;
+  }
+  const blockRef = db.collection('eventRecipeBlocks').doc(id);
+  const blockSnap = await blockRef.get();
+  if (!blockSnap.exists || (blockSnap.data() || {}).eventId !== ev.id) {
+    const err = new Error('Bloc recette introuvable dans cet événement.');
+    err.status = 404;
+    throw err;
+  }
+  const itemsSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
+  const batch = db.batch();
+  batch.delete(blockRef);
+  itemsSnap.docs.forEach((docSnap) => {
+    const it = docSnap.data() || {};
+    if (it.blocId === id) batch.delete(docSnap.ref);
+  });
+  await batch.commit();
+}
+
+async function convertPartToBlock_({ ev, cfg, actorName, actorUid, body }) {
+  const b = body && typeof body === 'object' ? body : {};
+  const srcJour = validDay(b.jour);
+  const srcRepasRaw = String(b.repas || '').trim();
+  const srcRepasLegacy = srcRepasRaw === 'Dîner' ? 'Soir' : srcRepasRaw;
+  const srcRepasMapped = mapEventRepas(srcRepasRaw);
+  const partie = validPart(b.partie) || 'Plat';
+  if (!srcJour || !MEAL_TYPES.includes(srcRepasMapped)) {
+    const err = new Error('Créneau d’origine invalide.');
+    err.status = 400;
+    throw err;
+  }
+  const dest = resolveTargetSlot_(
+    ev,
+    cfg,
+    b.destJour !== undefined ? b.destJour : srcJour,
+    b.destRepas !== undefined ? b.destRepas : srcRepasMapped
+  );
+
+  const [titlesSnap, itemsSnap, blocksSnap] = await Promise.all([
+    db.collection('mealTitles').where('eventId', '==', ev.id).get(),
+    db.collection('eventItems').where('eventId', '==', ev.id).get(),
+    db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
+  ]);
+  const titleDoc = titlesSnap.docs.find((d) => {
+    const x = d.data() || {};
+    return x.jour === srcJour && x.repas === srcRepasLegacy && (validPart(x.partie) || 'Plat') === partie;
+  });
+  const titleData = titleDoc ? (titleDoc.data() || {}) : {};
+  const titre = cleanStr(b.titre !== undefined ? b.titre : (titleData.titre || partie), 200) || partie;
+  const preparation = String(b.preparation !== undefined ? b.preparation : (titleData.preparation || '')).slice(0, 10000);
+  const personnes = Math.max(1, Math.min(99, Math.round(Number(b.personnes) || 4)));
+  const ordre = Math.min(100000, blocksSnap.docs.filter((d) => {
+    const x = d.data() || {};
+    return mapEventRepas(x.repas) === dest.repas && (x.jour || '') === dest.jour;
+  }).length);
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  const ref = db.collection('eventRecipeBlocks').doc();
+  batch.set(ref, {
+    householdId: HOUSEHOLD_ID,
+    eventId: ev.id,
+    jour: dest.jour,
+    repas: dest.repas,
+    titre,
+    categorie: partie,
+    recetteId: '',
+    personnes,
+    preparation,
+    ordre,
+    createdByUid: cleanStr(actorUid, 128) || 'guest',
+    createdAt: now,
+    updatedAt: now,
+  });
+  if (titleDoc) batch.delete(titleDoc.ref);
+  itemsSnap.docs.forEach((docSnap) => {
+    const it = docSnap.data() || {};
+    if (it.jour === srcJour && mapEventRepas(it.repas) === srcRepasMapped && !it.blocId && (it.partie || 'Plat') === partie) {
+      batch.update(docSnap.ref, {
+        jour: dest.jour,
+        repas: dest.repas,
+        blocId: ref.id,
+        partie: '',
+        modifiePar: actorName,
+        updatedAt: now,
+      });
+    }
+  });
+  await batch.commit();
+  return ref.id;
+}
+
+app.patch('/api/invited-events/:eventId', requireVerifiedUser, async (req, res) => {
+  try {
+    const { event: ev, cfg } = await resolveInvitedEvent(req, req.params.eventId);
+    await updateEventMeta_(ev, cfg, req.body);
+    return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.post('/api/invited-events/:eventId/blocks', requireVerifiedUser, async (req, res) => {
+  try {
+    const { event: ev, cfg, displayName } = await resolveInvitedEvent(req, req.params.eventId);
+    await createEventBlock_({
+      ev,
+      cfg,
+      actorName: displayName,
+      actorUid: req.authUser.uid,
+      body: req.body,
+    });
+    return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.post('/api/invited-events/:eventId/blocks/convert-part', requireVerifiedUser, async (req, res) => {
+  try {
+    const { event: ev, cfg, displayName } = await resolveInvitedEvent(req, req.params.eventId);
+    await convertPartToBlock_({
+      ev,
+      cfg,
+      actorName: displayName,
+      actorUid: req.authUser.uid,
+      body: req.body,
+    });
+    return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.put('/api/invited-events/:eventId/blocks/:blockId', requireVerifiedUser, async (req, res) => {
+  try {
+    const { event: ev, cfg, displayName } = await resolveInvitedEvent(req, req.params.eventId);
+    await saveEventBlockFull_({
+      ev,
+      cfg,
+      actorName: displayName,
+      actorUid: req.authUser.uid,
+      blockId: req.params.blockId,
+      body: req.body,
+    });
+    return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.patch('/api/invited-events/:eventId/blocks/:blockId', requireVerifiedUser, async (req, res) => {
+  try {
+    const { event: ev, cfg, displayName } = await resolveInvitedEvent(req, req.params.eventId);
+    await patchEventBlock_({
+      ev,
+      cfg,
+      actorName: displayName,
+      blockId: req.params.blockId,
+      body: req.body,
+    });
+    return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.delete('/api/invited-events/:eventId/blocks/:blockId', requireVerifiedUser, async (req, res) => {
+  try {
+    const { event: ev } = await resolveInvitedEvent(req, req.params.eventId);
+    await deleteEventBlock_({ ev, blockId: req.params.blockId });
+    return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
 app.post('/api/invited-events/:eventId/items/move-batch', requireVerifiedUser, async (req, res) => {
   try {
     const { event: ev, cfg, displayName } = await resolveInvitedEvent(req, req.params.eventId);
@@ -1007,24 +1574,37 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
     const quantite = Math.max(1, Math.min(999, Math.round(Number(body.quantite) || 1)));
     const commentaire = cleanStr(body.commentaire, 1000);
     const qte = cleanQteFields_(body);
-    let repas = validSlot(body.repas, cfg.eventCats);
-    let jour = validDay(body.jour);
-    if (MEALS.includes(repas)) {
-      if (!ev.dateDebut || !jour || jour < ev.dateDebut || jour > ev.dateFin) {
-        repas = 'À classer';
-        jour = '';
+    const ordre = cleanOrdreField_(body.ordre);
+    const blocId = cleanStr(body.blocId, 128);
+    let jour = '';
+    let repas = 'À classer';
+    let partie = '';
+    let isMeal = false;
+
+    if (blocId) {
+      const bSnap = await db.collection('eventRecipeBlocks').doc(blocId).get();
+      if (!bSnap.exists || (bSnap.data() || {}).eventId !== ev.id) {
+        return res.status(400).json({ error: 'Bloc recette introuvable dans cet événement' });
       }
+      const bd = bSnap.data() || {};
+      jour = bd.jour || '';
+      repas = validEventSlot(bd.repas, cfg.eventCats, !!jour);
+      partie = '';
     } else {
-      jour = '';
+      const dest = resolveTargetSlot_(ev, cfg, body.jour, body.repas);
+      jour = dest.jour;
+      repas = dest.repas;
+      isMeal = dest.isMeal;
+      partie = isMeal ? (validPart(body.partie) || 'Plat') : '';
     }
-    const partie = MEALS.includes(repas) ? (validPart(body.partie) || 'Plat') : '';
 
     const existingSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
     const dup = existingSnap.docs.some((doc) => {
       const it = doc.data() || {};
       if (norm(it.name) !== norm(name) || validRayon(it.rayon, cfg.themes) !== rayon) return false;
-      if (validSlot(it.repas, cfg.eventCats) !== repas) return false;
-      if (MEALS.includes(repas)) {
+      if (blocId) return (it.blocId || '') === blocId;
+      if (validEventSlot(it.repas, cfg.eventCats, !!(it.jour || '')) !== repas) return false;
+      if (isMeal) {
         return (it.jour || '') === jour && (it.partie || 'Plat') === partie;
       }
       return true;
@@ -1032,7 +1612,7 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
 
     if (!dup) {
       const now = FieldValue.serverTimestamp();
-      await db.collection('eventItems').add({
+      const data = {
         householdId: HOUSEHOLD_ID,
         eventId: ev.id,
         name,
@@ -1048,10 +1628,13 @@ app.post('/api/invited-events/:eventId/items', requireVerifiedUser, async (req, 
         commentaire,
         qteNombre: qte.qteNombre,
         qteUnite: qte.qteUnite,
+        ...(blocId ? { blocId } : {}),
+        ...(ordre !== null ? { ordre } : {}),
         createdByUid: req.authUser.uid,
         createdAt: now,
         updatedAt: now,
-      });
+      };
+      await db.collection('eventItems').add(data);
     }
 
     return res.json(await buildInvitedEventsPayload(req.callerEmail, req.authUser));
@@ -1078,7 +1661,6 @@ app.patch('/api/invited-events/:eventId/items/:itemId', requireVerifiedUser, asy
       modifiePar: displayName,
       updatedAt: FieldValue.serverTimestamp(),
     };
-    let nextRepas = validSlot(cur.repas, cfg.eventCats);
     if (fields.name !== undefined) {
       const n = cleanStr(fields.name, 200);
       if (!n) return res.status(400).json({ error: 'Nom de l’article manquant' });
@@ -1087,18 +1669,27 @@ app.patch('/api/invited-events/:eventId/items/:itemId', requireVerifiedUser, asy
     if (fields.rayon !== undefined) next.rayon = validRayon(fields.rayon, cfg.themes);
     if (fields.quantite !== undefined) next.quantite = Math.max(1, Math.min(999, Math.round(Number(fields.quantite) || 1)));
     if (fields.achete !== undefined) next.achete = fields.achete === true;
-    if (fields.repas !== undefined) {
-      nextRepas = validSlot(fields.repas, cfg.eventCats);
-      next.repas = nextRepas;
-    }
-    if (fields.jour !== undefined) next.jour = validDay(fields.jour);
-    if (!MEALS.includes(nextRepas)) {
-      next.jour = '';
-      next.partie = '';
-    } else if (fields.partie !== undefined || fields.repas !== undefined) {
-      next.partie = validPart(fields.partie !== undefined ? fields.partie : cur.partie) || 'Plat';
+    if (fields.repas !== undefined || fields.jour !== undefined) {
+      const dest = resolveTargetSlot_(
+        ev,
+        cfg,
+        fields.jour !== undefined ? fields.jour : cur.jour,
+        fields.repas !== undefined ? fields.repas : cur.repas
+      );
+      next.jour = dest.jour;
+      next.repas = dest.repas;
+      if (!dest.isMeal) next.partie = '';
+      else if (fields.partie !== undefined || fields.repas !== undefined) {
+        next.partie = validPart(fields.partie !== undefined ? fields.partie : cur.partie) || 'Plat';
+      }
+    } else if (fields.partie !== undefined && cur.jour && isMealTypeOrLegacy(cur.repas)) {
+      next.partie = validPart(fields.partie) || 'Plat';
     }
     if (fields.commentaire !== undefined) next.commentaire = cleanStr(fields.commentaire, 1000);
+    if (fields.ordre !== undefined) {
+      const ord = cleanOrdreField_(Number(fields.ordre));
+      if (ord !== null) next.ordre = ord;
+    }
     if (fields.qteNombre !== undefined || fields.qteUnite !== undefined) {
       const qte = cleanQteFields_({
         qteNombre: fields.qteNombre !== undefined ? fields.qteNombre : cur.qteNombre,
@@ -1177,36 +1768,50 @@ app.post('/api/invited-events/:eventId/meals/swap', requireVerifiedUser, async (
   try {
     const { event: ev, displayName } = await resolveInvitedEvent(req, req.params.eventId);
     const body = req.body || {};
-    const a = validMealSlot(ev, body.aJour, body.aRepas);
-    const b = validMealSlot(ev, body.bJour, body.bRepas);
+    const a = validEventMealSlot(ev, body.aJour, body.aRepas);
+    const b = validEventMealSlot(ev, body.bJour, body.bRepas);
     if (a.jour === b.jour && a.repas === b.repas) {
       return res.status(400).json({ error: 'Choisis un autre repas' });
     }
 
-    const [itemsSnap, titlesSnap] = await Promise.all([
+    const [itemsSnap, titlesSnap, blocksSnap] = await Promise.all([
       db.collection('eventItems').where('eventId', '==', ev.id).get(),
       db.collection('mealTitles').where('eventId', '==', ev.id).get(),
+      db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
     ]);
     const batch = db.batch();
     let count = 0;
     const now = FieldValue.serverTimestamp();
     for (const doc of itemsSnap.docs) {
       const it = doc.data() || {};
+      const r = mapEventRepas(it.repas);
       let dest = null;
-      if (it.jour === a.jour && it.repas === a.repas) dest = b;
-      else if (it.jour === b.jour && it.repas === b.repas) dest = a;
+      if (it.jour === a.jour && r === a.repas) dest = b;
+      else if (it.jour === b.jour && r === b.repas) dest = a;
       if (dest) {
         batch.update(doc.ref, { jour: dest.jour, repas: dest.repas, modifiePar: displayName, updatedAt: now });
         count++;
       }
     }
-    for (const doc of titlesSnap.docs) {
-      const t = doc.data() || {};
+    for (const doc of blocksSnap.docs) {
+      const bl = doc.data() || {};
+      const r = mapEventRepas(bl.repas);
       let dest = null;
-      if (t.jour === a.jour && t.repas === a.repas) dest = b;
-      else if (t.jour === b.jour && t.repas === b.repas) dest = a;
+      if (bl.jour === a.jour && r === a.repas) dest = b;
+      else if (bl.jour === b.jour && r === b.repas) dest = a;
       if (dest) {
         batch.update(doc.ref, { jour: dest.jour, repas: dest.repas, updatedAt: now });
+        count++;
+      }
+    }
+    for (const doc of titlesSnap.docs) {
+      const t = doc.data() || {};
+      const r = mapEventRepas(t.repas);
+      let dest = null;
+      if (t.jour === a.jour && r === a.repas) dest = b;
+      else if (t.jour === b.jour && r === b.repas) dest = a;
+      if (dest && (dest.repas === 'Midi' || dest.repas === 'Dîner')) {
+        batch.update(doc.ref, { jour: dest.jour, repas: dest.repas === 'Dîner' ? 'Soir' : 'Midi', updatedAt: now });
         count++;
       }
     }
@@ -1221,19 +1826,29 @@ app.post('/api/invited-events/:eventId/meals/move', requireVerifiedUser, async (
   try {
     const { event: ev, displayName } = await resolveInvitedEvent(req, req.params.eventId);
     const body = req.body || {};
-    const a = validMealSlot(ev, body.aJour, body.aRepas);
-    const b = validMealSlot(ev, body.bJour, body.bRepas);
+    const a = validEventMealSlot(ev, body.aJour, body.aRepas);
+    const b = validEventMealSlot(ev, body.bJour, body.bRepas);
     if (a.jour === b.jour && a.repas === b.repas) {
       return res.status(400).json({ error: 'Choisis un autre repas' });
     }
-    const itemsSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
+    const [itemsSnap, blocksSnap] = await Promise.all([
+      db.collection('eventItems').where('eventId', '==', ev.id).get(),
+      db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
+    ]);
     const batch = db.batch();
     let count = 0;
     const now = FieldValue.serverTimestamp();
     for (const doc of itemsSnap.docs) {
       const it = doc.data() || {};
-      if (it.jour === a.jour && it.repas === a.repas) {
+      if (it.jour === a.jour && mapEventRepas(it.repas) === a.repas) {
         batch.update(doc.ref, { jour: b.jour, repas: b.repas, modifiePar: displayName, updatedAt: now });
+        count++;
+      }
+    }
+    for (const doc of blocksSnap.docs) {
+      const bl = doc.data() || {};
+      if (bl.jour === a.jour && mapEventRepas(bl.repas) === a.repas) {
+        batch.update(doc.ref, { jour: b.jour, repas: b.repas, updatedAt: now });
         count++;
       }
     }
@@ -1248,13 +1863,13 @@ app.post('/api/invited-events/:eventId/meals/clear', requireVerifiedUser, async 
   try {
     const { event: ev } = await resolveInvitedEvent(req, req.params.eventId);
     const body = req.body || {};
-    const slot = validMealSlot(ev, body.jour, body.repas);
+    const slot = validEventMealSlot(ev, body.jour, body.repas);
     const itemsSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
     const batch = db.batch();
     let count = 0;
     for (const doc of itemsSnap.docs) {
       const it = doc.data() || {};
-      if (it.jour === slot.jour && it.repas === slot.repas) {
+      if (it.jour === slot.jour && mapEventRepas(it.repas) === slot.repas) {
         batch.delete(doc.ref);
         count++;
       }
@@ -1365,6 +1980,76 @@ app.post('/api/guest/items/move-batch', async (req, res) => {
   }
 });
 
+app.post('/api/guest/blocks', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const prenom = requirePrenom(body.prenom);
+    const ev = await resolveGuestEvent(body.code);
+    const cfg = await getConfig();
+    await createEventBlock_({
+      ev,
+      cfg,
+      actorName: prenom,
+      actorUid: `guest:${prenom}`.slice(0, 128),
+      body,
+    });
+    return res.json(await buildGuestData(ev));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.put('/api/guest/blocks/:blockId', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const prenom = requirePrenom(body.prenom);
+    const ev = await resolveGuestEvent(body.code);
+    const cfg = await getConfig();
+    await saveEventBlockFull_({
+      ev,
+      cfg,
+      actorName: prenom,
+      actorUid: `guest:${prenom}`.slice(0, 128),
+      blockId: req.params.blockId,
+      body,
+    });
+    return res.json(await buildGuestData(ev));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.patch('/api/guest/blocks/:blockId', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const prenom = requirePrenom(body.prenom);
+    const ev = await resolveGuestEvent(body.code);
+    const cfg = await getConfig();
+    await patchEventBlock_({
+      ev,
+      cfg,
+      actorName: prenom,
+      blockId: req.params.blockId,
+      body,
+    });
+    return res.json(await buildGuestData(ev));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+app.delete('/api/guest/blocks/:blockId', async (req, res) => {
+  try {
+    const body = req.body || {};
+    requirePrenom(body.prenom);
+    const ev = await resolveGuestEvent(body.code);
+    await deleteEventBlock_({ ev, blockId: req.params.blockId });
+    return res.json(await buildGuestData(ev));
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
 app.post('/api/guest/items', async (req, res) => {
   try {
     const body = req.body || {};
@@ -1378,24 +2063,37 @@ app.post('/api/guest/items', async (req, res) => {
     const quantite = Math.max(1, Math.min(999, Math.round(Number(body.quantite) || 1)));
     const commentaire = cleanStr(body.commentaire, 1000);
     const qte = cleanQteFields_(body);
-    let repas = validSlot(body.repas, cfg.eventCats);
-    let jour = validDay(body.jour);
-    if (MEALS.includes(repas)) {
-      if (!ev.dateDebut || !jour || jour < ev.dateDebut || jour > ev.dateFin) {
-        repas = 'À classer';
-        jour = '';
+    const ordre = cleanOrdreField_(body.ordre);
+    const blocId = cleanStr(body.blocId, 128);
+    let jour = '';
+    let repas = 'À classer';
+    let partie = '';
+    let isMeal = false;
+
+    if (blocId) {
+      const bSnap = await db.collection('eventRecipeBlocks').doc(blocId).get();
+      if (!bSnap.exists || (bSnap.data() || {}).eventId !== ev.id) {
+        return res.status(400).json({ error: 'Bloc recette introuvable dans cet événement' });
       }
+      const bd = bSnap.data() || {};
+      jour = bd.jour || '';
+      repas = validEventSlot(bd.repas, cfg.eventCats, !!jour);
+      partie = '';
     } else {
-      jour = '';
+      const dest = resolveTargetSlot_(ev, cfg, body.jour, body.repas);
+      jour = dest.jour;
+      repas = dest.repas;
+      isMeal = dest.isMeal;
+      partie = isMeal ? (validPart(body.partie) || 'Plat') : '';
     }
-    const partie = MEALS.includes(repas) ? (validPart(body.partie) || 'Plat') : '';
 
     const existingSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
     const dup = existingSnap.docs.some((doc) => {
       const it = doc.data() || {};
       if (norm(it.name) !== norm(name) || validRayon(it.rayon, cfg.themes) !== rayon) return false;
-      if (validSlot(it.repas, cfg.eventCats) !== repas) return false;
-      if (MEALS.includes(repas)) {
+      if (blocId) return (it.blocId || '') === blocId;
+      if (validEventSlot(it.repas, cfg.eventCats, !!(it.jour || '')) !== repas) return false;
+      if (isMeal) {
         return (it.jour || '') === jour && (it.partie || 'Plat') === partie;
       }
       return true;
@@ -1419,6 +2117,8 @@ app.post('/api/guest/items', async (req, res) => {
         commentaire,
         qteNombre: qte.qteNombre,
         qteUnite: qte.qteUnite,
+        ...(blocId ? { blocId } : {}),
+        ...(ordre !== null ? { ordre } : {}),
         createdByUid: `guest:${prenom}`.slice(0, 128),
         createdAt: now,
         updatedAt: now,
@@ -1453,7 +2153,6 @@ app.patch('/api/guest/items/:itemId', async (req, res) => {
       updatedAt: FieldValue.serverTimestamp(),
     };
 
-    let nextRepas = validSlot(cur.repas, cfg.eventCats);
     if (fields.name !== undefined) {
       const n = cleanStr(fields.name, 200);
       if (!n) return res.status(400).json({ error: 'Nom de l’article manquant' });
@@ -1462,18 +2161,27 @@ app.patch('/api/guest/items/:itemId', async (req, res) => {
     if (fields.rayon !== undefined) next.rayon = validRayon(fields.rayon, cfg.themes);
     if (fields.quantite !== undefined) next.quantite = Math.max(1, Math.min(999, Math.round(Number(fields.quantite) || 1)));
     if (fields.achete !== undefined) next.achete = fields.achete === true;
-    if (fields.repas !== undefined) {
-      nextRepas = validSlot(fields.repas, cfg.eventCats);
-      next.repas = nextRepas;
-    }
-    if (fields.jour !== undefined) next.jour = validDay(fields.jour);
-    if (!MEALS.includes(nextRepas)) {
-      next.jour = '';
-      next.partie = '';
-    } else if (fields.partie !== undefined || fields.repas !== undefined) {
-      next.partie = validPart(fields.partie !== undefined ? fields.partie : cur.partie) || 'Plat';
+    if (fields.repas !== undefined || fields.jour !== undefined) {
+      const dest = resolveTargetSlot_(
+        ev,
+        cfg,
+        fields.jour !== undefined ? fields.jour : cur.jour,
+        fields.repas !== undefined ? fields.repas : cur.repas
+      );
+      next.jour = dest.jour;
+      next.repas = dest.repas;
+      if (!dest.isMeal) next.partie = '';
+      else if (fields.partie !== undefined || fields.repas !== undefined) {
+        next.partie = validPart(fields.partie !== undefined ? fields.partie : cur.partie) || 'Plat';
+      }
+    } else if (fields.partie !== undefined && cur.jour && isMealTypeOrLegacy(cur.repas)) {
+      next.partie = validPart(fields.partie) || 'Plat';
     }
     if (fields.commentaire !== undefined) next.commentaire = cleanStr(fields.commentaire, 1000);
+    if (fields.ordre !== undefined) {
+      const ord = cleanOrdreField_(Number(fields.ordre));
+      if (ord !== null) next.ordre = ord;
+    }
     if (fields.qteNombre !== undefined || fields.qteUnite !== undefined) {
       const qte = cleanQteFields_({
         qteNombre: fields.qteNombre !== undefined ? fields.qteNombre : cur.qteNombre,
@@ -1557,15 +2265,16 @@ app.post('/api/guest/meals/swap', async (req, res) => {
     const body = req.body || {};
     const prenom = requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const a = validMealSlot(ev, body.aJour, body.aRepas);
-    const b = validMealSlot(ev, body.bJour, body.bRepas);
+    const a = validEventMealSlot(ev, body.aJour, body.aRepas);
+    const b = validEventMealSlot(ev, body.bJour, body.bRepas);
     if (a.jour === b.jour && a.repas === b.repas) {
       return res.status(400).json({ error: 'Choisis un autre repas' });
     }
 
-    const [itemsSnap, titlesSnap] = await Promise.all([
+    const [itemsSnap, titlesSnap, blocksSnap] = await Promise.all([
       db.collection('eventItems').where('eventId', '==', ev.id).get(),
       db.collection('mealTitles').where('eventId', '==', ev.id).get(),
+      db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
     ]);
 
     const batch = db.batch();
@@ -1574,21 +2283,34 @@ app.post('/api/guest/meals/swap', async (req, res) => {
 
     for (const doc of itemsSnap.docs) {
       const it = doc.data() || {};
+      const r = mapEventRepas(it.repas);
       let dest = null;
-      if (it.jour === a.jour && it.repas === a.repas) dest = b;
-      else if (it.jour === b.jour && it.repas === b.repas) dest = a;
+      if (it.jour === a.jour && r === a.repas) dest = b;
+      else if (it.jour === b.jour && r === b.repas) dest = a;
       if (dest) {
         batch.update(doc.ref, { jour: dest.jour, repas: dest.repas, modifiePar: prenom, updatedAt: now });
         count++;
       }
     }
-    for (const doc of titlesSnap.docs) {
-      const t = doc.data() || {};
+    for (const doc of blocksSnap.docs) {
+      const bl = doc.data() || {};
+      const r = mapEventRepas(bl.repas);
       let dest = null;
-      if (t.jour === a.jour && t.repas === a.repas) dest = b;
-      else if (t.jour === b.jour && t.repas === b.repas) dest = a;
+      if (bl.jour === a.jour && r === a.repas) dest = b;
+      else if (bl.jour === b.jour && r === b.repas) dest = a;
       if (dest) {
         batch.update(doc.ref, { jour: dest.jour, repas: dest.repas, updatedAt: now });
+        count++;
+      }
+    }
+    for (const doc of titlesSnap.docs) {
+      const t = doc.data() || {};
+      const r = mapEventRepas(t.repas);
+      let dest = null;
+      if (t.jour === a.jour && r === a.repas) dest = b;
+      else if (t.jour === b.jour && r === b.repas) dest = a;
+      if (dest && (dest.repas === 'Midi' || dest.repas === 'Dîner')) {
+        batch.update(doc.ref, { jour: dest.jour, repas: dest.repas === 'Dîner' ? 'Soir' : 'Midi', updatedAt: now });
         count++;
       }
     }
@@ -1604,20 +2326,30 @@ app.post('/api/guest/meals/move', async (req, res) => {
     const body = req.body || {};
     const prenom = requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const a = validMealSlot(ev, body.aJour, body.aRepas);
-    const b = validMealSlot(ev, body.bJour, body.bRepas);
+    const a = validEventMealSlot(ev, body.aJour, body.aRepas);
+    const b = validEventMealSlot(ev, body.bJour, body.bRepas);
     if (a.jour === b.jour && a.repas === b.repas) {
       return res.status(400).json({ error: 'Choisis un autre repas' });
     }
 
-    const itemsSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
+    const [itemsSnap, blocksSnap] = await Promise.all([
+      db.collection('eventItems').where('eventId', '==', ev.id).get(),
+      db.collection('eventRecipeBlocks').where('eventId', '==', ev.id).get(),
+    ]);
     const batch = db.batch();
     let count = 0;
     const now = FieldValue.serverTimestamp();
     for (const doc of itemsSnap.docs) {
       const it = doc.data() || {};
-      if (it.jour === a.jour && it.repas === a.repas) {
+      if (it.jour === a.jour && mapEventRepas(it.repas) === a.repas) {
         batch.update(doc.ref, { jour: b.jour, repas: b.repas, modifiePar: prenom, updatedAt: now });
+        count++;
+      }
+    }
+    for (const doc of blocksSnap.docs) {
+      const bl = doc.data() || {};
+      if (bl.jour === a.jour && mapEventRepas(bl.repas) === a.repas) {
+        batch.update(doc.ref, { jour: b.jour, repas: b.repas, updatedAt: now });
         count++;
       }
     }
@@ -1633,14 +2365,14 @@ app.post('/api/guest/meals/clear', async (req, res) => {
     const body = req.body || {};
     requirePrenom(body.prenom);
     const ev = await resolveGuestEvent(body.code);
-    const slot = validMealSlot(ev, body.jour, body.repas);
+    const slot = validEventMealSlot(ev, body.jour, body.repas);
 
     const itemsSnap = await db.collection('eventItems').where('eventId', '==', ev.id).get();
     const batch = db.batch();
     let count = 0;
     for (const doc of itemsSnap.docs) {
       const it = doc.data() || {};
-      if (it.jour === slot.jour && it.repas === slot.repas) {
+      if (it.jour === slot.jour && mapEventRepas(it.repas) === slot.repas) {
         batch.delete(doc.ref);
         count++;
       }

@@ -49,6 +49,7 @@ rules_version = '2';
 //   partie (''|'Entrée'|'Plat'|'Dessert'), commentaire (string <=1000),
 //   qteNombre (optional number 0..1000000 or null), qteUnite (optional string <=40),
 //   blocId (optional string <=128, '' or FK -> /eventRecipeBlocks),
+//   ordre (optional int 0..100000),
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /mealTitles/{titleId}
 //   fields: householdId ('famille-bueno'), eventId (string 1..128 single-segment, immutable FK -> /events),
@@ -316,7 +317,7 @@ service cloud.firestore {
 
     function isValidEventItem(data) {
       return hasRequiredFields(['householdId', 'eventId', 'name', 'rayon', 'quantite', 'achete', 'ajoutePar', 'modifiePar', 'jour', 'repas', 'image', 'partie', 'commentaire', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'eventId', 'name', 'rayon', 'quantite', 'achete', 'ajoutePar', 'modifiePar', 'jour', 'repas', 'image', 'partie', 'commentaire', 'qteNombre', 'qteUnite', 'blocId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'eventId', 'name', 'rayon', 'quantite', 'achete', 'ajoutePar', 'modifiePar', 'jour', 'repas', 'image', 'partie', 'commentaire', 'qteNombre', 'qteUnite', 'blocId', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && isSingleSegmentId(data.eventId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
@@ -335,6 +336,7 @@ service cloud.firestore {
         && (!('qteNombre' in data) || data.qteNombre == null || (data.qteNombre is number && data.qteNombre >= 0 && data.qteNombre <= 1000000))
         && (!('qteUnite' in data) || (data.qteUnite is string && data.qteUnite.size() <= 40))
         && (!('blocId' in data) || data.blocId == '' || isSingleSegmentId(data.blocId))
+        && (!('ordre' in data) || (data.ordre is int && data.ordre >= 0 && data.ordre <= 100000))
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

@@ -157,6 +157,7 @@
     <label style="font-size:13px;color:#5a6b5a">Unité<select id="giUnit" style="margin-top:4px" onchange="updateIngPerPersHint_()"></select></label>
     <div class="wide ing-per-pers-hint" id="giPerPersHint" style="display:none"></div>
     <label class="wide" style="font-size:13px;color:#5a6b5a">Rayon<select id="giRayon" style="margin-top:4px"></select></label>
+    <label class="wide" id="giCommentWrap" style="display:none;font-size:13px;color:#5a6b5a">Commentaire<input id="giComment" placeholder="Précision…" style="margin-top:4px"></label>
   </div>
   <div class="ingactions"><button type="button" class="grey" onclick="closeIngEdit()">Annuler</button><button type="button" onclick="saveIngEdit()">Enregistrer</button></div>
 </div></div>
@@ -295,11 +296,13 @@
       <button type="button" aria-label="Augmenter le nombre de personnes" onclick="blockStepPers(1)">＋</button>
     </div>
   </div>
-  <div class="flabel" style="padding-left:0">Recette liée (optionnel)</div>
-  <div class="sub" id="blockRecetteSel">Aucune recette liée</div>
-  <div class="findbox"><span>🔍</span><input id="blockRecetteSearch" placeholder="Chercher une recette…" oninput="renderBlockEditor_()"></div>
-  <div id="blockRecetteList" class="import-recette-list"></div>
-  <label class="sub" style="display:block;margin:8px 0"><input type="checkbox" id="blockImportIngs" checked> Importer les ingrédients de la recette dans le bloc</label>
+  <div id="blockLinkedRecetteWrap">
+    <div class="flabel" style="padding-left:0">Recette liée (optionnel)</div>
+    <div class="sub" id="blockRecetteSel">Aucune recette liée</div>
+    <div class="findbox"><span>🔍</span><input id="blockRecetteSearch" placeholder="Chercher une recette…" oninput="renderBlockEditor_()"></div>
+    <div id="blockRecetteList" class="import-recette-list"></div>
+    <label class="sub" style="display:block;margin:8px 0"><input type="checkbox" id="blockImportIngs" checked> Importer les ingrédients de la recette dans le bloc</label>
+  </div>
   <div class="flabel" style="padding-left:0">Préparation</div>
   <textarea id="blockPrepInput" rows="5" placeholder="Les étapes de la recette, dans l'ordre…"></textarea>
   <button onclick="saveBlockEditor()">Enregistrer le bloc</button>

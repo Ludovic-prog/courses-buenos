@@ -136,11 +136,36 @@
         "image": { "type": "string", "maxLength": 2048 },
         "partie": { "type": "string", "enum": ["", "Entrée", "Plat", "Dessert"] },
         "commentaire": { "type": "string", "maxLength": 1000 },
+        "qteNombre": { "type": ["number", "null"], "minimum": 0, "maximum": 1000000 },
+        "qteUnite": { "type": "string", "maxLength": 40 },
+        "blocId": { "type": "string", "maxLength": 128 },
+        "ordre": { "type": "integer", "minimum": 0, "maximum": 100000 },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "description": "Firestore timestamp" },
         "updatedAt": { "type": "string", "description": "Firestore timestamp" }
       },
       "required": ["householdId", "eventId", "name", "rayon", "quantite", "achete", "ajoutePar", "modifiePar", "jour", "repas", "image", "partie", "commentaire", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "EventRecipeBlock": {
+      "title": "EventRecipeBlock",
+      "description": "Bloc recette copié ou créé librement dans un événement.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 64 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "jour": { "type": "string", "maxLength": 10 },
+        "repas": { "type": "string", "maxLength": 40 },
+        "titre": { "type": "string", "maxLength": 200 },
+        "categorie": { "type": "string", "enum": ["Apéro", "Entrée", "Plat", "Dessert", "Boisson"] },
+        "recetteId": { "type": "string", "maxLength": 128 },
+        "personnes": { "type": "integer", "minimum": 1, "maximum": 99 },
+        "preparation": { "type": "string", "maxLength": 10000 },
+        "ordre": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" },
+        "updatedAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "eventId", "jour", "repas", "titre", "categorie", "recetteId", "personnes", "preparation", "ordre", "createdByUid", "createdAt", "updatedAt"]
     },
     "MealTitle": {
       "title": "MealTitle",
@@ -212,6 +237,7 @@
     "/recetteIngredients/{ingId}": { "schema": "RecetteIngredient", "description": "Ingrédients structurés des recettes." },
     "/events/{eventId}": { "schema": "Event", "description": "Événements et invités par email Google." },
     "/eventItems/{itemId}": { "schema": "EventItem", "description": "Articles des événements." },
+    "/eventRecipeBlocks/{blockId}": { "schema": "EventRecipeBlock", "description": "Blocs recette des événements." },
     "/mealTitles/{titleId}": { "schema": "MealTitle", "description": "Titres et préparations des repas d'événements." },
     "/eventShares/{eventId}": { "schema": "EventShare", "description": "Codes partagés hachés (serveur uniquement)." },
     "/guestRateLimits/{codeKey}": { "schema": "GuestRateLimit", "description": "Protection anti-bruteforce invité (serveur uniquement)." },
