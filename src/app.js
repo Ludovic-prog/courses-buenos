@@ -1133,6 +1133,10 @@ function show(v) {
   currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
   recetteCatMenuOpen = false; ficheFieldEdit = '';
   ficheEtapesEditing = false; ficheEtapesDraft = null;
+  recetteEditing = false; recetteEditDraft = null; recetteEditDirty = false;
+  ficheSession = null; prepColorMenuOpen = false; editPrepFabOpen = false;
+  const detBox = $('viewRecetteDetail'); if (detBox) delete detBox.dataset.editMounted;
+  syncEtapesEditingChrome_();
   blockFicheKey = '';
   $('viewCourses').style.display = v === 'courses' ? '' : 'none';
   $('viewRecettes').style.display = v === 'recettes' ? '' : 'none';
@@ -1680,8 +1684,8 @@ function deleteCourseFromEdit() {
   if (!editingCourseId) return;
   askDeleteCourse(editingCourseId, true);
 }
-function askDeleteRecette(id) {
-  if (!delPressOk_('r' + id)) return;
+function askDeleteRecette(id, skipGuard) {
+  if (!skipGuard && !delPressOk_('r' + id)) return;
   const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
   confirmCallback = null;
   deleteTarget = { type: 'recette', id };
@@ -1740,6 +1744,10 @@ async function doDelete() {
       if (openRecetteId === t.id) {
         releaseWakeLock(true);
         const fromRecap = recetteReturnTo === 'recap';
+        recetteEditing = false; recetteEditDraft = null; recetteEditDirty = false;
+        ficheSession = null; prepColorMenuOpen = false; editPrepFabOpen = false;
+        const detBox = $('viewRecetteDetail'); if (detBox) delete detBox.dataset.editMounted;
+        syncEtapesEditingChrome_();
         openRecetteId = null;
         if (fromRecap) closeRecette();
       }
@@ -1950,6 +1958,7 @@ function closeRecette() {
   prepColorMenuOpen = false; editPrepFabOpen = false;
   ficheSession = null; ficheSelectedPlacementId = null; fichePreviewOpen = false;
   _ficheStage = null; _ficheRenderDeferred = false;
+  const detBox = $('viewRecetteDetail'); if (detBox) delete detBox.dataset.editMounted;
   syncEtapesEditingChrome_();
   if (recetteReturnTo === 'recap') {
     backToRecapFromPane();
@@ -3073,14 +3082,6 @@ function fichePageHtml_(r, selPlId) {
       `<button type="button" class="fiche-cook-btn" title="${esc(cookTitle)}" onclick="cookFromFiche()">🍳 Cuisiner <span class="fiche-cook-pers">${cookPers}</span></button>` +
     `</div>`;
 
-  const navHtml = (ficheSession && ficheSession.items.length >= 2)
-    ? `<div class="fiche-nav" id="ficheNav">` +
-        `<button type="button" class="fiche-nav-btn" id="fichePrevBtn" onclick="ficheSessionPrev()" aria-label="Recette précédente">‹</button>` +
-        `<span class="fiche-nav-pos" id="ficheNavPos">${ficheSession.idx + 1} / ${ficheSession.items.length}</span>` +
-        `<button type="button" class="fiche-nav-btn" id="ficheNextBtn" onclick="ficheSessionNext()" aria-label="Recette suivante">›</button>` +
-      `</div>`
-    : '';
-
   const subbarHtml =
     `<div class="recette-subbar" style="margin-top:10px">` +
       `<div class="rmeta-list">` +
@@ -3221,7 +3222,7 @@ function fichePageHtml_(r, selPlId) {
       previewBodyHtml +
     `</div>`;
 
-  return headHtml + navHtml + subbarHtml + datesHtml + buyHtml + previewHtml;
+  return headHtml + subbarHtml + datesHtml + buyHtml + previewHtml;
 }
 
 function getFicheActiveTarget_() {
@@ -3459,7 +3460,7 @@ function openRecetteEdit() {
   prepColorMenuOpen = false;
   editPrepFabOpen = false;
   syncEtapesEditingChrome_();
-  renderRecetteDetail();
+  renderRecetteEditNow_();
   syncModalHistory();
   window.scrollTo(0, 0);
 }
@@ -3498,12 +3499,12 @@ function setRecetteEditTab(tab) {
   recetteEditTab = tab === 'prep' ? 'prep' : 'ings';
   prepColorMenuOpen = false;
   editPrepFabOpen = false;
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function setEditRecalcMode(m) {
   recetteEditRecalcMode = m === 'keep' ? 'keep' : 'recalc';
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function stepEditBasePersons(delta) {
@@ -3519,7 +3520,7 @@ function stepEditBasePersons(delta) {
   }
   d.basePersons = newP;
   recetteEditDirty = true;
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function onEditRecetteMetaInput(field, val) {
@@ -3536,7 +3537,7 @@ function deleteDraftIng(ingId) {
   d.ings.splice(idx, 1);
   if (removed && !String(removed.id).startsWith('tmp-')) d.deletedIngIds.push(removed.id);
   recetteEditDirty = true;
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function onEditFabClick() {
@@ -3545,7 +3546,7 @@ function onEditFabClick() {
     openIngEdit(null);
   } else {
     editPrepFabOpen = !editPrepFabOpen;
-    renderRecetteDetail();
+    renderRecetteEditNow_();
   }
 }
 
@@ -3563,7 +3564,7 @@ function addPrepItem_(type, insertAt) {
   recetteEditDirty = true;
   editPrepFabOpen = false;
   prepColorMenuOpen = false;
-  renderRecetteDetail();
+  renderRecetteEditNow_();
   requestAnimationFrame(() => {
     const el = document.querySelector(`[data-prep-id="${id}"]`);
     if (el) { el.focus(); if (type === 'section' && el.select) el.select(); }
@@ -3585,7 +3586,7 @@ function deleteDraftPrepItem(id) {
   const d = recetteEditDraft; if (!d) return;
   d.prep = d.prep.filter((x) => x.id !== id);
   recetteEditDirty = true;
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function toggleDraftPrepType(id) {
@@ -3598,7 +3599,7 @@ function toggleDraftPrepType(id) {
     d.prep[idx] = { id: it.id, type: 'section', text: stripTags_(it.html || '') };
   }
   recetteEditDirty = true;
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function onPrepSecInput(id, val) {
@@ -3650,15 +3651,15 @@ function prepFmtCmd(cmd) {
 function togglePrepColorMenu() {
   savePrepSelection_();
   prepColorMenuOpen = !prepColorMenuOpen;
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function applyPrepColor(colorCls) {
   prepColorMenuOpen = false;
   const el = restorePrepSelection_();
-  if (!el) { renderRecetteDetail(); msg('Sélectionne du texte dans une étape'); return; }
+  if (!el) { renderRecetteEditNow_(); msg('Sélectionne du texte dans une étape'); return; }
   const sel = window.getSelection();
-  if (!sel || !sel.rangeCount || sel.isCollapsed) { renderRecetteDetail(); msg('Sélectionne le texte à colorer'); return; }
+  if (!sel || !sel.rangeCount || sel.isCollapsed) { renderRecetteEditNow_(); msg('Sélectionne le texte à colorer'); return; }
   const range = sel.getRangeAt(0);
   if (colorCls && ETAPES_COLOR_IDS_.has(colorCls)) {
     const sp = document.createElement('span');
@@ -3676,7 +3677,7 @@ function applyPrepColor(colorCls) {
     range.insertNode(frag);
   }
   onPrepStepInput(_lastPrepFocusId, el);
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function openPrepImport() {
@@ -3706,7 +3707,7 @@ function doPrepImport(replace) {
   else d.prep.push(...items);
   recetteEditDirty = true;
   msg(`${items.length} bloc(s) importé(s)`);
-  renderRecetteDetail();
+  renderRecetteEditNow_();
 }
 
 function bindEditPrepDrag_() {
@@ -3767,7 +3768,7 @@ function bindEditPrepDrag_() {
         insertAt = Math.max(0, Math.min(arr.length, insertAt));
         arr.splice(insertAt, 0, ...moved);
         recetteEditDirty = true;
-        renderRecetteDetail();
+        renderRecetteEditNow_();
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
@@ -3840,6 +3841,13 @@ async function saveRecetteEdit() {
   }
 }
 
+function renderRecetteEditNow_() {
+  const box = $('viewRecetteDetail');
+  if (!box || !recetteEditing || !recetteEditDraft) return;
+  box.dataset.editMounted = '1';
+  renderRecetteEdit_(box);
+}
+
 function renderRecetteEdit_(box) {
   const d = recetteEditDraft;
   if (!d) return;
@@ -3892,11 +3900,11 @@ function renderRecetteEdit_(box) {
               }).join('')
             : `<div class="count" style="text-align:center;padding:18px 8px">Aucun ingrédient — touche le bouton ＋ en bas.</div>`) +
         `</div>` +
-        `<div class="edit-rec-danger-wrap"><button type="button" class="edit-rec-danger-btn" onclick="askDeleteRecette('${jsStr(d.id)}')">🗑 Supprimer cette recette</button></div>` +
+        `<div class="edit-rec-danger-wrap"><button type="button" class="edit-rec-danger-btn" onclick="askDeleteRecette('${jsStr(d.id)}',true)">🗑 Supprimer cette recette</button></div>` +
       `</div>`;
   } else {
     const colorPopHtml = prepColorMenuOpen
-      ? `<div class="prep-color-pop">${ETAPES_COLORS_.map((c) => `<button type="button" class="prep-color-dot" title="${esc(c.label)}" aria-label="${esc(c.label)}" style="background:${c.hex}" onmousedown="event.preventDefault();applyPrepColor('${c.id}')"></button>`).join('')}</div>`
+      ? `<div class="prep-color-pop">${ETAPES_COLORS_.map((c) => `<button type="button" class="prep-color-dot" title="${esc(c.label)}" aria-label="${esc(c.label)}" style="background:${c.hex}" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="applyPrepColor('${c.id}')"></button>`).join('')}</div>`
       : '';
     let n = 0;
     const rowsHtml = d.prep.length
@@ -3933,10 +3941,10 @@ function renderRecetteEdit_(box) {
       : `<div class="count" style="text-align:center;padding:18px 8px">Aucune étape — utilise le bouton ＋ en bas ou « Importer ».</div>`;
     bodyHtml =
       `<div class="prep-fmt-bar">` +
-        `<button type="button" class="prep-fmt-btn" title="Gras" onmousedown="event.preventDefault();prepFmtCmd('bold')"><strong>G</strong></button>` +
-        `<button type="button" class="prep-fmt-btn" title="Italique" onmousedown="event.preventDefault();prepFmtCmd('italic')"><em>I</em></button>` +
-        `<button type="button" class="prep-fmt-btn" title="Souligné" onmousedown="event.preventDefault();prepFmtCmd('underline')"><u>S</u></button>` +
-        `<span class="prep-color-wrap"><button type="button" class="prep-fmt-btn" title="Couleur du texte" onmousedown="event.preventDefault();togglePrepColorMenu()">A ▾</button>${colorPopHtml}</span>` +
+        `<button type="button" class="prep-fmt-btn" title="Gras" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="prepFmtCmd('bold')"><strong>G</strong></button>` +
+        `<button type="button" class="prep-fmt-btn" title="Italique" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="prepFmtCmd('italic')"><em>I</em></button>` +
+        `<button type="button" class="prep-fmt-btn" title="Souligné" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="prepFmtCmd('underline')"><u>S</u></button>` +
+        `<span class="prep-color-wrap"><button type="button" class="prep-fmt-btn" title="Couleur du texte" onmousedown="event.preventDefault()" ontouchstart="savePrepSelection_()" onclick="togglePrepColorMenu()">A ▾</button>${colorPopHtml}</span>` +
         `<button type="button" class="prep-fmt-btn import-btn" onclick="openPrepImport()">📥 Importer</button>` +
       `</div>` +
       `<div class="prep-ed-hint">Glisse le liseré gauche <strong>⋮⋮</strong> pour déplacer (une section emporte ses étapes).</div>` +
@@ -3959,16 +3967,28 @@ function renderRecetteEdit_(box) {
 function renderRecetteDetail() {
   const box = $('viewRecetteDetail');
   if (!box) return;
-  if (!openRecetteId) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  if (!openRecetteId) { delete box.dataset.editMounted; box.style.display = 'none'; box.innerHTML = ''; return; }
   if (recetteEditing && recetteEditDraft && recetteEditDraft.id === openRecetteId) {
-    renderRecetteEdit_(box);
+    // Préserve le DOM, le focus et le clavier lors des instantanés Firestore en arrière-plan.
+    if (box.dataset.editMounted !== '1') {
+      box.dataset.editMounted = '1';
+      renderRecetteEdit_(box);
+    }
     if (cookState) renderCook();
     return;
   }
+  delete box.dataset.editMounted;
   const r = DATA.recettes.find((x) => x.id === openRecetteId);
   if (!r) { releaseWakeLock(true); openRecetteId = null; box.style.display = 'none'; box.innerHTML = ''; return; }
   if (_ficheStage) { _ficheRenderDeferred = true; return; }
-  box.innerHTML = `<div id="ficheSwipeBody">${fichePageHtml_(r, ficheSelectedPlacementId)}</div>`;
+  const navHtml = (ficheSession && ficheSession.items.length >= 2)
+    ? `<div class="fiche-nav" id="ficheNav">` +
+        `<button type="button" class="fiche-nav-btn" id="fichePrevBtn" onclick="ficheSessionPrev()" aria-label="Recette précédente">‹</button>` +
+        `<span class="fiche-nav-pos" id="ficheNavPos">${ficheSession.idx + 1} / ${ficheSession.items.length}</span>` +
+        `<button type="button" class="fiche-nav-btn" id="ficheNextBtn" onclick="ficheSessionNext()" aria-label="Recette suivante">›</button>` +
+      `</div>`
+    : '';
+  box.innerHTML = navHtml + `<div id="ficheSwipeBody">${fichePageHtml_(r, ficheSelectedPlacementId)}</div>`;
   box.style.display = '';
   bindFicheSwipe_();
   if (cookState) renderCook();
@@ -4113,7 +4133,7 @@ async function saveIngEdit() {
     }
     recetteEditDirty = true;
     closeIngEdit();
-    renderRecetteDetail();
+    renderRecetteEditNow_();
     return;
   }
   try {
