@@ -812,6 +812,13 @@ function createAgentModule(deps) {
         db.collection('recetteIngredients').where('householdId', '==', HOUSEHOLD_ID).get(),
       ]);
 
+      const cleanIngOrdre = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100000) ? Math.round(v) : null;
+      const sortRecetteIngs = (arr) => arr.sort((a, b) => {
+        const hasA = a.ordre != null, hasB = b.ordre != null;
+        if (hasA && hasB && a.ordre !== b.ordre) return a.ordre - b.ordre;
+        if (hasA !== hasB) return hasA ? -1 : 1;
+        return String(a.rayon || '').localeCompare(String(b.rayon || '')) || String(a.name || '').localeCompare(String(b.name || ''));
+      });
       const ingsByRecette = new Map();
       for (const doc of ingSnap.docs) {
         const d = doc.data() || {};
@@ -826,8 +833,10 @@ function createAgentModule(deps) {
           rayon: d.rayon || 'Autre',
           mode: d.mode === 'ajusté' ? 'ajusté' : 'suivi',
           adj: Number(d.adj) || 0,
+          ordre: cleanIngOrdre(d.ordre),
         });
       }
+      for (const arr of ingsByRecette.values()) sortRecetteIngs(arr);
 
       let items = recSnap.docs.map((doc) => serializeRecette(doc, ingsByRecette));
       if (filters.categorie && filters.categorie !== 'Toutes') {
@@ -888,6 +897,7 @@ function createAgentModule(deps) {
       batch.set(recRef, recData);
       const createdIngs = [];
       const rawIngs = Array.isArray(body.ingredients) ? body.ingredients.slice(0, 60) : [];
+      let ingIdx = 0;
       for (const ing of rawIngs) {
         if (!ing || typeof ing !== 'object') continue;
         const name = cleanStr(ing.name, 200);
@@ -895,6 +905,7 @@ function createAgentModule(deps) {
         if (!name || !(base >= 0.0001 && base <= 100000)) continue;
         const unit = ING_UNITS.includes(String(ing.unit || '')) ? String(ing.unit || '') : '';
         const rayon = validRayon(ing.rayon, agent.cfg.themes);
+        const ordre = Math.min(100000, ingIdx++);
         const ingRef = db.collection('recetteIngredients').doc();
         const ingData = {
           householdId: HOUSEHOLD_ID,
@@ -905,12 +916,13 @@ function createAgentModule(deps) {
           rayon,
           mode: 'suivi',
           adj: 0,
+          ordre,
           createdByUid: `agent:${agent.id}`.slice(0, 128),
           createdAt: now,
           updatedAt: now,
         };
         batch.set(ingRef, ingData);
-        createdIngs.push({ id: ingRef.id, recetteId: recRef.id, name, base: ingData.base, unit, rayon, mode: 'suivi', adj: 0 });
+        createdIngs.push({ id: ingRef.id, recetteId: recRef.id, name, base: ingData.base, unit, rayon, mode: 'suivi', adj: 0, ordre });
       }
       await batch.commit();
 
@@ -965,7 +977,13 @@ function createAgentModule(deps) {
         return {
           id: doc.id, recetteId: id, name: d.name || '', base: Number(d.base) || 0,
           unit: d.unit || '', rayon: d.rayon || 'Autre', mode: d.mode === 'ajusté' ? 'ajusté' : 'suivi', adj: Number(d.adj) || 0,
+          ordre: (typeof d.ordre === 'number' && Number.isFinite(d.ordre) && d.ordre >= 0 && d.ordre <= 100000) ? Math.round(d.ordre) : null,
         };
+      }).sort((a, b) => {
+        const hasA = a.ordre != null, hasB = b.ordre != null;
+        if (hasA && hasB && a.ordre !== b.ordre) return a.ordre - b.ordre;
+        if (hasA !== hasB) return hasA ? -1 : 1;
+        return String(a.rayon || '').localeCompare(String(b.rayon || '')) || String(a.name || '').localeCompare(String(b.name || ''));
       });
       return serializeRecette({ id, data: () => ({ ...(snap.data() || {}), ...upd }) }, new Map([[id, ings]]));
     },
@@ -1001,6 +1019,13 @@ function createAgentModule(deps) {
       if (!(base >= 0.0001 && base <= 100000)) throw httpError(400, 'Quantité par personne invalide.');
       const unit = ING_UNITS.includes(String(ing.unit || '')) ? String(ing.unit || '') : '';
       const rayon = validRayon(ing.rayon, agent.cfg.themes);
+      let ordre;
+      if (ing.ordre !== undefined && ing.ordre !== null) {
+        if (typeof ing.ordre !== 'number' || !Number.isInteger(ing.ordre) || ing.ordre < 0 || ing.ordre > 100000) {
+          throw httpError(400, 'ordre invalide (entier 0..100000).');
+        }
+        ordre = ing.ordre;
+      }
       const now = FieldValue.serverTimestamp();
       const data = {
         householdId: HOUSEHOLD_ID,
@@ -1011,12 +1036,13 @@ function createAgentModule(deps) {
         rayon,
         mode: ing.mode === 'ajusté' ? 'ajusté' : 'suivi',
         adj: ing.mode === 'ajusté' ? Math.max(0, Math.min(1000000, Number(ing.adj) || 0)) : 0,
+        ...(ordre !== undefined ? { ordre } : {}),
         createdByUid: `agent:${agent.id}`.slice(0, 128),
         createdAt: now,
         updatedAt: now,
       };
       const ref = await db.collection('recetteIngredients').add(data);
-      return { id: ref.id, recetteId, name, base: data.base, unit, rayon, mode: data.mode, adj: data.adj };
+      return { id: ref.id, recetteId, name, base: data.base, unit, rayon, mode: data.mode, adj: data.adj, ordre: ordre !== undefined ? ordre : null };
     },
 
     async updateRecetteIngredient(agent, rawRecetteId, rawIngId, fields = {}) {
@@ -1047,6 +1073,12 @@ function createAgentModule(deps) {
       if (fields.rayon !== undefined) upd.rayon = validRayon(fields.rayon, agent.cfg.themes);
       if (fields.mode !== undefined) upd.mode = fields.mode === 'ajusté' ? 'ajusté' : 'suivi';
       if (fields.adj !== undefined) upd.adj = Math.max(0, Math.min(1000000, Number(fields.adj) || 0));
+      if (fields.ordre !== undefined && fields.ordre !== null) {
+        if (typeof fields.ordre !== 'number' || !Number.isInteger(fields.ordre) || fields.ordre < 0 || fields.ordre > 100000) {
+          throw httpError(400, 'ordre invalide (entier 0..100000).');
+        }
+        upd.ordre = fields.ordre;
+      }
       if ((upd.mode !== undefined ? upd.mode : cur.mode) === 'suivi') upd.adj = 0;
 
       await ref.update(upd);
@@ -1054,6 +1086,7 @@ function createAgentModule(deps) {
       return {
         id: ingId, recetteId, name: merged.name, base: merged.base,
         unit: merged.unit, rayon: merged.rayon, mode: merged.mode, adj: merged.adj,
+        ordre: (typeof merged.ordre === 'number' && Number.isFinite(merged.ordre) && merged.ordre >= 0 && merged.ordre <= 100000) ? Math.round(merged.ordre) : null,
       };
     },
 

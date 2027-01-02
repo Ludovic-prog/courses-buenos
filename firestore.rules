@@ -83,7 +83,7 @@ rules_version = '2';
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /eventRecipeBlocks/{blockId} (événements #122)
 //   fields: householdId ('famille-bueno'), eventId (string 1..128 single-segment, immutable FK -> /events),
-//   jour (YYYY-MM-DD), repas (string 1..40), titre (string 1..200),
+//   jour ('' ou YYYY-MM-DD), repas (string 1..40), titre (string 1..200),
 //   categorie ('Apéro'|'Entrée'|'Plat'|'Dessert'|'Boisson'),
 //   recetteId ('' si saisie libre, sinon segment unique vérifié -> /recettes), personnes (int 1..99),
 //   preparation (string <=10000), ordre (number 0..100000),
@@ -278,7 +278,7 @@ service cloud.firestore {
 
     function isValidRecetteIngredient(data) {
       return hasRequiredFields(['householdId', 'recetteId', 'name', 'base', 'unit', 'rayon', 'mode', 'adj', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'recetteId', 'name', 'base', 'unit', 'rayon', 'mode', 'adj', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'recetteId', 'name', 'base', 'unit', 'rayon', 'mode', 'adj', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && isSingleSegmentId(data.recetteId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
@@ -287,6 +287,7 @@ service cloud.firestore {
         && data.rayon is string && data.rayon.size() >= 1 && data.rayon.size() <= 40
         && data.mode in ['suivi', 'ajusté']
         && data.adj is number && data.adj >= 0 && data.adj <= 1000000
+        && (!('ordre' in data) || (data.ordre is int && data.ordre >= 0 && data.ordre <= 100000))
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -428,7 +429,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(['householdId', 'eventId', 'jour', 'repas', 'titre', 'categorie', 'recetteId', 'personnes', 'preparation', 'ordre', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && isSingleSegmentId(data.eventId)
-        && isValidDateRequired(data.jour)
+        && isValidDateOrEmpty(data.jour)
         && data.repas is string && data.repas.size() >= 1 && data.repas.size() <= 40
         && data.titre is string && data.titre.size() >= 1 && data.titre.size() <= 200
         && data.categorie in ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson']
@@ -577,7 +578,7 @@ service cloud.firestore {
         && isValidPlanningMeal(request.resource.data);
       allow update: if isFamilyMember()
         && isFamilyHouseholdId(resource.data.householdId)
-        && areImmutableFieldsUnchanged(['householdId', 'createdByUid', 'createdAt'])
+        && areImmutableFieldsUnchanged(['householdId', 'date', 'createdByUid', 'createdAt'])
         && request.resource.data.updatedAt == request.time
         && isValidPlanningMeal(request.resource.data);
       allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
@@ -596,7 +597,7 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['householdId', 'recetteId', 'createdByUid', 'createdAt'])
         && request.resource.data.updatedAt == request.time
         && isValidPlanningPlacement(request.resource.data)
-        && validPlanningParents(request.resource.data);
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['repasId', 'date']) || validPlanningParents(request.resource.data));
       allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
     }
 
@@ -614,7 +615,7 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['householdId', 'eventId', 'createdByUid', 'createdAt'])
         && request.resource.data.updatedAt == request.time
         && isValidEventRecipeBlock(request.resource.data)
-        && validBlockRecette(request.resource.data);
+        && (request.resource.data.recetteId == resource.data.recetteId || validBlockRecette(request.resource.data));
       allow delete: if isFamilyMember() && isFamilyHouseholdId(resource.data.householdId);
     }
 
