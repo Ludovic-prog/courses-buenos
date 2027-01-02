@@ -25,7 +25,13 @@ import {
   OperationType,
 } from './firebase-client.js';
 
-const HOUSEHOLD_ID = 'famille-bueno';
+const ACTIVE_HH_STORAGE_KEY = 'lia-active-household-id';
+const PENDING_JOIN_KEY = 'lia-pending-join-code';
+let activeHouseholdId = '';
+let userHouseholds = [];
+let isSuperAdmin = false;
+let adminInvitesCache = [];
+let lastCreatedInviteBundle = null;
 const DEFAULT_THEMES = [
   'Fruits et légumes', 'Viandes et poissons', 'Crèmerie et œufs', 'Boulangerie',
   'Épicerie salée', 'Épicerie sucrée', 'Boissons', 'Surgelés', 'Apéro',
@@ -134,7 +140,12 @@ const PART_SEG_IDS = { 'Entrée': 'sgEntree', 'Plat': 'sgPlat', 'Dessert': 'sgDe
 const DEFAULT_STORES = ['Supermarché', 'Marché', 'Bio'];
 const LEGACY_STORES = ['Panier Auchan', 'Panier Leclerc'];
 
-const ADMIN_EMAIL = 'ludovicbueno@gmail.com';
+function isMemberRole_(r) { return ['owner', 'admin', 'member', 'reader'].includes(r); }
+function canWrite_() { return ['owner', 'admin', 'member'].includes(userRole); }
+function canManageHousehold_() { return ['owner', 'admin'].includes(userRole); }
+function roleDisplayLabel_(r) {
+  return ({ owner: 'Propriétaire', admin: 'Admin foyer', member: 'Membre', reader: 'Lecteur', event_guest: 'Invité événement' })[r] || 'Membre';
+}
 let EVENT_CATS = DEFAULT_EVENT_CATS.slice();
 let DATA = {
   courses: [],
@@ -150,8 +161,12 @@ let DATA = {
   eventBlocks: [],
   planningMeals: [],
   planningPlacements: [],
+  ownerEmail: '',
   invitedEmails: [],
   memberNames: {},
+  memberRoles: {},
+  linkedTrousseauHouseholdId: '',
+  childProfiles: [],
 };
 
 function storeLabel_(val) {
@@ -219,16 +234,23 @@ function updateOfflineBanner(isOffline) {
 }
 
 function saveMeCache(uid, me) {
-  if (!uid || !me || (me.role !== 'admin' && me.role !== 'family')) return;
+  if (!uid || !me || !isMemberRole_(me.role)) return;
   try {
     localStorage.setItem(ME_CACHE_KEY, JSON.stringify({
       uid,
+      status: 'member',
       role: me.role,
+      isSuperAdmin: !!me.isSuperAdmin,
+      activeHouseholdId: me.activeHouseholdId || '',
+      ownerEmail: me.ownerEmail || '',
       displayName: me.displayName || '',
+      householdName: typeof me.householdName === 'string' ? me.householdName : '',
       themes: Array.isArray(me.themes) ? me.themes : [],
       eventCats: Array.isArray(me.eventCats) ? me.eventCats : [],
-      stores: Array.isArray(me.stores) ? me.stores : LEGACY_STORES.slice(),
-      householdName: typeof me.householdName === 'string' ? me.householdName : '',
+      stores: Array.isArray(me.stores) ? me.stores : DEFAULT_STORES.slice(),
+      linkedTrousseauHouseholdId: me.linkedTrousseauHouseholdId || '',
+      childProfiles: Array.isArray(me.childProfiles) ? me.childProfiles : [],
+      households: Array.isArray(me.households) ? me.households : [],
     }));
   } catch (_) {}
 }
@@ -239,7 +261,7 @@ function loadMeCache(uid) {
     const raw = localStorage.getItem(ME_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.uid === uid && (parsed.role === 'admin' || parsed.role === 'family')) {
+    if (parsed && parsed.uid === uid && isMemberRole_(parsed.role) && parsed.activeHouseholdId) {
       return parsed;
     }
   } catch (_) {}
@@ -333,14 +355,37 @@ function showAuthError(text, showOpenLink = false, showSwitch = false) {
 
 function setAuthUi(state, message = '') {
   const gate = $('authGate');
+  const onboard = $('onboardingGate');
   const shell = $('appShell');
   const btn = $('googleSignInBtn');
   if (state === 'signed-in') {
     if (gate) gate.style.display = 'none';
+    if (onboard) onboard.style.display = 'none';
     if (shell) shell.style.display = '';
     showAuthError('', false, false);
     return;
   }
+  if (state === 'onboarding') {
+    if (gate) gate.style.display = 'none';
+    if (shell) shell.style.display = 'none';
+    if (onboard) onboard.style.display = 'block';
+    const sub = $('onboardingSub');
+    if (sub && currentUser && currentUser.email) {
+      sub.textContent = `Connecté en tant que ${currentUser.email}. Crée ton foyer ou rejoins un foyer existant avec un code d’invitation.`;
+    }
+    const msgEl = $('onboardingMsg'); if (msgEl) { msgEl.textContent = ''; msgEl.className = 'member-msg'; }
+    const pending = getPendingJoinCode_();
+    if (pending) {
+      setOnboardingTab('join');
+      const codeInp = $('onboardJoinCode');
+      if (codeInp) codeInp.value = pending;
+    } else {
+      setOnboardingTab('create');
+    }
+    loadTrousseauCandidates_();
+    return;
+  }
+  if (onboard) onboard.style.display = 'none';
   if (gate) gate.style.display = 'block';
   if (shell) shell.style.display = 'none';
   if (btn) {
@@ -381,6 +426,10 @@ async function signOutFamily() {
   releaseWakeLock(true);
   cleanupListeners();
   clearMeCache();
+  try { localStorage.removeItem(ACTIVE_HH_STORAGE_KEY); } catch (_) {}
+  activeHouseholdId = '';
+  userHouseholds = [];
+  isSuperAdmin = false;
   accountTokensCache = [];
   lastCreatedAccountBundle = null;
   resetAccountTokenReveal_();
@@ -395,6 +444,9 @@ function cleanupListeners() {
   unsubs = [];
   if (invitedEventsPollTimer) { clearInterval(invitedEventsPollTimer); invitedEventsPollTimer = null; }
   userRole = null;
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.remove('role-guest', 'role-reader');
+  }
   _bootedFromCachedMe = false;
   Object.keys(initialLoaded).forEach((k) => { initialLoaded[k] = false; });
   seenDocIds = { courses: new Set(), recettes: new Set(), eventItems: new Set() };
@@ -1091,6 +1143,9 @@ async function authFetch(url, options = {}) {
   if (!currentUser) throw new Error('Authentification requise.');
   const token = await currentUser.getIdToken();
   const headers = { ...(options.headers || {}), Authorization: `Bearer ${token}` };
+  if (activeHouseholdId && !headers['X-Household-Id'] && !headers['x-household-id']) {
+    headers['X-Household-Id'] = activeHouseholdId;
+  }
   if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   const res = await fetch(url, { ...options, headers });
   const data = await res.json().catch(() => ({}));
@@ -1104,19 +1159,27 @@ async function authFetch(url, options = {}) {
 
 function setRoleUi(role) {
   const isGuest = role === 'event_guest';
+  const isReader = role === 'reader';
+  const isManager = role === 'owner' || role === 'admin';
   if (typeof document !== 'undefined' && document.body) {
     document.body.classList.toggle('role-guest', isGuest);
+    document.body.classList.toggle('role-reader', isReader);
   }
   const tabsEl = document.querySelector('.tabs');
   if (tabsEl) tabsEl.style.display = isGuest ? 'none' : '';
   const adminBtn = $('adminBtn');
-  if (adminBtn) adminBtn.style.display = isGuest ? 'none' : '';
+  if (adminBtn) adminBtn.style.display = (isGuest || isReader) ? 'none' : '';
   const burgerBtn = document.querySelector('.burger');
   if (burgerBtn) burgerBtn.style.display = '';
   const guestBanner = $('eventGuestBanner');
   if (guestBanner) guestBanner.style.display = isGuest ? 'block' : 'none';
+  const readerBanner = $('readerBanner');
+  if (readerBanner) readerBanner.style.display = isReader ? 'block' : 'none';
   const adminMembersSec = $('adminMembersSection');
-  if (adminMembersSec) adminMembersSec.style.display = role === 'admin' ? 'block' : 'none';
+  if (adminMembersSec) adminMembersSec.style.display = isManager ? 'block' : 'none';
+  const accountAdminSec = $('accountAdminSection');
+  if (accountAdminSec) accountAdminSec.style.display = (!isGuest && !isReader) ? 'block' : 'none';
+  updateFabVisibility();
 }
 
 function applyInvitedEventsPayload(d) {
@@ -1203,20 +1266,260 @@ async function pollInvitedEvents() {
   }
 }
 
+function getPendingJoinCode_() {
+  try { return sessionStorage.getItem(PENDING_JOIN_KEY) || ''; } catch (_) { return ''; }
+}
+function setPendingJoinCode_(code) {
+  try {
+    if (code) sessionStorage.setItem(PENDING_JOIN_KEY, String(code).trim().toUpperCase());
+    else sessionStorage.removeItem(PENDING_JOIN_KEY);
+  } catch (_) {}
+}
+function captureJoinCodeFromUrl_() {
+  try {
+    const u = new URL(window.location.href);
+    const code = (u.searchParams.get('join') || '').trim().toUpperCase();
+    if (!code) return;
+    setPendingJoinCode_(code);
+    u.searchParams.delete('join');
+    window.history.replaceState({}, '', u.pathname + (u.search ? u.search : '') + u.hash);
+  } catch (_) {}
+}
+
+function setOnboardingTab(tab) {
+  const isJoin = tab === 'join';
+  const tc = $('onboardTabCreate'); if (tc) { tc.className = isJoin ? '' : 'on'; tc.setAttribute('aria-selected', isJoin ? 'false' : 'true'); }
+  const tj = $('onboardTabJoin'); if (tj) { tj.className = isJoin ? 'on' : ''; tj.setAttribute('aria-selected', isJoin ? 'true' : 'false'); }
+  const pc = $('onboardCreatePane'); if (pc) pc.style.display = isJoin ? 'none' : '';
+  const pj = $('onboardJoinPane'); if (pj) pj.style.display = isJoin ? '' : 'none';
+  const m = $('onboardingMsg'); if (m) { m.textContent = ''; m.className = 'member-msg'; }
+}
+
+async function loadTrousseauCandidates_() {
+  const box = $('trousseauCandidatesBox');
+  if (!box || !currentUser) return;
+  box.style.display = 'none';
+  box.innerHTML = '';
+  try {
+    const res = await authFetch('/api/households/trousseau-candidates');
+    const cands = Array.isArray(res.candidates) ? res.candidates : [];
+    if (!cands.length) return;
+    box.innerHTML =
+      `<div class="flabel" style="padding-left:0;margin-bottom:4px">🧳 Foyer détecté sur Lia fait ta valise</div>` +
+      cands.map((c) => {
+        const ch = Array.isArray(c.childProfiles) && c.childProfiles.length ? ` · Enfants : ${esc(c.childProfiles.join(', '))}` : '';
+        return `<div class="trousseau-cand-row"><div><b>${esc(c.name)}</b><div class="sub">${ch ? ch.slice(3) : 'Profil foyer partagé'}</div></div><button type="button" class="trousseau-cand-btn" onclick="createHouseholdFromOnboarding('${jsStr(c.id)}','${jsStr(c.name)}')">Lier et créer</button></div>`;
+      }).join('');
+    box.style.display = '';
+  } catch (_) {}
+}
+
+async function createHouseholdFromOnboarding(trousseauId, trousseauName) {
+  const name = (trousseauName || ($('onboardHouseholdName') && $('onboardHouseholdName').value.trim()) || '').trim();
+  if (!name) { setMemberMsg('onboardingMsg', 'Indique un nom pour ton foyer.', true); if ($('onboardHouseholdName')) $('onboardHouseholdName').focus(); return; }
+  setMemberMsg('onboardingMsg', 'Création du foyer…', false);
+  try {
+    const res = await authFetch('/api/households', {
+      method: 'POST',
+      body: JSON.stringify({ name, linkTrousseauHouseholdId: trousseauId || undefined }),
+    });
+    if (res && res.householdId) {
+      setPendingJoinCode_('');
+      await startFamilySession(currentUser, res.householdId);
+    }
+  } catch (err) {
+    setMemberMsg('onboardingMsg', err && err.message ? err.message : 'Erreur lors de la création.', true);
+  }
+}
+
+async function joinHouseholdFromOnboarding() {
+  const code = ($('onboardJoinCode') && $('onboardJoinCode').value.trim().toUpperCase()) || '';
+  const name = ($('onboardJoinName') && $('onboardJoinName').value.trim()) || '';
+  if (!code) { setMemberMsg('onboardingMsg', 'Saisis le code d’invitation.', true); if ($('onboardJoinCode')) $('onboardJoinCode').focus(); return; }
+  setMemberMsg('onboardingMsg', 'Vérification du code…', false);
+  try {
+    const res = await authFetch('/api/households/join', {
+      method: 'POST',
+      body: JSON.stringify({ code, name }),
+    });
+    if (res && res.householdId) {
+      setPendingJoinCode_('');
+      await startFamilySession(currentUser, res.householdId);
+    }
+  } catch (err) {
+    setMemberMsg('onboardingMsg', err && err.message ? err.message : 'Code invalide ou expiré.', true);
+  }
+}
+
+function renderHouseholdSwitchers_() {
+  const sideName = $('sidebarHouseholdName');
+  const sideSel = $('sidebarHouseholdSelect');
+  if (sideName) {
+    sideName.textContent = DATA.householdName || 'Suite Lia fait pour toi';
+    sideName.style.display = userHouseholds.length > 1 ? 'none' : '';
+  }
+  if (sideSel) {
+    if (userHouseholds.length > 1) {
+      sideSel.innerHTML = userHouseholds.map((h) => (
+        `<option value="${esc(h.id)}"${h.id === activeHouseholdId ? ' selected' : ''}>${esc(h.name)}</option>`
+      )).join('');
+      sideSel.style.display = '';
+    } else {
+      sideSel.style.display = 'none';
+    }
+  }
+  const hhSec = $('accountHouseholdsSection');
+  const hhList = $('accountHouseholdsList');
+  if (hhSec && hhList) {
+    const showHh = isMemberRole_(userRole);
+    hhSec.style.display = showHh ? 'block' : 'none';
+    if (showHh) {
+      hhList.innerHTML = userHouseholds.map((h) => {
+        const isActive = h.id === activeHouseholdId;
+        const canLeave = h.role !== 'owner';
+        return `<div class="member-row"><div class="member-info"><div class="member-name">${esc(h.name)} <span class="member-badge">${esc(roleDisplayLabel_(h.role))}</span></div><div class="member-email">${h.memberCount || 1} membre${(h.memberCount || 1) > 1 ? 's' : ''}</div></div><div class="hh-row-actions">${isActive ? '<span class="hh-active-pill">Actif</span>' : `<button type="button" class="hh-switch-btn" onclick="switchHousehold('${jsStr(h.id)}')">Basculer</button>`}${canLeave ? `<button type="button" class="hh-leave-btn" onclick="leaveHousehold('${jsStr(h.id)}','${jsStr(h.name)}')">Quitter</button>` : ''}</div></div>`;
+      }).join('');
+    }
+  }
+  const childBox = $('accountChildProfiles');
+  if (childBox) {
+    if (Array.isArray(DATA.childProfiles) && DATA.childProfiles.length > 0 && isMemberRole_(userRole)) {
+      childBox.innerHTML = `<span>🧳 Profils enfants (Lia fait ta valise) :</span>` + DATA.childProfiles.map((c) => `<span class="child-pill">${esc(c)}</span>`).join('');
+      childBox.style.display = 'flex';
+    } else {
+      childBox.style.display = 'none';
+      childBox.innerHTML = '';
+    }
+  }
+}
+
+async function switchHousehold(hhId) {
+  if (!hhId || hhId === activeHouseholdId || !currentUser) return;
+  try { localStorage.setItem(ACTIVE_HH_STORAGE_KEY, hhId); } catch (_) {}
+  DATA.courses = [];
+  DATA.recettes = [];
+  DATA.recetteIngs = [];
+  DATA.events = [];
+  DATA.eventItems = [];
+  DATA.mealTitles = [];
+  DATA.eventBlocks = [];
+  DATA.planningMeals = [];
+  DATA.planningPlacements = [];
+  DATA.invitedEmails = [];
+  DATA.memberNames = {};
+  DATA.memberRoles = {};
+  DATA.childProfiles = [];
+  accountTokensCache = [];
+  resetAccountTokenReveal_();
+  await startFamilySession(currentUser, hhId);
+  msg('Foyer changé');
+}
+
+function openHouseholdAction(mode) {
+  const isJoin = mode === 'join';
+  const title = $('hhActionTitle'); if (title) title.textContent = isJoin ? '🔑 Rejoindre un foyer' : '🏠 Créer un foyer';
+  const cp = $('hhActionCreatePane'); if (cp) cp.style.display = isJoin ? 'none' : '';
+  const jp = $('hhActionJoinPane'); if (jp) jp.style.display = isJoin ? '' : 'none';
+  if ($('hhCreateName')) $('hhCreateName').value = '';
+  if ($('hhJoinCode')) $('hhJoinCode').value = isJoin ? (getPendingJoinCode_() || '') : '';
+  if ($('hhJoinName')) $('hhJoinName').value = '';
+  setMemberMsg('hhActionMsg', '', false);
+  const ov = $('householdActionOverlay'); if (ov) ov.style.display = 'flex';
+}
+
+function closeHouseholdAction() {
+  const ov = $('householdActionOverlay'); if (ov) ov.style.display = 'none';
+}
+
+async function submitCreateHousehold() {
+  const name = ($('hhCreateName') && $('hhCreateName').value.trim()) || '';
+  if (!name) { setMemberMsg('hhActionMsg', 'Nom du foyer manquant.', true); if ($('hhCreateName')) $('hhCreateName').focus(); return; }
+  setMemberMsg('hhActionMsg', 'Création…', false);
+  try {
+    const res = await authFetch('/api/households', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    closeHouseholdAction();
+    if (res && res.householdId) {
+      await startFamilySession(currentUser, res.householdId);
+      msg(`Foyer « ${name} » créé`);
+    }
+  } catch (err) {
+    setMemberMsg('hhActionMsg', err && err.message ? err.message : 'Erreur lors de la création.', true);
+  }
+}
+
+async function submitJoinHousehold() {
+  const code = ($('hhJoinCode') && $('hhJoinCode').value.trim().toUpperCase()) || '';
+  const name = ($('hhJoinName') && $('hhJoinName').value.trim()) || '';
+  if (!code) { setMemberMsg('hhActionMsg', 'Code d’invitation manquant.', true); if ($('hhJoinCode')) $('hhJoinCode').focus(); return; }
+  setMemberMsg('hhActionMsg', 'Vérification…', false);
+  try {
+    const res = await authFetch('/api/households/join', {
+      method: 'POST',
+      body: JSON.stringify({ code, name }),
+    });
+    setPendingJoinCode_('');
+    closeHouseholdAction();
+    if (res && res.householdId) {
+      await startFamilySession(currentUser, res.householdId);
+      msg(`Bienvenue dans « ${res.name || 'le foyer'} »`);
+    }
+  } catch (err) {
+    setMemberMsg('hhActionMsg', err && err.message ? err.message : 'Code invalide ou expiré.', true);
+  }
+}
+
+function leaveHousehold(hhId, hhName) {
+  if (!currentUser || !currentUser.email) return;
+  openConfirm({
+    title: 'Quitter ce foyer ?',
+    text: `Veux-tu vraiment quitter le foyer « ${hhName} » ? Tu devras être réinvité pour y revenir.`,
+    confirmLabel: 'Quitter',
+    onConfirm: async () => {
+      try {
+        await authFetch(`/api/households/${encodeURIComponent(hhId)}/members/${encodeURIComponent(currentUser.email.toLowerCase())}`, {
+          method: 'DELETE',
+        });
+        if (hhId === activeHouseholdId) {
+          try { localStorage.removeItem(ACTIVE_HH_STORAGE_KEY); } catch (_) {}
+          activeHouseholdId = '';
+        }
+        await startFamilySession(currentUser);
+        msg(`Tu as quitté « ${hhName} »`);
+      } catch (err) {
+        errorToast(err && err.message ? err.message : 'Erreur lors de la sortie du foyer.');
+      }
+    },
+  });
+}
+
 async function revalidateCachedSession() {
   if (!_bootedFromCachedMe || !currentUser) return;
   try {
-    const me = await authFetch('/api/me');
+    const pref = activeHouseholdId || '';
+    const me = await authFetch('/api/me' + (pref ? `?householdId=${encodeURIComponent(pref)}` : ''));
     if (!me || me.role === 'denied') {
       clearMeCache();
       cleanupListeners();
       setAuthUi('denied', `Ton accès a été révoqué (${currentUser.email || ''}).`);
       return;
     }
+    if (me.role === 'onboarding') {
+      clearMeCache();
+      cleanupListeners();
+      userRole = 'onboarding';
+      setAuthUi('onboarding');
+      return;
+    }
     saveMeCache(currentUser.uid, me);
     _bootedFromCachedMe = false;
     userRole = me.role;
+    isSuperAdmin = !!me.isSuperAdmin;
+    if (Array.isArray(me.households)) userHouseholds = me.households;
     setRoleUi(userRole);
+    renderHouseholdSwitchers_();
   } catch (err) {
     if (err && err.status === 403) {
       clearMeCache();
@@ -1243,15 +1546,22 @@ function bindNetworkListeners() {
   });
 }
 
-async function startFamilySession(user) {
+async function startFamilySession(user, preferredHouseholdId) {
   cleanupListeners();
   bindNetworkListeners();
   currentUser = user;
   currentUserName = whoFromUser(user);
 
+  let prefHh = preferredHouseholdId || '';
+  if (!prefHh) {
+    try { prefHh = localStorage.getItem(ACTIVE_HH_STORAGE_KEY) || ''; } catch (_) {}
+  }
+
   let me;
   try {
-    me = await authFetch('/api/me');
+    me = await authFetch('/api/me' + (prefHh ? `?householdId=${encodeURIComponent(prefHh)}` : ''), {
+      headers: prefHh ? { 'X-Household-Id': prefHh } : {},
+    });
     _bootedFromCachedMe = false;
   } catch (err) {
     const isNetErr = !(err && err.status) || (typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -1268,11 +1578,22 @@ async function startFamilySession(user) {
 
   if (!me || me.role === 'denied') {
     clearMeCache();
-    setAuthUi('denied', `Accès réservé aux personnes autorisées (${user.email || 'compte non autorisé'}).`);
+    setAuthUi('denied', `Accès non autorisé (${user.email || 'compte non autorisé'}).`);
     return;
   }
 
-  if (!_bootedFromCachedMe && (me.role === 'admin' || me.role === 'family')) {
+  isSuperAdmin = !!me.isSuperAdmin;
+
+  if (me.role === 'onboarding') {
+    clearMeCache();
+    activeHouseholdId = '';
+    userHouseholds = [];
+    userRole = 'onboarding';
+    setAuthUi('onboarding');
+    return;
+  }
+
+  if (!_bootedFromCachedMe && isMemberRole_(me.role)) {
     saveMeCache(user.uid, me);
   }
 
@@ -1285,10 +1606,14 @@ async function startFamilySession(user) {
   }
   if (Array.isArray(me.stores)) DATA.stores = me.stores.slice();
   if (typeof me.householdName === 'string') DATA.householdName = me.householdName;
-
-  setRoleUi(userRole);
+  DATA.ownerEmail = me.ownerEmail || '';
+  DATA.linkedTrousseauHouseholdId = me.linkedTrousseauHouseholdId || '';
+  DATA.childProfiles = Array.isArray(me.childProfiles) ? me.childProfiles.slice() : [];
+  userHouseholds = Array.isArray(me.households) ? me.households.slice() : [];
 
   if (userRole === 'event_guest') {
+    activeHouseholdId = '';
+    setRoleUi(userRole);
     setAuthUi('signed-in');
     show('events');
     try {
@@ -1308,16 +1633,26 @@ async function startFamilySession(user) {
     return;
   }
 
-  const hhRef = doc(db, 'households', HOUSEHOLD_ID);
+  activeHouseholdId = me.activeHouseholdId || '';
+  try { if (activeHouseholdId) localStorage.setItem(ACTIVE_HH_STORAGE_KEY, activeHouseholdId); } catch (_) {}
+
+  setRoleUi(userRole);
+  renderHouseholdSwitchers_();
   setAuthUi('signed-in');
   applyFiltersUi();
+
+  if (getPendingJoinCode_()) {
+    openHouseholdAction('join');
+  }
+
+  const hhRef = doc(db, 'households', activeHouseholdId);
 
   const onErr = (op, path) => (err) => {
     handleFirestoreError(err, op, path);
     if (err && err.code === 'permission-denied') {
       clearMeCache();
       cleanupListeners();
-      setAuthUi('denied', `Ton accès a été révoqué (${user.email || ''}).`);
+      setAuthUi('denied', `Ton accès à ce foyer a été révoqué (${user.email || ''}).`);
     } else if ((typeof navigator !== 'undefined' && navigator.onLine === false) || (err && err.code === 'unavailable')) {
       updateOfflineBanner(true);
     } else {
@@ -1333,21 +1668,37 @@ async function startFamilySession(user) {
       DATA.eventCats = d.eventCats.slice();
       EVENT_CATS = d.eventCats.slice();
     }
-    DATA.stores = Array.isArray(d.stores) ? d.stores.slice() : LEGACY_STORES.slice();
-    if (typeof d.name === 'string') DATA.householdName = d.name;
+    const fallbackStores = activeHouseholdId === 'famille-bueno' ? LEGACY_STORES : DEFAULT_STORES;
+    DATA.stores = Array.isArray(d.stores) ? d.stores.slice() : fallbackStores.slice();
+    if (typeof d.name === 'string') {
+      DATA.householdName = d.name;
+      const curHh = userHouseholds.find((h) => h.id === activeHouseholdId);
+      if (curHh) curHh.name = d.name;
+    }
+    DATA.ownerEmail = typeof d.ownerEmail === 'string' ? d.ownerEmail.toLowerCase() : '';
     DATA.invitedEmails = Array.isArray(d.invitedEmails) ? d.invitedEmails.slice() : [];
     DATA.memberNames = d.memberNames && typeof d.memberNames === 'object' && !Array.isArray(d.memberNames) ? { ...d.memberNames } : {};
+    DATA.memberRoles = d.memberRoles && typeof d.memberRoles === 'object' && !Array.isArray(d.memberRoles) ? { ...d.memberRoles } : {};
+    DATA.linkedTrousseauHouseholdId = typeof d.linkedTrousseauHouseholdId === 'string' ? d.linkedTrousseauHouseholdId : '';
+    DATA.childProfiles = Array.isArray(d.childProfiles) ? d.childProfiles.slice(0, 12) : [];
     const emailLow = String(user.email || '').toLowerCase();
     if (DATA.memberNames[emailLow]) currentUserName = DATA.memberNames[emailLow];
+    if (DATA.ownerEmail && emailLow === DATA.ownerEmail) userRole = 'owner';
+    else if (isMemberRole_(DATA.memberRoles[emailLow])) userRole = DATA.memberRoles[emailLow];
+    setRoleUi(userRole);
+    renderHouseholdSwitchers_();
     initialLoaded.household = true;
     refreshThemeControls();
     render();
-    if ($('adminOverlay') && $('adminOverlay').style.display === 'flex' && userRole === 'admin') {
+    if ($('adminOverlay') && $('adminOverlay').style.display === 'flex' && canManageHousehold_()) {
       renderAdminMembers();
     }
-  }, onErr(OperationType.GET, `households/${HOUSEHOLD_ID}`)));
+    if (currentView === 'account') {
+      const roleEl = $('accountUserRole'); if (roleEl) roleEl.textContent = roleDisplayLabel_(userRole);
+    }
+  }, onErr(OperationType.GET, `households/${activeHouseholdId}`)));
 
-  const qByHh = (colName) => query(collection(db, colName), where('householdId', '==', HOUSEHOLD_ID));
+  const qByHh = (colName) => query(collection(db, colName), where('householdId', '==', activeHouseholdId));
 
   // 8e série — auto-réparation des données du semainier. Après un
   // rechargement complet, les écouteurs peuvent livrer un état PARTIEL
@@ -1562,7 +1913,7 @@ function updateFabVisibility() {
   const sideBtn = $('sidebarAddBtn');
   if (!fab && !sideBtn) return;
   const anyOverlayOpen = Array.from(document.querySelectorAll('.overlay')).some((el) => el.style.display === 'flex');
-  const canShow = userRole !== 'event_guest' && !anyOverlayOpen && (
+  const canShow = canWrite_() && !anyOverlayOpen && (
     (currentView === 'courses' && !selectingCourses) ||
     (currentView === 'recettes' && openRecetteId === null)
   );
@@ -1585,6 +1936,7 @@ function updateFabVisibility() {
 }
 
 function onFabAdd() {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   if (currentView === 'recettes') openAddRecette();
   else if (currentView === 'courses') openAddCourse();
 }
@@ -1924,6 +2276,7 @@ function render() {
 
 // ---------- Courses Actions ----------
 async function setNb(id, v) {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   v = Math.max(0, Math.min(999, Math.round(Number(v) || 0)));
   const r = DATA.courses.find((x) => x.id === id);
   if (!r) return;
@@ -1959,10 +2312,13 @@ async function setNb(id, v) {
 }
 
 async function setPanier(id, v) {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   const r = DATA.courses.find((x) => x.id === id);
   if (!r) return;
+  const upd = { panier: v, updatedAt: serverTimestamp() };
+  if ((Number(r.nb) || 0) === 0 && v !== 'Vide') upd.nb = 1;
   try {
-    await updateDoc(doc(db, 'courses', id), { panier: v, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, 'courses', id), upd);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `courses/${id}`);
     errorToast(`Erreur : panier de « ${r.article} » non enregistré.`);
@@ -1970,18 +2326,20 @@ async function setPanier(id, v) {
 }
 
 async function addCourse() {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   const article = $('nArticle').value.trim();
   if (!article) { msg('Nom de l’article manquant'); $('nArticle').focus(); return; }
   const qteN = parseQteInput_($('nQteNombre').value);
   const qteU = $('nQteUnite').value;
+  const nbVal = Math.max(0, Math.min(999, Math.round(Number($('nNb').value) || 0)));
   const payload = {
-    householdId: HOUSEHOLD_ID,
-    nb: Math.max(0, Math.min(999, Math.round(Number($('nNb').value) || 0))),
+    householdId: activeHouseholdId,
+    nb: nbVal,
     article: article.slice(0, 200),
     quantite: composeQuantite(qteN, qteU).slice(0, 100),
     qteNombre: qteN,
     qteUnite: qteU,
-    panier: $('nPanier').value,
+    panier: nbVal === 0 ? 'Vide' : $('nPanier').value,
     theme: validRayon($('nTheme').value),
     frequence: $('nFreq').value,
     notes: $('nNotes').value.trim().slice(0, 1000),
@@ -2003,6 +2361,7 @@ async function addCourse() {
 }
 
 async function toggleRecette(id, v) {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   const r = DATA.recettes.find((x) => x.id === id);
   if (!r) return;
   try {
@@ -2014,11 +2373,12 @@ async function toggleRecette(id, v) {
 }
 
 async function addRecette() {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   syncEtapesEditor('nrEtapes');
   const name = $('nrNom').value.trim();
   if (!name) { msg('Nom de la recette manquant'); $('nrNom').focus(); return; }
   const payload = {
-    householdId: HOUSEHOLD_ID,
+    householdId: activeHouseholdId,
     aAcheter: $('nrAcheter').checked === true,
     recette: name.slice(0, 200),
     categorie: $('nrCat').value,
@@ -2143,6 +2503,7 @@ function editRecette(id, focusFieldId) {
 }
 
 async function saveEdit() {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   if (editingCourseId) {
     const article = $('eArticle').value.trim();
     if (!article) { msg('Nom de l’article manquant'); return; }
@@ -4740,7 +5101,7 @@ async function saveBlockEdit_() {
         if (String(it.id).startsWith('tmp-')) {
           const ref = doc(collection(db, 'eventItems'));
           batch.set(ref, {
-            householdId: HOUSEHOLD_ID,
+            householdId: activeHouseholdId,
             eventId: d.eventId,
             name: it.name,
             rayon: it.rayon,
@@ -4815,7 +5176,7 @@ async function saveRecetteEdit() {
     if (String(ing.id).startsWith('tmp-')) {
       const ref = doc(collection(db, 'recetteIngredients'));
       batch.set(ref, {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         recetteId: d.id,
         name: String(ing.name || '').trim().slice(0, 200),
         base,
@@ -5229,7 +5590,7 @@ async function saveIngEdit() {
       const recetteId = openRecetteId; if (!recetteId) return;
       closeIngEdit();
       await addDoc(collection(db, 'recetteIngredients'), {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         recetteId,
         name: name.slice(0, 200),
         base: rawQty,
@@ -5749,7 +6110,7 @@ async function choosePlanMealType(type) {
   try {
     const ordre = DATA.planningMeals.filter((m) => m.date === date).length;
     const ref = await addDoc(collection(db, 'planningMeals'), {
-      householdId: HOUSEHOLD_ID,
+      householdId: activeHouseholdId,
       date,
       type,
       ordre,
@@ -5819,7 +6180,7 @@ async function pickPlanRecette(recetteId) {
   try {
     const ordre = DATA.planningPlacements.filter((p) => p.repasId === mealId).length;
     await addDoc(collection(db, 'planningPlacements'), {
-      householdId: HOUSEHOLD_ID,
+      householdId: activeHouseholdId,
       repasId: mealId,
       date: m.date,
       recetteId,
@@ -5865,7 +6226,7 @@ async function ensurePlanMeal_(date, type) {
   if (existing) return existing.id;
   const ordre = DATA.planningMeals.filter((m) => m.date === date).length;
   const ref = await addDoc(collection(db, 'planningMeals'), {
-    householdId: HOUSEHOLD_ID,
+    householdId: activeHouseholdId,
     date,
     type,
     ordre,
@@ -5889,7 +6250,7 @@ async function choosePlanAddMeal(type) {
     const mealId = await ensurePlanMeal_(date, type);
     const ordre = DATA.planningPlacements.filter((p) => p.repasId === mealId).length;
     const newRef = await addDoc(collection(db, 'planningPlacements'), {
-      householdId: HOUSEHOLD_ID,
+      householdId: activeHouseholdId,
       repasId: mealId,
       date,
       recetteId,
@@ -7882,7 +8243,7 @@ async function saveBlockEditor() {
       targetId = ref.id;
       const ordre = DATA.eventBlocks.filter((b) => b.eventId === e.id && b.repas === repas && (b.jour || '') === jour).length;
       batch.set(ref, {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: e.id,
         jour,
         repas,
@@ -7903,7 +8264,7 @@ async function saveBlockEditor() {
       const plan = computeImportPlanForBlock(recette, blockPers, existingItems);
       plan.toAdd.forEach((item) => {
         batch.set(doc(collection(db, 'eventItems')), {
-          householdId: HOUSEHOLD_ID,
+          householdId: activeHouseholdId,
           eventId: e.id,
           name: item.name,
           rayon: item.rayon,
@@ -7956,7 +8317,7 @@ async function convertPartToBlock() {
     const ref = doc(collection(db, 'eventRecipeBlocks'));
     const ordre = DATA.eventBlocks.filter((b) => b.eventId === e.id && b.repas === meal && (b.jour || '') === day).length;
     batch.set(ref, {
-      householdId: HOUSEHOLD_ID,
+      householdId: activeHouseholdId,
       eventId: e.id,
       jour: day,
       repas: meal,
@@ -8055,7 +8416,7 @@ async function doBlockMove(destJour, destRepas) {
     if (b.pseudo) {
       const ref = doc(collection(db, 'eventRecipeBlocks'));
       batch.set(ref, {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: e.id,
         jour: destJour,
         repas: destRepas,
@@ -8479,7 +8840,7 @@ function evMenuDo(fn) { $('evDropdown').style.display = 'none'; fn(); }
 async function newEvent() {
   try {
     const ref = await addDoc(collection(db, 'events'), {
-      householdId: HOUSEHOLD_ID,
+      householdId: activeHouseholdId,
       name: '✨ Nouvel événement',
       created: new Date().toISOString().slice(0, 16).replace('T', ' '),
       createdBy: currentUserName,
@@ -8565,7 +8926,7 @@ async function confirmDupEvent() {
     const newRef = doc(collection(db, 'events'));
     const batch = writeBatch(db);
     batch.set(newRef, {
-      householdId: HOUSEHOLD_ID,
+      householdId: activeHouseholdId,
       name: `${src.name} (copie)`.slice(0, 200),
       created: new Date().toISOString().slice(0, 16).replace('T', ' '),
       createdBy: currentUserName,
@@ -8586,7 +8947,7 @@ async function confirmDupEvent() {
       const ref = doc(collection(db, 'eventRecipeBlocks'));
       blockIdMap[b.id] = ref.id;
       batch.set(ref, {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: newRef.id,
         jour: b.jour || '',
         repas: b.repas,
@@ -8603,7 +8964,7 @@ async function confirmDupEvent() {
     });
     DATA.eventItems.filter((it) => it.eventId === src.id).forEach((it) => {
       batch.set(doc(collection(db, 'eventItems')), {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: newRef.id,
         name: it.name,
         rayon: validRayon(it.rayon),
@@ -8624,7 +8985,7 @@ async function confirmDupEvent() {
     });
     DATA.mealTitles.filter((t) => t.eventId === src.id).forEach((t) => {
       batch.set(doc(collection(db, 'mealTitles')), {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: newRef.id,
         jour: t.jour,
         repas: unmapMealType(t.repas),
@@ -8678,7 +9039,7 @@ async function copyEventSel() {
       if (!it || it.eventId === dest) return;
       if (existing.some((x) => norm(x.name) === norm(it.name) && x.rayon === it.rayon && x.repas === 'À classer')) return;
       batch.set(doc(collection(db, 'eventItems')), {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: dest,
         name: it.name,
         rayon: validRayon(it.rayon),
@@ -8801,7 +9162,7 @@ async function saveAddEventItem() {
       return;
     }
     await addDoc(collection(db, 'eventItems'), {
-      householdId: HOUSEHOLD_ID,
+      householdId: activeHouseholdId,
       eventId: curEventId,
       name: v.slice(0, 200),
       rayon,
@@ -9031,7 +9392,7 @@ async function savePart() {
       await updateDoc(doc(db, 'mealTitles', existing.id), { titre, partie: part, preparation, updatedAt: serverTimestamp() });
     } else {
       await addDoc(collection(db, 'mealTitles'), {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: e.id,
         jour: day,
         repas: meal,
@@ -9274,7 +9635,7 @@ async function confirmImportRecette() {
         });
       } else {
         batch.set(doc(collection(db, 'mealTitles')), {
-          householdId: HOUSEHOLD_ID,
+          householdId: activeHouseholdId,
           eventId: e.id,
           jour: day,
           repas: unmapMealType(meal),
@@ -9289,7 +9650,7 @@ async function confirmImportRecette() {
     }
     plan.toAdd.forEach((item) => {
       batch.set(doc(collection(db, 'eventItems')), {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: e.id,
         name: item.name,
         rayon: item.rayon,
@@ -9669,7 +10030,7 @@ async function saveFindMoves() {
         } else {
           const newRef = doc(collection(db, 'eventItems'));
           const newDoc = {
-            householdId: HOUSEHOLD_ID,
+            householdId: activeHouseholdId,
             eventId: e.id,
             name: String(cur.name || '').trim().slice(0, 200) || 'Article',
             rayon: validRayon(cur.rayon),
@@ -9746,7 +10107,7 @@ function extractChoicePdf() {
 function extractRecapText() {
   const { byRayon, rayonOrder } = buildRecapData();
   const scopeLabel = recapPanier === 'Tous' ? 'Tous les paniers' : recapPanierLabel(recapPanier);
-  const lines = [`Lia fait les courses — Récap (${scopeLabel})`, ''];
+  const lines = [`Lia fait tes repas — Récap (${scopeLabel})`, ''];
   let count = 0;
   rayonOrder.forEach((rayon) => {
     const sub = (byRayon[rayon] || []).filter((m) => recapMatchesPanier(m, recapPanier) && !recapTaken[m.key]);
@@ -9770,7 +10131,7 @@ function extractRecapText() {
 function printRecapList() {
   const { byRayon, rayonOrder } = buildRecapData();
   const scopeLabel = recapPanier === 'Tous' ? 'Tous les paniers' : recapPanierLabel(recapPanier);
-  let html = `<h1>Lia fait les courses — Récap</h1><div class="psub">${esc(scopeLabel)} — articles restant à prendre</div>`;
+  let html = `<h1>Lia fait tes repas — Récap</h1><div class="psub">${esc(scopeLabel)} — articles restant à prendre</div>`;
   let count = 0;
   rayonOrder.forEach((rayon) => {
     const sub = (byRayon[rayon] || []).filter((m) => recapMatchesPanier(m, recapPanier) && !recapTaken[m.key]);
@@ -9981,7 +10342,7 @@ async function putInEvent() {
       if (!c) return;
       if (existing.some((x) => norm(x.name) === norm(c.article) && x.rayon === validRayon(c.theme) && x.repas === 'À classer')) return;
       batch.set(doc(collection(db, 'eventItems')), {
-        householdId: HOUSEHOLD_ID,
+        householdId: activeHouseholdId,
         eventId: dest,
         name: c.article,
         rayon: validRayon(c.theme),
@@ -10020,16 +10381,25 @@ function adminBase() {
   };
 }
 function openAdmin() {
+  if (!canWrite_()) { errorToast('Mode lecteur : modification non autorisée.'); return; }
   adminDraft = adminBase(); adminConfirm = false;
   $('adminNewTheme').value = ''; $('adminNewStore').value = ''; $('adminNewEventCat').value = '';
   const memSec = $('adminMembersSection');
+  const isMgr = canManageHousehold_();
   if (memSec) {
-    memSec.style.display = userRole === 'admin' ? 'block' : 'none';
-    if (userRole === 'admin') {
+    memSec.style.display = isMgr ? 'block' : 'none';
+    if (isMgr) {
+      if ($('adminHouseholdName')) $('adminHouseholdName').value = DATA.householdName || '';
       $('adminNewMemberEmail').value = '';
       $('adminNewMemberName').value = '';
+      if ($('adminNewMemberRole')) $('adminNewMemberRole').value = 'member';
       setMemberMsg('adminMembersMsg', '', false);
+      setMemberMsg('adminInvitesMsg', '', false);
+      lastCreatedInviteBundle = null;
+      if ($('adminInviteReveal')) $('adminInviteReveal').style.display = 'none';
+      if ($('adminInviteCodeValue')) $('adminInviteCodeValue').value = '';
       renderAdminMembers();
+      loadHouseholdInvites_();
     }
   }
   renderAdmin(); $('adminOverlay').style.display = 'flex';
@@ -10039,10 +10409,32 @@ function setMemberMsg(id, text, isErr) {
   el.textContent = text || '';
   el.className = isErr ? 'member-msg err' : 'member-msg';
 }
+async function renameCurrentHousehold() {
+  if (!canManageHousehold_() || !activeHouseholdId) return;
+  const inp = $('adminHouseholdName');
+  const name = inp ? inp.value.trim() : '';
+  if (!name) { setMemberMsg('adminMembersMsg', 'Nom du foyer manquant.', true); if (inp) inp.focus(); return; }
+  setMemberMsg('adminMembersMsg', 'Enregistrement…', false);
+  try {
+    await authFetch(`/api/households/${encodeURIComponent(activeHouseholdId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    });
+    DATA.householdName = name;
+    const curHh = userHouseholds.find((h) => h.id === activeHouseholdId);
+    if (curHh) curHh.name = name;
+    renderHouseholdSwitchers_();
+    setMemberMsg('adminMembersMsg', 'Nom du foyer mis à jour.', false);
+  } catch (err) {
+    setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors du renommage.', true);
+  }
+}
 function renderAdminMembers() {
   const box = $('adminMembersList'); if (!box) return;
   const emails = Array.isArray(DATA.invitedEmails) ? DATA.invitedEmails : [];
   const names = DATA.memberNames || {};
+  const roles = DATA.memberRoles || {};
+  const ownerLow = String(DATA.ownerEmail || '').toLowerCase();
   if (!emails.length) {
     box.innerHTML = '<div class="sub">Aucune adresse enregistrée.</div>';
     return;
@@ -10050,42 +10442,68 @@ function renderAdminMembers() {
   box.innerHTML = emails.map((em) => {
     const low = String(em).toLowerCase();
     const label = names[low] || '';
-    const isAdm = low === ADMIN_EMAIL;
-    return `<div class="member-row"><div class="member-info">${label ? `<div class="member-name">${esc(label)}</div>` : ''}<div class="member-email">${esc(low)}</div></div>${isAdm ? '<span class="member-badge">admin</span>' : `<button type="button" class="member-del" title="Retirer l’accès" aria-label="Retirer ${esc(low)}" onclick="removeFamilyMember('${jsStr(low)}')">✕</button>`}</div>`;
+    const isOwner = ownerLow && low === ownerLow;
+    const curRole = isOwner ? 'owner' : (['admin', 'member', 'reader'].includes(roles[low]) ? roles[low] : 'member');
+    const controls = isOwner
+      ? '<span class="member-badge">Propriétaire</span>'
+      : `<select class="role-select" aria-label="Rôle de ${esc(low)}" onchange="updateFamilyMemberRole('${jsStr(low)}',this.value)"><option value="member"${curRole === 'member' ? ' selected' : ''}>Membre</option><option value="admin"${curRole === 'admin' ? ' selected' : ''}>Admin foyer</option><option value="reader"${curRole === 'reader' ? ' selected' : ''}>Lecteur</option></select><button type="button" class="member-del" title="Retirer l’accès" aria-label="Retirer ${esc(low)}" onclick="removeFamilyMember('${jsStr(low)}')">✕</button>`;
+    return `<div class="member-row"><div class="member-info">${label ? `<div class="member-name">${esc(label)}</div>` : ''}<div class="member-email">${esc(low)}</div></div><div class="hh-row-actions">${controls}</div></div>`;
   }).join('');
 }
+async function updateFamilyMemberRole(email, role) {
+  if (!activeHouseholdId || !canManageHousehold_()) return;
+  setMemberMsg('adminMembersMsg', 'Mise à jour du rôle…', false);
+  try {
+    const res = await authFetch(`/api/households/${encodeURIComponent(activeHouseholdId)}/members/${encodeURIComponent(email)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    });
+    if (res.memberRoles) DATA.memberRoles = res.memberRoles;
+    renderAdminMembers();
+    setMemberMsg('adminMembersMsg', `Rôle mis à jour pour ${email}.`, false);
+  } catch (err) {
+    renderAdminMembers();
+    setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de la mise à jour.', true);
+  }
+}
 async function addFamilyMember() {
+  if (!activeHouseholdId) return;
   const emailInp = $('adminNewMemberEmail');
   const nameInp = $('adminNewMemberName');
+  const roleSel = $('adminNewMemberRole');
   const email = emailInp.value.trim().toLowerCase();
   const name = nameInp.value.trim();
+  const role = roleSel ? roleSel.value : 'member';
   if (!email) { setMemberMsg('adminMembersMsg', 'Adresse e-mail manquante.', true); emailInp.focus(); return; }
   setMemberMsg('adminMembersMsg', 'Ajout en cours…', false);
   try {
-    const res = await authFetch('/api/admin/members', {
+    const res = await authFetch(`/api/households/${encodeURIComponent(activeHouseholdId)}/members`, {
       method: 'POST',
-      body: JSON.stringify({ email, name }),
+      body: JSON.stringify({ email, name, role }),
     });
     DATA.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : DATA.invitedEmails;
     DATA.memberNames = res.memberNames && typeof res.memberNames === 'object' ? res.memberNames : DATA.memberNames;
+    DATA.memberRoles = res.memberRoles && typeof res.memberRoles === 'object' ? res.memberRoles : DATA.memberRoles;
     emailInp.value = ''; nameInp.value = '';
     renderAdminMembers();
-    setMemberMsg('adminMembersMsg', `${email} ajouté avec accès complet.`, false);
+    setMemberMsg('adminMembersMsg', `${email} ajouté (${roleDisplayLabel_(role)}).`, false);
   } catch (err) {
     setMemberMsg('adminMembersMsg', err && err.message ? err.message : 'Erreur lors de l’ajout.', true);
   }
 }
 function removeFamilyMember(email) {
+  if (!activeHouseholdId) return;
   openConfirm({
-    title: 'Retirer l’accès complet ?',
-    text: `Retirer l’accès complet pour « ${email} » ?`,
+    title: 'Retirer ce membre ?',
+    text: `Retirer l’accès au foyer pour « ${email} » ?`,
     confirmLabel: 'Retirer',
     onConfirm: async () => {
       setMemberMsg('adminMembersMsg', 'Suppression en cours…', false);
       try {
-        const res = await authFetch(`/api/admin/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
+        const res = await authFetch(`/api/households/${encodeURIComponent(activeHouseholdId)}/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
         DATA.invitedEmails = Array.isArray(res.invitedEmails) ? res.invitedEmails : DATA.invitedEmails;
         DATA.memberNames = res.memberNames && typeof res.memberNames === 'object' ? res.memberNames : DATA.memberNames;
+        DATA.memberRoles = res.memberRoles && typeof res.memberRoles === 'object' ? res.memberRoles : DATA.memberRoles;
         renderAdminMembers();
         setMemberMsg('adminMembersMsg', `${email} retiré.`, false);
       } catch (err) {
@@ -10093,6 +10511,68 @@ function removeFamilyMember(email) {
       }
     },
   });
+}
+
+async function loadHouseholdInvites_() {
+  const box = $('adminInvitesList');
+  if (!box || !activeHouseholdId || !canManageHousehold_()) return;
+  try {
+    const res = await authFetch(`/api/households/${encodeURIComponent(activeHouseholdId)}/invites`);
+    adminInvitesCache = Array.isArray(res.invites) ? res.invites : [];
+    renderHouseholdInvites_();
+  } catch (_) {
+    adminInvitesCache = [];
+    renderHouseholdInvites_();
+  }
+}
+function renderHouseholdInvites_() {
+  const box = $('adminInvitesList'); if (!box) return;
+  if (!adminInvitesCache.length) {
+    box.innerHTML = '<div class="sub">Aucun code d’invitation actif.</div>';
+    return;
+  }
+  box.innerHTML = adminInvitesCache.map((inv) => {
+    const exp = inv.expiresAtIso ? formatShortDate(inv.expiresAtIso) : '';
+    return `<div class="member-row"><div class="member-info"><div class="member-name">${esc(inv.codePrefix || 'LIA-')}… <span class="member-badge">${esc(roleDisplayLabel_(inv.role))}</span></div><div class="member-email">${inv.usesCount || 0}/${inv.maxUses || 5} usage(s)${exp ? ` · exp. ${esc(exp)}` : ''}</div></div><button type="button" class="member-del" title="Révoquer ce code" aria-label="Révoquer" onclick="revokeHouseholdInvite('${jsStr(inv.id)}')">✕</button></div>`;
+  }).join('');
+}
+async function createHouseholdInvite() {
+  if (!activeHouseholdId || !canManageHousehold_()) return;
+  const role = ($('adminInviteRole') && $('adminInviteRole').value) || 'member';
+  setMemberMsg('adminInvitesMsg', 'Génération du code…', false);
+  try {
+    const res = await authFetch(`/api/households/${encodeURIComponent(activeHouseholdId)}/invites`, {
+      method: 'POST',
+      body: JSON.stringify({ role, maxUses: 5 }),
+    });
+    lastCreatedInviteBundle = res;
+    if ($('adminInviteCodeValue')) $('adminInviteCodeValue').value = res.code || '';
+    if ($('adminInviteReveal')) $('adminInviteReveal').style.display = 'block';
+    setMemberMsg('adminInvitesMsg', 'Code généré ! Partage-le ou copie le lien d’invitation.', false);
+    loadHouseholdInvites_();
+  } catch (err) {
+    setMemberMsg('adminInvitesMsg', err && err.message ? err.message : 'Erreur lors de la génération.', true);
+  }
+}
+async function revokeHouseholdInvite(inviteId) {
+  if (!activeHouseholdId || !canManageHousehold_()) return;
+  setMemberMsg('adminInvitesMsg', 'Révocation…', false);
+  try {
+    await authFetch(`/api/households/${encodeURIComponent(activeHouseholdId)}/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' });
+    adminInvitesCache = adminInvitesCache.filter((i) => i.id !== inviteId);
+    renderHouseholdInvites_();
+    setMemberMsg('adminInvitesMsg', 'Code révoqué.', false);
+  } catch (err) {
+    setMemberMsg('adminInvitesMsg', err && err.message ? err.message : 'Erreur lors de la révocation.', true);
+  }
+}
+function copyHouseholdInviteCode() {
+  if (!lastCreatedInviteBundle || !lastCreatedInviteBundle.code) return;
+  copyTextToClipboard(lastCreatedInviteBundle.code, 'adminInvitesMsg', 'Code copié !');
+}
+function copyHouseholdInviteLink() {
+  if (!lastCreatedInviteBundle || !lastCreatedInviteBundle.joinUrl) return;
+  copyTextToClipboard(lastCreatedInviteBundle.joinUrl, 'adminInvitesMsg', 'Lien d’invitation copié !');
 }
 
 // ---------- Per-Account AI Agent Tokens & Prompt (API REST & MCP) ----------
@@ -10126,7 +10606,8 @@ function resetAccountTokenReveal_() {
 
 function refreshAccountPage_() {
   if (!currentUser) return;
-  const roleLabel = userRole === 'admin' ? 'Administrateur' : userRole === 'event_guest' ? 'Invité événement' : 'Famille';
+  const isReader = userRole === 'reader';
+  const roleLabel = roleDisplayLabel_(userRole);
   const nameEl = $('accountUserName'); if (nameEl) nameEl.textContent = currentUserName || '';
   const emailEl = $('accountUserEmail'); if (emailEl) emailEl.textContent = currentUser.email || '';
   const roleEl = $('accountUserRole'); if (roleEl) roleEl.textContent = roleLabel;
@@ -10135,8 +10616,13 @@ function refreshAccountPage_() {
   resetAccountTokenReveal_();
   setMemberMsg('accountTokensMsg', '', false);
   setMemberMsg('accountPromptMsg', '', false);
+  renderHouseholdSwitchers_();
   const adminSec = $('accountAdminSection');
-  if (adminSec) adminSec.style.display = userRole !== 'event_guest' ? 'block' : 'none';
+  if (adminSec) adminSec.style.display = (userRole !== 'event_guest' && !isReader) ? 'block' : 'none';
+  const tokRo = $('accountTokensReadOnly');
+  if (tokRo) tokRo.style.display = isReader ? 'block' : 'none';
+  const tokForm = $('accountTokensForm');
+  if (tokForm) tokForm.style.display = isReader ? 'none' : '';
   populateAccountScopeSelect();
   setAccountPromptTarget(accountPromptTarget);
   loadAccountTokens();
@@ -10148,7 +10634,7 @@ function openAccount() {
 }
 
 function openAdminFromAccount() {
-  if (userRole === 'event_guest') return;
+  if (!canWrite_()) return;
   openAdmin();
 }
 
@@ -10300,7 +10786,7 @@ function buildAccountAiPrompt(target) {
     const evLine = ctx.eventId ? `« ${ctx.eventName} » (eventId: ${ctx.eventId})` : 'l’événement partagé avec ce jeton';
     if (target === 'gemini') {
       return [
-        `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’événement ${evLine} dans « Lia fait les courses » (${ctx.origin}).`,
+        `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’événement ${evLine} dans « Lia fait tes repas » (${ctx.origin}).`,
         ``,
         `=== ACCÈS TECHNIQUE ===`,
         `- Mode prioritaire (MCP distant) : ${ctx.mcpUrl}`,
@@ -10322,7 +10808,7 @@ function buildAccountAiPrompt(target) {
       ].join('\n');
     }
     return [
-      `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} pour gérer l’événement ${evLine} dans « Lia fait les courses » (${ctx.origin}).`,
+      `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} pour gérer l’événement ${evLine} dans « Lia fait tes repas » (${ctx.origin}).`,
       ``,
       `=== CONNEXION À L’API ===`,
       `- URL de base REST : ${ctx.restBase}`,
@@ -10353,11 +10839,11 @@ function buildAccountAiPrompt(target) {
     const hhLabel = DATA.householdName || 'ton foyer';
     const paniersList = ['Vide', ...DATA.stores];
     return [
-      `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’application de courses « Lia fait les courses » pour ${hhLabel} (${ctx.origin}).`,
+      `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’application de courses « Lia fait tes repas » pour ${hhLabel} (${ctx.origin}).`,
       `Toutes les données sont synchronisées en temps réel sur cette application.`,
       ``,
       `=== ACCÈS TECHNIQUE ===`,
-      `- Mode prioritaire (MCP) : utilise les outils du serveur MCP \`lia-courses\` (${ctx.mcpUrl}).`,
+      `- Mode prioritaire (MCP) : utilise les outils du serveur MCP \`lia-repas\` (${ctx.mcpUrl}).`,
       `- Mode alternatif (API REST JSON si MCP indisponible) :`,
       `  - Base URL : ${ctx.restBase}`,
       `  - Schéma OpenAPI 3.1 : ${ctx.openApiUrl}`,
@@ -10390,7 +10876,7 @@ function buildAccountAiPrompt(target) {
   const exampleStore = DATA.stores[0] || 'Vide';
   return [
     `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} pour ${hhLabel}.`,
-    `Tu gères les courses, recettes et événements du foyer via « Lia fait les courses » (${ctx.origin}).`,
+    `Tu gères les courses, recettes et événements du foyer via « Lia fait tes repas » (${ctx.origin}).`,
     `Toutes les données sont synchronisées en temps réel sur cette application.`,
     ``,
     `=== CONNEXION À L’API ===`,
@@ -10502,7 +10988,7 @@ function copyAccountMcpConfig() {
   const ctx = getAccountPromptContext();
   const cfg = JSON.stringify({
     mcpServers: {
-      'lia-courses': {
+      'lia-repas': {
         url: ctx.mcpUrl,
         headers: { Authorization: `Bearer ${ctx.tokenValue}` },
       },
@@ -10696,7 +11182,7 @@ async function confirmSaveAdmin() {
         reclassified++;
       }
     });
-    batch.update(doc(db, 'households', HOUSEHOLD_ID), { themes, stores, eventCats: cats, updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'households', activeHouseholdId), { themes, stores, eventCats: cats, updatedAt: serverTimestamp() });
     await batch.commit();
     msg(`Administration enregistrée${reclassified ? ` (${reclassified} article(s) reclassé(s))` : ''}`);
   } catch (err) {
@@ -10757,6 +11243,7 @@ const OVERLAY_CLOSERS = {
   shareOverlay: closeShare,
   recapOverlay: closeRecap,
   adminOverlay: closeAdmin,
+  householdActionOverlay: closeHouseholdAction,
   eventAccessOverlay: closeEventAccess,
   extractOverlay: closeExtract,
   addCourseOverlay: closeAddCourse,
@@ -10995,7 +11482,10 @@ Object.assign(window, {
   openShare, closeShare, doShare, copyGuestUrl, doRevokeShare,
   toggleSelectCourses, toggleCourseSel, allCoursesSel, putInEvent,
   openAdmin, closeAdmin, cancelAdmin, cancelAdminConfirm, toggleAdminItem, addAdminItem, saveAdmin, confirmSaveAdmin,
-  addFamilyMember, removeFamilyMember,
+  renameCurrentHousehold, updateFamilyMemberRole, addFamilyMember, removeFamilyMember,
+  createHouseholdInvite, revokeHouseholdInvite, copyHouseholdInviteCode, copyHouseholdInviteLink,
+  setOnboardingTab, createHouseholdFromOnboarding, joinHouseholdFromOnboarding,
+  switchHousehold, openHouseholdAction, closeHouseholdAction, submitCreateHousehold, submitJoinHousehold, leaveHousehold,
   openAccount, closeAccount, openAdminFromAccount, createAccountToken, revokeAccountToken, copyAccountToken,
   setAccountPromptTarget, updateAccountPrompt, copyAccountPrompt, copyAccountMcpConfig,
   openEventAccess, closeEventAccess, addEventMember, removeEventMember,
@@ -11101,6 +11591,9 @@ initHorizontalScrollStrips_();
 applyFiltersUi();
 updateFabVisibility();
 initEtapesEditor('nrEtapes');
+
+// Capture optional ?join=CODE before sign-in redirects/popups
+captureJoinCodeFromUrl_();
 
 // Bootstrap auth state listener
 if (!normalizeLocalhostForAuth()) {

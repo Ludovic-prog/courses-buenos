@@ -258,9 +258,10 @@ function createAgentModule(deps) {
   const {
     db,
     FieldValue,
-    HOUSEHOLD_ID,
-    ADMIN_EMAIL,
-    getConfig,
+    DEFAULT_HOUSEHOLD_ID,
+    getHouseholdConfig,
+    getUserHouseholds,
+    resolveMemberRole,
     validRayon,
     validSlot,
     validDay,
@@ -350,13 +351,16 @@ function createAgentModule(deps) {
     const ownerEmail = String(data.ownerEmail || '').trim().toLowerCase();
     const scope = data.scope === 'event' ? 'event' : 'full';
     const eventId = scope === 'event' ? cleanDocId(data.eventId) : null;
-    const cfg = await getConfig();
-    const isFamilyOrAdmin = ownerEmail === ADMIN_EMAIL || cfg.invitedEmails.includes(ownerEmail);
+    let householdId = cleanDocId(data.householdId) || DEFAULT_HOUSEHOLD_ID;
+    let cfg = await getHouseholdConfig(householdId);
+    let role = cfg.exists ? resolveMemberRole(cfg, ownerEmail) : null;
+    let canWrite = false;
 
     if (scope === 'full') {
-      if (!isFamilyOrAdmin) {
-        throw httpError(403, 'Le membre associé à ce jeton n’a plus accès complet à l’application.');
+      if (!cfg.exists || !role) {
+        throw httpError(403, 'Le membre associé à ce jeton n’a plus accès à ce foyer.');
       }
+      canWrite = role !== 'reader';
     } else {
       if (!eventId) {
         throw httpError(403, 'Événement associé invalide.');
@@ -365,12 +369,22 @@ function createAgentModule(deps) {
       if (!evSnap.exists) {
         throw httpError(403, 'L’événement associé à ce jeton n’existe plus.');
       }
-      const evInvited = Array.isArray((evSnap.data() || {}).invitedEmails)
-        ? (evSnap.data() || {}).invitedEmails.map((e) => String(e).toLowerCase())
+      const evData = evSnap.data() || {};
+      const evHouseholdId = cleanDocId(evData.householdId) || DEFAULT_HOUSEHOLD_ID;
+      if (evHouseholdId !== householdId) {
+        householdId = evHouseholdId;
+        cfg = await getHouseholdConfig(householdId);
+        role = cfg.exists ? resolveMemberRole(cfg, ownerEmail) : null;
+      }
+      const evInvited = Array.isArray(evData.invitedEmails)
+        ? evData.invitedEmails.map((e) => String(e).toLowerCase())
         : [];
-      if (!isFamilyOrAdmin && !evInvited.includes(ownerEmail)) {
+      const isEvGuest = evInvited.includes(ownerEmail);
+      if (!role && !isEvGuest) {
         throw httpError(403, 'Le membre associé à ce jeton n’a plus accès à cet événement.');
       }
+      if (!role && isEvGuest) role = 'event_guest';
+      canWrite = role !== 'reader';
     }
 
     ipFailures.delete(ip);
@@ -385,6 +399,9 @@ function createAgentModule(deps) {
 
     return {
       id: doc.id,
+      householdId,
+      role,
+      canWrite,
       label: String(data.label || 'Agent'),
       authorName: String(data.authorName || data.label || 'Agent').slice(0, 80),
       ownerEmail,
@@ -397,6 +414,12 @@ function createAgentModule(deps) {
   function requireFullScope(agent) {
     if (agent.scope !== 'full') {
       throw httpError(403, 'Ce jeton est limité à un seul événement.');
+    }
+  }
+
+  function requireWriteAccess(agent) {
+    if (!agent || agent.canWrite === false || agent.role === 'reader') {
+      throw httpError(403, 'Ce jeton est en lecture seule (rôle Lecteur).');
     }
   }
 
@@ -571,6 +594,10 @@ function createAgentModule(deps) {
       return {
         agent: agent.label,
         authorName: agent.authorName,
+        householdId: agent.householdId,
+        householdName: agent.cfg.householdName || "",
+        role: agent.role,
+        canWrite: agent.canWrite,
         ownerEmail: agent.ownerEmail,
         scope: agent.scope,
         eventId: agent.eventId,
@@ -590,7 +617,7 @@ function createAgentModule(deps) {
 
     async listCourses(agent, filters = {}) {
       requireFullScope(agent);
-      const snap = await db.collection('courses').where('householdId', '==', HOUSEHOLD_ID).get();
+      const snap = await db.collection('courses').where('householdId', '==', agent.householdId).get();
       let items = snap.docs.map(serializeCourse);
 
       const rayonFilter = filters.rayon || filters.theme;
@@ -621,13 +648,14 @@ function createAgentModule(deps) {
     },
 
     async upsertCourses(agent, rawItems) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const arr = Array.isArray(rawItems) ? rawItems : [rawItems];
       if (!arr.length || arr.length > 50) {
         throw httpError(400, 'Fournis entre 1 et 50 articles.');
       }
 
-      const snap = await db.collection('courses').where('householdId', '==', HOUSEHOLD_ID).get();
+      const snap = await db.collection('courses').where('householdId', '==', agent.householdId).get();
       const byFoldedName = new Map();
       for (const doc of snap.docs) {
         const d = doc.data() || {};
@@ -713,7 +741,7 @@ function createAgentModule(deps) {
           const cQn = cleanQteNombre(raw.qteNombre);
           const cQu = cleanQteUnite(raw.qteUnite);
           const docData = {
-            householdId: HOUSEHOLD_ID,
+            householdId: agent.householdId,
             nb,
             article,
             quantite: raw.quantite !== undefined ? cleanStr(raw.quantite, 100) : composeQuantite(cQn, cQu),
@@ -757,12 +785,13 @@ function createAgentModule(deps) {
     },
 
     async updateCourse(agent, rawId, fields = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const id = cleanDocId(rawId);
       if (!id) throw httpError(400, 'Identifiant invalide.');
       const ref = db.collection('courses').doc(id);
       const snap = await ref.get();
-      if (!snap.exists || (snap.data() || {}).householdId !== HOUSEHOLD_ID) {
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Article introuvable.');
       }
 
@@ -807,12 +836,13 @@ function createAgentModule(deps) {
     },
 
     async deleteCourse(agent, rawId) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const id = cleanDocId(rawId);
       if (!id) throw httpError(400, 'Identifiant invalide.');
       const ref = db.collection('courses').doc(id);
       const snap = await ref.get();
-      if (!snap.exists || (snap.data() || {}).householdId !== HOUSEHOLD_ID) {
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Article introuvable.');
       }
       await ref.delete();
@@ -822,8 +852,8 @@ function createAgentModule(deps) {
     async listRecettes(agent, filters = {}) {
       requireFullScope(agent);
       const [recSnap, ingSnap] = await Promise.all([
-        db.collection('recettes').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('recetteIngredients').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('recettes').where('householdId', '==', agent.householdId).get(),
+        db.collection('recetteIngredients').where('householdId', '==', agent.householdId).get(),
       ]);
 
       const cleanIngOrdre = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100000) ? Math.round(v) : null;
@@ -871,6 +901,7 @@ function createAgentModule(deps) {
     },
 
     async createRecette(agent, body = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const recette = cleanStr(body.recette || body.name, 200);
       if (!recette) throw httpError(400, 'Nom de la recette manquant.');
@@ -889,7 +920,7 @@ function createAgentModule(deps) {
       const now = FieldValue.serverTimestamp();
       const recRef = db.collection('recettes').doc();
       const recData = {
-        householdId: HOUSEHOLD_ID,
+        householdId: agent.householdId,
         aAcheter: body.aAcheter === true,
         recette,
         categorie,
@@ -922,7 +953,7 @@ function createAgentModule(deps) {
         const ordre = Math.min(100000, ingIdx++);
         const ingRef = db.collection('recetteIngredients').doc();
         const ingData = {
-          householdId: HOUSEHOLD_ID,
+          householdId: agent.householdId,
           recetteId: recRef.id,
           name,
           base: Math.round(base * 10000) / 10000,
@@ -945,12 +976,13 @@ function createAgentModule(deps) {
     },
 
     async updateRecette(agent, rawId, fields = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const id = cleanDocId(rawId);
       if (!id) throw httpError(400, 'Identifiant invalide.');
       const ref = db.collection('recettes').doc(id);
       const snap = await ref.get();
-      if (!snap.exists || (snap.data() || {}).householdId !== HOUSEHOLD_ID) {
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Recette introuvable.');
       }
 
@@ -1003,12 +1035,13 @@ function createAgentModule(deps) {
     },
 
     async deleteRecette(agent, rawId) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const id = cleanDocId(rawId);
       if (!id) throw httpError(400, 'Identifiant invalide.');
       const ref = db.collection('recettes').doc(id);
       const snap = await ref.get();
-      if (!snap.exists || (snap.data() || {}).householdId !== HOUSEHOLD_ID) {
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Recette introuvable.');
       }
       const existingPhotos = (snap.data() || {}).photos;
@@ -1018,35 +1051,39 @@ function createAgentModule(deps) {
       batch.delete(ref);
       await batch.commit();
       if (mediaService && Array.isArray(existingPhotos) && existingPhotos.length) {
-        await mediaService.deleteAllRecettePhotos(id, existingPhotos).catch(() => {});
+        await mediaService.deleteAllRecettePhotos(agent.householdId, id, existingPhotos).catch(() => {});
       }
       return { deleted: true, id, deletedIngredients: ingSnap.size };
     },
 
     async addRecettePhoto(agent, rawRecetteId, input) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       if (!mediaService) throw httpError(503, 'Stockage média non configuré.');
-      return mediaService.addRecettePhoto(rawRecetteId, input);
+      return mediaService.addRecettePhoto(agent.householdId, rawRecetteId, input);
     },
 
     async reorderRecettePhotos(agent, rawRecetteId, payload) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       if (!mediaService) throw httpError(503, 'Stockage média non configuré.');
-      return mediaService.reorderRecettePhotos(rawRecetteId, payload);
+      return mediaService.reorderRecettePhotos(agent.householdId, rawRecetteId, payload);
     },
 
     async deleteRecettePhoto(agent, rawRecetteId, rawPhotoId) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       if (!mediaService) throw httpError(503, 'Stockage média non configuré.');
-      return mediaService.deleteRecettePhoto(rawRecetteId, rawPhotoId);
+      return mediaService.deleteRecettePhoto(agent.householdId, rawRecetteId, rawPhotoId);
     },
 
     async addRecetteIngredient(agent, rawRecetteId, ing = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const recetteId = cleanDocId(rawRecetteId);
       if (!recetteId) throw httpError(400, 'Identifiant de recette invalide.');
       const recSnap = await db.collection('recettes').doc(recetteId).get();
-      if (!recSnap.exists || (recSnap.data() || {}).householdId !== HOUSEHOLD_ID) {
+      if (!recSnap.exists || (recSnap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Recette introuvable.');
       }
       const name = cleanStr(ing.name, 200);
@@ -1064,7 +1101,7 @@ function createAgentModule(deps) {
       }
       const now = FieldValue.serverTimestamp();
       const data = {
-        householdId: HOUSEHOLD_ID,
+        householdId: agent.householdId,
         recetteId,
         name,
         base: Math.round(base * 10000) / 10000,
@@ -1082,13 +1119,14 @@ function createAgentModule(deps) {
     },
 
     async updateRecetteIngredient(agent, rawRecetteId, rawIngId, fields = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const recetteId = cleanDocId(rawRecetteId);
       const ingId = cleanDocId(rawIngId);
       if (!recetteId || !ingId) throw httpError(400, 'Identifiant invalide.');
       const ref = db.collection('recetteIngredients').doc(ingId);
       const snap = await ref.get();
-      if (!snap.exists || (snap.data() || {}).recetteId !== recetteId) {
+      if (!snap.exists || (snap.data() || {}).recetteId !== recetteId || (snap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Ingrédient introuvable dans cette recette.');
       }
       const cur = snap.data() || {};
@@ -1127,13 +1165,14 @@ function createAgentModule(deps) {
     },
 
     async deleteRecetteIngredient(agent, rawRecetteId, rawIngId) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const recetteId = cleanDocId(rawRecetteId);
       const ingId = cleanDocId(rawIngId);
       if (!recetteId || !ingId) throw httpError(400, 'Identifiant invalide.');
       const ref = db.collection('recetteIngredients').doc(ingId);
       const snap = await ref.get();
-      if (!snap.exists || (snap.data() || {}).recetteId !== recetteId) {
+      if (!snap.exists || (snap.data() || {}).recetteId !== recetteId || (snap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Ingrédient introuvable dans cette recette.');
       }
       await ref.delete();
@@ -1143,11 +1182,11 @@ function createAgentModule(deps) {
     async getRecap(agent) {
       requireFullScope(agent);
       const [coursesSnap, recSnap, ingSnap, planMealsSnap, planPlSnap] = await Promise.all([
-        db.collection('courses').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('recettes').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('recetteIngredients').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('courses').where('householdId', '==', agent.householdId).get(),
+        db.collection('recettes').where('householdId', '==', agent.householdId).get(),
+        db.collection('recetteIngredients').where('householdId', '==', agent.householdId).get(),
+        db.collection('planningMeals').where('householdId', '==', agent.householdId).get(),
+        db.collection('planningPlacements').where('householdId', '==', agent.householdId).get(),
       ]);
 
       const checkedRecettes = new Map();
@@ -1307,7 +1346,7 @@ function createAgentModule(deps) {
         if (!evSnap.exists) return { count: 0, events: [] };
         return { count: 1, events: [serializeEvent(evSnap, false)] };
       }
-      const snap = await db.collection('events').where('householdId', '==', HOUSEHOLD_ID).get();
+      const snap = await db.collection('events').where('householdId', '==', agent.householdId).get();
       const events = snap.docs
         .map((doc) => serializeEvent(doc, true))
         .sort((a, b) => String(a.created).localeCompare(String(b.created)));
@@ -1317,7 +1356,7 @@ function createAgentModule(deps) {
     async getEvent(agent, rawEventId) {
       const eventId = assertEventScope(agent, rawEventId);
       const evSnap = await db.collection('events').doc(eventId).get();
-      if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!evSnap.exists || (evSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       const [itemsSnap, titlesSnap, blocksSnap] = await Promise.all([
         db.collection('eventItems').where('eventId', '==', eventId).get(),
         db.collection('mealTitles').where('eventId', '==', eventId).get(),
@@ -1344,6 +1383,7 @@ function createAgentModule(deps) {
     },
 
     async createEvent(agent, body = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const name = cleanStr(body.name, 200);
       if (!name) throw httpError(400, 'Nom de l’événement manquant.');
@@ -1354,7 +1394,7 @@ function createAgentModule(deps) {
       if (dateDebut && dateFin < dateDebut) throw httpError(400, 'Date de fin avant la date de début.');
       const now = FieldValue.serverTimestamp();
       const data = {
-        householdId: HOUSEHOLD_ID,
+        householdId: agent.householdId,
         name,
         created: new Date().toISOString().slice(0, 16).replace('T', ' '),
         createdBy: agent.authorName,
@@ -1373,12 +1413,13 @@ function createAgentModule(deps) {
     },
 
     async updateEvent(agent, rawEventId, fields = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const eventId = cleanDocId(rawEventId);
       if (!eventId) throw httpError(400, 'Identifiant d’événement invalide.');
       const ref = db.collection('events').doc(eventId);
       const snap = await ref.get();
-      if (!snap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       const cur = snap.data() || {};
 
       let dateDebut = fields.dateDebut !== undefined ? validDay(fields.dateDebut) : (cur.dateDebut || '');
@@ -1414,9 +1455,10 @@ function createAgentModule(deps) {
     },
 
     async addEventItem(agent, rawEventId, body = {}) {
+      requireWriteAccess(agent);
       const eventId = assertEventScope(agent, rawEventId);
       const evSnap = await db.collection('events').doc(eventId).get();
-      if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!evSnap.exists || (evSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       const ev = evSnap.data() || {};
 
       const name = cleanStr(body.name || body.article, 200);
@@ -1451,7 +1493,7 @@ function createAgentModule(deps) {
 
       const now = FieldValue.serverTimestamp();
       const data = {
-        householdId: HOUSEHOLD_ID,
+        householdId: agent.householdId,
         eventId,
         name,
         rayon,
@@ -1474,6 +1516,7 @@ function createAgentModule(deps) {
     },
 
     async updateEventItem(agent, rawEventId, rawItemId, fields = {}) {
+      requireWriteAccess(agent);
       const eventId = assertEventScope(agent, rawEventId);
       const itemId = cleanDocId(rawItemId);
       if (!itemId) throw httpError(400, 'Identifiant invalide.');
@@ -1482,7 +1525,7 @@ function createAgentModule(deps) {
         db.collection('events').doc(eventId).get(),
         db.collection('eventItems').doc(itemId).get(),
       ]);
-      if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!evSnap.exists || (evSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       if (!refSnap.exists || (refSnap.data() || {}).eventId !== eventId) {
         throw httpError(404, 'Article introuvable dans cet événement.');
       }
@@ -1526,12 +1569,13 @@ function createAgentModule(deps) {
     },
 
     async deleteEventItem(agent, rawEventId, rawItemId) {
+      requireWriteAccess(agent);
       const eventId = assertEventScope(agent, rawEventId);
       const itemId = cleanDocId(rawItemId);
       if (!itemId) throw httpError(400, 'Identifiant invalide.');
       const ref = db.collection('eventItems').doc(itemId);
       const snap = await ref.get();
-      if (!snap.exists || (snap.data() || {}).eventId !== eventId) {
+      if (!snap.exists || (snap.data() || {}).eventId !== eventId || (snap.data() || {}).householdId !== agent.householdId) {
         throw httpError(404, 'Article introuvable dans cet événement.');
       }
       await ref.delete();
@@ -1539,9 +1583,10 @@ function createAgentModule(deps) {
     },
 
     async setMealTitle(agent, rawEventId, body = {}) {
+      requireWriteAccess(agent);
       const eventId = assertEventScope(agent, rawEventId);
       const evSnap = await db.collection('events').doc(eventId).get();
-      if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!evSnap.exists || (evSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       const ev = { id: evSnap.id, ...(evSnap.data() || {}) };
       // Les titres restent stockés dans l'ancien vocabulaire (Midi/Soir) : le
       // nouveau libellé « Dîner » est traduit avant validation/stockage, et
@@ -1568,7 +1613,7 @@ function createAgentModule(deps) {
       }
       const now = FieldValue.serverTimestamp();
       const data = {
-        householdId: HOUSEHOLD_ID,
+        householdId: agent.householdId,
         eventId,
         jour: slot.jour,
         repas: slot.repas,
@@ -1584,9 +1629,10 @@ function createAgentModule(deps) {
     },
 
     async swapMeals(agent, rawEventId, body = {}) {
+      requireWriteAccess(agent);
       const eventId = assertEventScope(agent, rawEventId);
       const evSnap = await db.collection('events').doc(eventId).get();
-      if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!evSnap.exists || (evSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       const ev = { id: evSnap.id, ...(evSnap.data() || {}) };
       const a = validMealSlot(ev, body.aJour, body.aRepas);
       const b = validMealSlot(ev, body.bJour, body.bRepas);
@@ -1624,9 +1670,10 @@ function createAgentModule(deps) {
     },
 
     async moveMealItems(agent, rawEventId, body = {}) {
+      requireWriteAccess(agent);
       const eventId = assertEventScope(agent, rawEventId);
       const evSnap = await db.collection('events').doc(eventId).get();
-      if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!evSnap.exists || (evSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       const ev = { id: evSnap.id, ...(evSnap.data() || {}) };
       const a = validMealSlot(ev, body.aJour, body.aRepas);
       const b = validMealSlot(ev, body.bJour, body.bRepas);
@@ -1648,9 +1695,10 @@ function createAgentModule(deps) {
     },
 
     async clearMeal(agent, rawEventId, body = {}) {
+      requireWriteAccess(agent);
       const eventId = assertEventScope(agent, rawEventId);
       const evSnap = await db.collection('events').doc(eventId).get();
-      if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+      if (!evSnap.exists || (evSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Événement introuvable.');
       const ev = { id: evSnap.id, ...(evSnap.data() || {}) };
       const slot = validMealSlot(ev, body.jour, body.repas);
 
@@ -1677,9 +1725,9 @@ function createAgentModule(deps) {
       if (to < from) throw httpError(400, 'Plage de dates invalide : « to » précède « from ».');
       if (shiftDate_(from, 370) < to) throw httpError(400, 'Plage de dates trop large (370 jours maximum).');
       const [mealsSnap, plSnap, recSnap] = await Promise.all([
-        db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('recettes').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('planningMeals').where('householdId', '==', agent.householdId).get(),
+        db.collection('planningPlacements').where('householdId', '==', agent.householdId).get(),
+        db.collection('recettes').where('householdId', '==', agent.householdId).get(),
       ]);
       const recById = new Map(recSnap.docs.map((doc) => [doc.id, doc.data() || {}]));
       const meals = mealsSnap.docs
@@ -1708,6 +1756,7 @@ function createAgentModule(deps) {
     },
 
     async createPlanningMeal(agent, body = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const date = validDay(body.date);
       if (!date) throw httpError(400, 'Date du repas manquante ou invalide (YYYY-MM-DD).');
@@ -1715,11 +1764,11 @@ function createAgentModule(deps) {
       if (!MEAL_TYPES.includes(type)) {
         throw httpError(400, `Type de repas invalide. Valeurs : ${MEAL_TYPES.join(', ')}.`);
       }
-      const snap = await db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get();
+      const snap = await db.collection('planningMeals').where('householdId', '==', agent.householdId).get();
       const ordre = snap.docs.filter((doc) => (doc.data() || {}).date === date).length;
       const now = FieldValue.serverTimestamp();
       const data = {
-        householdId: HOUSEHOLD_ID,
+        householdId: agent.householdId,
         date,
         type,
         ordre,
@@ -1732,13 +1781,14 @@ function createAgentModule(deps) {
     },
 
     async deletePlanningMeal(agent, rawMealId) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const mealId = cleanDocId(rawMealId);
       if (!mealId) throw httpError(400, 'Identifiant de repas invalide.');
       const ref = db.collection('planningMeals').doc(mealId);
       const snap = await ref.get();
-      if (!snap.exists) throw httpError(404, 'Repas introuvable.');
-      const plSnap = await db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get();
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Repas introuvable.');
+      const plSnap = await db.collection('planningPlacements').where('householdId', '==', agent.householdId).get();
       if (plSnap.docs.some((doc) => (doc.data() || {}).repasId === mealId)) {
         throw httpError(400, 'Repas non vide : retire d’abord ses recettes.');
       }
@@ -1747,6 +1797,7 @@ function createAgentModule(deps) {
     },
 
     async createPlacement(agent, body = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const repasId = cleanDocId(body.repasId);
       const recetteId = cleanDocId(body.recetteId);
@@ -1767,14 +1818,14 @@ function createAgentModule(deps) {
         db.collection('planningMeals').doc(repasId).get(),
         db.collection('recettes').doc(recetteId).get(),
       ]);
-      if (!mealSnap.exists) throw httpError(404, 'Repas introuvable.');
-      if (!recSnap.exists) throw httpError(404, 'Recette introuvable.');
+      if (!mealSnap.exists || (mealSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Repas introuvable.');
+      if (!recSnap.exists || (recSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Recette introuvable.');
       const meal = mealSnap.data() || {};
-      const plSnap = await db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get();
+      const plSnap = await db.collection('planningPlacements').where('householdId', '==', agent.householdId).get();
       const ordre = plSnap.docs.filter((doc) => (doc.data() || {}).repasId === repasId).length;
       const now = FieldValue.serverTimestamp();
       const data = {
-        householdId: HOUSEHOLD_ID,
+        householdId: agent.householdId,
         repasId,
         date: meal.date || '',
         recetteId,
@@ -1793,12 +1844,13 @@ function createAgentModule(deps) {
     },
 
     async updatePlacement(agent, rawId, fields = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const id = cleanDocId(rawId);
       if (!id) throw httpError(400, 'Identifiant de placement invalide.');
       const ref = db.collection('planningPlacements').doc(id);
       const snap = await ref.get();
-      if (!snap.exists) throw httpError(404, 'Placement introuvable.');
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Placement introuvable.');
       const cur = snap.data() || {};
       const upd = { updatedAt: FieldValue.serverTimestamp() };
       if (fields.personnes !== undefined) {
@@ -1829,6 +1881,7 @@ function createAgentModule(deps) {
     },
 
     async movePlacement(agent, rawId, body = {}) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const id = cleanDocId(rawId);
       const repasId = cleanDocId(body.repasId);
@@ -1837,10 +1890,10 @@ function createAgentModule(deps) {
         db.collection('planningPlacements').doc(id).get(),
         db.collection('planningMeals').doc(repasId).get(),
       ]);
-      if (!plSnap.exists) throw httpError(404, 'Placement introuvable.');
-      if (!mealSnap.exists) throw httpError(404, 'Repas de destination introuvable.');
+      if (!plSnap.exists || (plSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Placement introuvable.');
+      if (!mealSnap.exists || (mealSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Repas de destination introuvable.');
       const meal = mealSnap.data() || {};
-      const allSnap = await db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get();
+      const allSnap = await db.collection('planningPlacements').where('householdId', '==', agent.householdId).get();
       const ordre = allSnap.docs.filter((doc) => (doc.data() || {}).repasId === repasId).length;
       const upd = {
         repasId,
@@ -1856,12 +1909,13 @@ function createAgentModule(deps) {
     },
 
     async deletePlacement(agent, rawId) {
+      requireWriteAccess(agent);
       requireFullScope(agent);
       const id = cleanDocId(rawId);
       if (!id) throw httpError(400, 'Identifiant de placement invalide.');
       const ref = db.collection('planningPlacements').doc(id);
       const snap = await ref.get();
-      if (!snap.exists) throw httpError(404, 'Placement introuvable.');
+      if (!snap.exists || (snap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Placement introuvable.');
       await ref.delete();
       return { deleted: true, id };
     },
@@ -1871,10 +1925,10 @@ function createAgentModule(deps) {
       const recetteId = cleanDocId(rawRecetteId);
       if (!recetteId) throw httpError(400, 'Identifiant de recette invalide.');
       const recSnap = await db.collection('recettes').doc(recetteId).get();
-      if (!recSnap.exists) throw httpError(404, 'Recette introuvable.');
+      if (!recSnap.exists || (recSnap.data() || {}).householdId !== agent.householdId) throw httpError(404, 'Recette introuvable.');
       const [mealsSnap, plSnap] = await Promise.all([
-        db.collection('planningMeals').where('householdId', '==', HOUSEHOLD_ID).get(),
-        db.collection('planningPlacements').where('householdId', '==', HOUSEHOLD_ID).get(),
+        db.collection('planningMeals').where('householdId', '==', agent.householdId).get(),
+        db.collection('planningPlacements').where('householdId', '==', agent.householdId).get(),
       ]);
       const mealById = new Map(mealsSnap.docs.map((doc) => [doc.id, doc.data() || {}]));
       const today = new Date().toISOString().slice(0, 10);
@@ -1898,17 +1952,46 @@ function createAgentModule(deps) {
 
   async function resolveCallerAccess(req) {
     const email = req.callerEmail;
-    const cfg = await getConfig();
-    const isFullAccess = email === ADMIN_EMAIL || cfg.invitedEmails.includes(email);
-    if (isFullAccess) {
-      return { email, isFullAccess: true, allowedEventIds: null };
+    const requestedHhId = cleanDocId(req.headers['x-household-id'] || (req.query && req.query.householdId) || (req.body && req.body.householdId) || '');
+    const households = await getUserHouseholds(email);
+    if (requestedHhId) {
+      const target = households.find((h) => h.id === requestedHhId);
+      if (target) {
+        return {
+          email,
+          householdId: target.id,
+          role: target.role,
+          canWrite: target.role !== 'reader',
+          isFullAccess: true,
+          allowedEventIds: null,
+        };
+      }
+      // If user is not a member of requestedHhId, check if they are an event_guest there
+      const evSnap = await db.collection('events').where('invitedEmails', 'array-contains', email).get();
+      const allowedEventIds = new Set(evSnap.docs.filter((d) => (d.data() || {}).householdId === requestedHhId).map((d) => d.id));
+      if (allowedEventIds.size > 0) {
+        return { email, householdId: requestedHhId, role: 'event_guest', canWrite: true, isFullAccess: false, allowedEventIds };
+      }
+      throw httpError(403, 'Accès non autorisé à ce foyer.');
+    }
+    if (households.length > 0) {
+      const first = households[0];
+      return {
+        email,
+        householdId: first.id,
+        role: first.role,
+        canWrite: first.role !== 'reader',
+        isFullAccess: true,
+        allowedEventIds: null,
+      };
     }
     const evSnap = await db.collection('events').where('invitedEmails', 'array-contains', email).get();
     const allowedEventIds = new Set(evSnap.docs.map((d) => d.id));
     if (allowedEventIds.size === 0) {
       throw httpError(403, 'Accès non autorisé.');
     }
-    return { email, isFullAccess: false, allowedEventIds };
+    const firstEvHh = cleanDocId((evSnap.docs[0].data() || {}).householdId) || DEFAULT_HOUSEHOLD_ID;
+    return { email, householdId: firstEvHh, role: 'event_guest', canWrite: true, isFullAccess: false, allowedEventIds };
   }
 
   accountTokensRouter.get('/', async (req, res) => {
@@ -1916,11 +1999,17 @@ function createAgentModule(deps) {
       const access = await resolveCallerAccess(req);
       const snap = await db.collection('agentTokens').where('ownerEmail', '==', req.callerEmail).get();
       const tokens = snap.docs
-        .filter((doc) => (doc.data() || {}).active === true)
+        .filter((doc) => {
+          const d = doc.data() || {};
+          if (d.active !== true) return false;
+          const th = cleanDocId(d.householdId) || DEFAULT_HOUSEHOLD_ID;
+          return !access.isFullAccess || th === access.householdId;
+        })
         .map((doc) => {
           const d = doc.data() || {};
           return {
             id: doc.id,
+            householdId: cleanDocId(d.householdId) || DEFAULT_HOUSEHOLD_ID,
             label: d.label || '',
             authorName: d.authorName || d.label || '',
             ownerEmail: d.ownerEmail || '',
@@ -1935,6 +2024,9 @@ function createAgentModule(deps) {
       const origin = safeOrigin(req);
       return res.json({
         tokens,
+        householdId: access.householdId,
+        role: access.role,
+        canWrite: access.canWrite,
         ownerEmail: req.callerEmail,
         isFullAccess: access.isFullAccess,
         mcpUrl: `${origin}/mcp`,
@@ -1949,6 +2041,9 @@ function createAgentModule(deps) {
   accountTokensRouter.post('/', async (req, res) => {
     try {
       const access = await resolveCallerAccess(req);
+      if (!access.canWrite || access.role === 'reader') {
+        throw httpError(403, 'Le rôle Lecteur ne permet pas de créer de jeton Agent IA sur ce foyer.');
+      }
       const body = req.body || {};
       const label = cleanStr(body.label, 80);
       if (!label) throw httpError(400, 'Nom de l’agent manquant.');
@@ -1971,7 +2066,7 @@ function createAgentModule(deps) {
         eventId = cleanDocId(body.eventId);
         if (!eventId) throw httpError(400, 'Événement manquant pour un jeton limité.');
         const evSnap = await db.collection('events').doc(eventId).get();
-        if (!evSnap.exists) throw httpError(404, 'Événement introuvable.');
+        if (!evSnap.exists || (evSnap.data() || {}).householdId !== access.householdId) throw httpError(404, 'Événement introuvable.');
       }
 
       const [ownSnap, allActiveSnap] = await Promise.all([
@@ -1991,6 +2086,7 @@ function createAgentModule(deps) {
       const tokenPrefix = rawToken.slice(0, 11);
       const now = FieldValue.serverTimestamp();
       const docData = {
+        householdId: access.householdId,
         label,
         authorName,
         ownerEmail,
@@ -2009,6 +2105,7 @@ function createAgentModule(deps) {
         token: rawToken,
         meta: {
           id: ref.id,
+          householdId: access.householdId,
           label,
           authorName,
           ownerEmail,
@@ -2052,7 +2149,7 @@ function createAgentModule(deps) {
     return {
       openapi: '3.1.0',
       info: {
-        title: 'Lia fait les courses — API Agents IA',
+        title: 'Lia fait tes repas — API Agents IA',
         version: '1.0.0',
         description: 'Passerelle REST sécurisée pour les assistants IA personnels (Gemini, MCP, agents REST). Authentification par jeton personnel Bearer cb_....',
       },
@@ -3066,7 +3163,7 @@ function createAgentModule(deps) {
         result: {
           protocolVersion: clientProto === '2025-03-26' || clientProto === '2025-06-18' ? clientProto : '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'lia-courses', version: '1.0.0' },
+          serverInfo: { name: 'lia-repas', version: '1.0.0' },
         },
       });
     }

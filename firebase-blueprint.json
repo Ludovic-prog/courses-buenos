@@ -7,6 +7,7 @@
       "properties": {
         "name": { "type": "string", "maxLength": 100 },
         "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 320 },
         "memberIds": { "type": "array", "items": { "type": "string", "maxLength": 128 }, "maxItems": 20 },
         "invitedEmails": { "type": "array", "items": { "type": "string", "maxLength": 320 }, "maxItems": 20 },
         "memberNames": {
@@ -15,9 +16,22 @@
           "maxProperties": 20,
           "additionalProperties": { "type": "string", "maxLength": 80 }
         },
+        "memberRoles": {
+          "type": "object",
+          "description": "Correspondance optionnelle email en minuscules -> rôle ('owner' | 'admin' | 'member' | 'reader').",
+          "maxProperties": 20,
+          "additionalProperties": { "type": "string", "enum": ["owner", "admin", "member", "reader"] }
+        },
         "themes": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 60 },
         "eventCats": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 60 },
         "stores": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 12 },
+        "linkedTrousseauHouseholdId": { "type": "string", "maxLength": 128 },
+        "childProfiles": {
+          "type": "array",
+          "description": "Profils enfants synchronisés en lecture seule depuis Lia fait ta valise (trousseau-db).",
+          "maxItems": 12,
+          "items": { "type": "string", "maxLength": 80 }
+        },
         "createdAt": { "type": "string", "description": "Firestore timestamp" },
         "updatedAt": { "type": "string", "description": "Firestore timestamp" }
       },
@@ -227,11 +241,40 @@
       },
       "required": ["n", "until"]
     },
+    "Admin": {
+      "title": "Admin",
+      "description": "Compte administrateur plateforme (géré côté serveur / Admin SDK uniquement).",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["superadmin"] },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["role"]
+    },
+    "HouseholdInvite": {
+      "title": "HouseholdInvite",
+      "description": "Code d'invitation haché SHA-256 pour rejoindre un foyer (serveur uniquement).",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "maxLength": 128 },
+        "codeHash": { "type": "string", "maxLength": 128 },
+        "codePrefix": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "enum": ["admin", "member", "reader"] },
+        "active": { "type": "boolean" },
+        "maxUses": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "usesCount": { "type": "integer", "minimum": 0, "maximum": 50 },
+        "expiresAtIso": { "type": "string", "maxLength": 40 },
+        "createdByEmail": { "type": "string", "maxLength": 320 },
+        "createdAt": { "type": "string", "description": "Firestore timestamp" }
+      },
+      "required": ["householdId", "codeHash", "codePrefix", "role", "active", "maxUses", "usesCount", "expiresAtIso", "createdByEmail", "createdAt"]
+    },
     "AgentToken": {
       "title": "AgentToken",
       "description": "Jeton personnel révocable pour agent IA (seul le hash SHA-256 est stocké, serveur uniquement).",
       "type": "object",
       "properties": {
+        "householdId": { "type": "string", "maxLength": 128 },
         "label": { "type": "string", "maxLength": 80 },
         "authorName": { "type": "string", "maxLength": 80 },
         "ownerEmail": { "type": "string", "maxLength": 320 },
@@ -248,7 +291,9 @@
     }
   },
   "firestore": {
+    "/admins/{emailLower}": { "schema": "Admin", "description": "Super-administrateurs plateforme." },
     "/households/{householdId}": { "schema": "Household", "description": "Configuration partagée et liste des membres autorisés." },
+    "/householdInvites/{inviteId}": { "schema": "HouseholdInvite", "description": "Codes d'invitation hachés pour rejoindre un foyer (serveur uniquement)." },
     "/courses/{courseId}": { "schema": "CourseItem", "description": "Articles de courses." },
     "/recettes/{recetteId}": { "schema": "Recette", "description": "Recettes familiales." },
     "/recetteIngredients/{ingId}": { "schema": "RecetteIngredient", "description": "Ingrédients structurés des recettes." },

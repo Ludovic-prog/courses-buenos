@@ -1105,3 +1105,27 @@ body.kb-open .edit-fab-wrap{display:none}
 .side.side-compact select.store-c4{background:#fcdcdc}
 .side.side-compact select.store-c5{background:#d6f0f0}
 
+/* ===== #154 (Lot 3 #106) : onboarding, multi-foyers, rôles & bandeau lecteur ===== */
+.onboard-tabs{margin:16px auto 12px;max-width:320px;display:flex;gap:6px}
+.onboard-tabs button{flex:1}
+.onboard-card{background:#fff;border:1px solid #d5e0d5;border-radius:14px;padding:16px;margin:10px auto;max-width:380px;text-align:left;box-shadow:0 2px 10px rgba(40,81,31,.06)}
+.onboard-card label{display:block;font-size:13px;font-weight:600;color:#4a5d4a;margin-bottom:10px}
+.onboard-card input{width:100%;box-sizing:border-box;margin-top:4px;padding:11px 12px;border:1px solid #c5d3c5;border-radius:10px;font-size:15px}
+.onboard-card .gbtn{width:100%;justify-content:center;margin-top:4px}
+.trousseau-cand-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #edf2ed}
+.trousseau-cand-row:first-of-type{border-top:0}
+.trousseau-cand-btn{background:#28511f;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.reader-banner{background:#fff4d6;color:#7a4b00;border-bottom:1px solid #ecd18a;padding:8px 14px;font-size:13px;font-weight:600;text-align:center}
+.sidebar-hh-select{display:block;width:100%;margin-top:6px;padding:5px 8px;border:1px solid #c5d3c5;border-radius:8px;background:#f4f7f4;color:#1c2b1c;font-size:12px;font-weight:600;cursor:pointer}
+.hh-row-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.hh-active-pill{display:inline-block;padding:4px 9px;border-radius:999px;background:#e3efe2;color:#28511f;font-size:11px;font-weight:700}
+.hh-switch-btn{background:#28511f;color:#fff;border:0;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer}
+.hh-leave-btn{background:#fff;color:#b71c1c;border:1px solid #e6b8b8;border-radius:8px;padding:5px 9px;font-size:12px;font-weight:600;cursor:pointer}
+.child-profiles-row{margin-top:10px;padding-top:10px;border-top:1px dashed #d5e0d5;display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:#4a5d4a}
+.child-pill{display:inline-block;padding:3px 9px;border-radius:999px;background:#edf3ff;color:#244a85;font-weight:600;font-size:12px}
+.role-select{padding:5px 7px;border:1px solid #c5d3c5;border-radius:8px;background:#fff;color:#1c2b1c;font-size:12px}
+#adminMembersSection .member-form-row{gap:6px;flex-wrap:wrap}
+#adminMembersSection .member-form-row select{padding:8px;border:1px solid #c5d3c5;border-radius:10px;background:#fff;font-size:13px}
+body.role-reader #fabAdd,body.role-reader #sidebarAddBtn,body.role-reader #selCoursesBtn{display:none!important}
+
+
