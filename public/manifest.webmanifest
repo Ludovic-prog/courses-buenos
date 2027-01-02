@@ -8,7 +8,7 @@
   "theme_color": "#28511f",
   "icons": [
     {
-      "src": "https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512",
+      "src": "/assets/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

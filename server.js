@@ -27,12 +27,8 @@ const mediaService = createMediaService({
   householdId: HOUSEHOLD_ID,
 });
 const ADMIN_EMAIL = 'ludovicbueno@gmail.com';
-const DEFAULT_MEMBER_NAMES = {
-  'ludovicbueno@gmail.com': 'Ludovic',
-  'marjoriechapuy@gmail.com': 'Marjorie',
-  'bueno.milo@gmail.com': 'Milo',
-  'mathis.bueno@gmail.com': 'Mathis',
-};
+const DEFAULT_STORES = ['Supermarché', 'Marché', 'Bio'];
+const LEGACY_STORES = ['Panier Auchan', 'Panier Leclerc'];
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 const MEALS = ['Midi', 'Soir'];
 const MEAL_TYPES = ['Petit déjeuner', 'Brunch', 'Midi', 'Goûter', 'Dîner'];
@@ -94,21 +90,24 @@ async function ensureSeeded() {
     const now = FieldValue.serverTimestamp();
     const ops = [];
     const invitedEmails = normalizeEmailList(raw.household.invitedEmails, true);
-    const memberNames = {};
-    for (const em of invitedEmails) {
-      if (DEFAULT_MEMBER_NAMES[em]) memberNames[em] = DEFAULT_MEMBER_NAMES[em];
-    }
+    const memberNames = raw.household.memberNames && typeof raw.household.memberNames === 'object' && !Array.isArray(raw.household.memberNames)
+      ? { ...raw.household.memberNames }
+      : {};
+    const stores = Array.isArray(raw.household.stores)
+      ? raw.household.stores.map((s) => cleanStr(s, 40)).filter((s) => s && s !== 'Vide' && s !== 'Tous' && s !== 'À répartir').slice(0, 12)
+      : DEFAULT_STORES;
 
     ops.push({
       ref: householdRef,
       data: {
-        name: raw.household.name || 'Famille Bueno',
+        name: raw.household.name || 'Mon foyer',
         ownerId: raw.household.ownerId || '',
         memberIds: Array.isArray(raw.household.memberIds) ? raw.household.memberIds : [],
         invitedEmails,
         memberNames,
         themes: Array.isArray(raw.household.themes) && raw.household.themes.length ? raw.household.themes : DEFAULT_THEMES,
         eventCats: Array.isArray(raw.household.eventCats) && raw.household.eventCats.length ? raw.household.eventCats : DEFAULT_EVENT_CATS,
+        stores,
         createdAt: now,
         updatedAt: now,
       },
@@ -170,9 +169,6 @@ async function ensureSchemaMigrated() {
       let namesChanged = false;
       if (!nextNames) {
         nextNames = {};
-        for (const em of nextEmails) {
-          if (DEFAULT_MEMBER_NAMES[em]) nextNames[em] = DEFAULT_MEMBER_NAMES[em];
-        }
         namesChanged = true;
       }
 
@@ -361,7 +357,6 @@ function normalizeValidEmail(raw) {
 function displayNameFrom(email, mapObj, decodedUser) {
   const low = String(email || '').trim().toLowerCase();
   if (mapObj && typeof mapObj === 'object' && mapObj[low]) return String(mapObj[low]);
-  if (DEFAULT_MEMBER_NAMES[low]) return DEFAULT_MEMBER_NAMES[low];
   if (decodedUser && decodedUser.name) return String(decodedUser.name).split(/\s+/)[0].slice(0, 80);
   if (low.includes('@')) return low.split('@')[0].slice(0, 80);
   return 'Invité';
@@ -371,16 +366,20 @@ async function getConfig() {
   const snap = await db.collection('households').doc(HOUSEHOLD_ID).get();
   if (!snap.exists) {
     return {
+      householdName: 'Mon foyer',
       themes: DEFAULT_THEMES,
       eventCats: DEFAULT_EVENT_CATS,
+      stores: DEFAULT_STORES,
       invitedEmails: [ADMIN_EMAIL],
-      memberNames: { [ADMIN_EMAIL]: 'Ludovic' },
+      memberNames: {},
     };
   }
   const d = snap.data() || {};
   return {
+    householdName: d.name || 'Mon foyer',
     themes: Array.isArray(d.themes) && d.themes.length ? d.themes : DEFAULT_THEMES,
     eventCats: Array.isArray(d.eventCats) && d.eventCats.length ? d.eventCats : DEFAULT_EVENT_CATS,
+    stores: Array.isArray(d.stores) ? d.stores : LEGACY_STORES,
     invitedEmails: normalizeEmailList(d.invitedEmails, true),
     memberNames: d.memberNames && typeof d.memberNames === 'object' && !Array.isArray(d.memberNames) ? d.memberNames : {},
   };
@@ -934,8 +933,10 @@ app.get('/api/me', requireVerifiedUser, async (req, res) => {
         role: 'admin',
         email: req.callerEmail,
         displayName: displayNameFrom(req.callerEmail, cfg.memberNames, req.authUser),
+        householdName: cfg.householdName,
         themes: cfg.themes,
         eventCats: cfg.eventCats,
+        stores: cfg.stores,
       });
     }
     if (cfg.invitedEmails.includes(req.callerEmail)) {
@@ -944,8 +945,10 @@ app.get('/api/me', requireVerifiedUser, async (req, res) => {
         role: 'family',
         email: req.callerEmail,
         displayName: displayNameFrom(req.callerEmail, cfg.memberNames, req.authUser),
+        householdName: cfg.householdName,
         themes: cfg.themes,
         eventCats: cfg.eventCats,
+        stores: cfg.stores,
       });
     }
     const evSnap = await db.collection('events').where('invitedEmails', 'array-contains', req.callerEmail).limit(1).get();
@@ -956,8 +959,10 @@ app.get('/api/me', requireVerifiedUser, async (req, res) => {
         role: 'event_guest',
         email: req.callerEmail,
         displayName: displayNameFrom(req.callerEmail, names, req.authUser),
+        householdName: cfg.householdName,
         themes: cfg.themes,
         eventCats: cfg.eventCats,
+        stores: cfg.stores,
       });
     }
     clearMediaCookie(req, res);

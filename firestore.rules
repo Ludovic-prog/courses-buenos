@@ -7,11 +7,12 @@ rules_version = '2';
 //   memberNames (map<=20, server-managed),
 //   themes (list<string> 1..60, contains 'Autre', not 'Tous'),
 //   eventCats (list<string> 1..60, contains 'À classer', not 'Midi'/'Soir'),
+//   stores (optionnel, list<string> 0..12, chaque élément <= 40, sans 'Vide'/'Tous'/'À répartir'),
 //   createdAt (timestamp), updatedAt (timestamp)
 // - /courses/{courseId}
 //   fields: householdId ('famille-bueno'), nb (int 0..999), article (string 1..200),
 //   quantite (string <=100), qteNombre (optional number 0..1000000 or null),
-//   qteUnite (optional string <=40), panier ('Vide'|'Panier Auchan'|'Panier Leclerc'),
+//   qteUnite (optional string <=40), panier (string 1..40, 'Vide' ou magasin configuré du foyer),
 //   theme (string 1..40), frequence ('Non définie'|'Récurrent'|'Rare'),
 //   notes (string <=1000), ajoutePar (string <=80, immutable), image (optional https URL <=2048),
 //   createdByUid (string <=128, immutable), createdAt (timestamp, immutable), updatedAt (timestamp)
@@ -220,7 +221,7 @@ service cloud.firestore {
 
     function isValidHousehold(data) {
       return hasRequiredFields(['name', 'ownerId', 'memberIds', 'invitedEmails', 'memberNames', 'themes', 'eventCats', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['name', 'ownerId', 'memberIds', 'invitedEmails', 'memberNames', 'themes', 'eventCats', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['name', 'ownerId', 'memberIds', 'invitedEmails', 'memberNames', 'themes', 'eventCats', 'stores', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.ownerId is string && data.ownerId.size() <= 128
         && isValidStringList(data.memberIds, 0, 20, 128)
@@ -234,6 +235,7 @@ service cloud.firestore {
         && 'À classer' in data.eventCats
         && !('Midi' in data.eventCats)
         && !('Soir' in data.eventCats)
+        && (!('stores' in data) || (isValidStringList(data.stores, 0, 12, 40) && !('Vide' in data.stores) && !('Tous' in data.stores) && !('À répartir' in data.stores)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -247,7 +249,7 @@ service cloud.firestore {
         && data.quantite is string && data.quantite.size() <= 100
         && (!('qteNombre' in data) || data.qteNombre == null || (data.qteNombre is number && data.qteNombre >= 0 && data.qteNombre <= 1000000))
         && (!('qteUnite' in data) || (data.qteUnite is string && data.qteUnite.size() <= 40))
-        && data.panier in ['Vide', 'Panier Auchan', 'Panier Leclerc']
+        && data.panier is string && data.panier.size() >= 1 && data.panier.size() <= 40
         && data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 40
         && data.frequence in ['Non définie', 'Récurrent', 'Rare']
         && data.notes is string && data.notes.size() <= 1000
@@ -487,7 +489,7 @@ service cloud.firestore {
       // invitedEmails, memberNames, memberIds, ownerId, name are strictly server/Admin-SDK managed.
       allow update: if isFamilyHouseholdId(householdId)
         && isMemberOfHouseholdData(resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['themes', 'eventCats', 'updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['themes', 'eventCats', 'stores', 'updatedAt'])
         && request.resource.data.updatedAt == request.time
         && isValidHousehold(request.resource.data);
 

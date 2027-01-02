@@ -131,12 +131,8 @@ const MEAL_ICONS = {
 const PART_ICONS = { 'Entrée': '🥗', 'Plat': '🍽️', 'Dessert': '🍰' };
 const PART_SEG_IDS = { 'Entrée': 'sgEntree', 'Plat': 'sgPlat', 'Dessert': 'sgDessert' };
 
-const NAME_MAP = {
-  'ludovicbueno@gmail.com': 'Ludovic',
-  'marjoriechapuy@gmail.com': 'Marjorie',
-  'bueno.milo@gmail.com': 'Milo',
-  'mathis.bueno@gmail.com': 'Mathis',
-};
+const DEFAULT_STORES = ['Supermarché', 'Marché', 'Bio'];
+const LEGACY_STORES = ['Panier Auchan', 'Panier Leclerc'];
 
 const ADMIN_EMAIL = 'ludovicbueno@gmail.com';
 let EVENT_CATS = DEFAULT_EVENT_CATS.slice();
@@ -145,6 +141,8 @@ let DATA = {
   recettes: [],
   recetteIngs: [],
   themes: DEFAULT_THEMES.slice(),
+  stores: LEGACY_STORES.slice(),
+  householdName: '',
   eventCats: DEFAULT_EVENT_CATS.slice(),
   events: [],
   eventItems: [],
@@ -155,6 +153,26 @@ let DATA = {
   invitedEmails: [],
   memberNames: {},
 };
+
+function storeLabel_(val) {
+  const s = String(val || '').trim();
+  if (!s || s === 'Vide') return 'Vide';
+  return s.replace(/^Panier\s+/i, '');
+}
+function storeColorClass_(val) {
+  const s = String(val || '').trim();
+  if (!s || s === 'Vide' || s === 'Tous') return '';
+  const idx = DATA.stores.indexOf(s);
+  if (idx < 0) return '';
+  return `store-c${idx % 6}`;
+}
+function courseStoreOptions_(currentVal) {
+  const out = ['Vide'];
+  DATA.stores.forEach((s) => { if (s && !out.includes(s)) out.push(s); });
+  const cur = String(currentVal || '').trim();
+  if (cur && cur !== 'Vide' && !out.includes(cur)) out.push(cur);
+  return out;
+}
 
 let currentUser = null;
 let currentUserName = '';
@@ -209,6 +227,8 @@ function saveMeCache(uid, me) {
       displayName: me.displayName || '',
       themes: Array.isArray(me.themes) ? me.themes : [],
       eventCats: Array.isArray(me.eventCats) ? me.eventCats : [],
+      stores: Array.isArray(me.stores) ? me.stores : LEGACY_STORES.slice(),
+      householdName: typeof me.householdName === 'string' ? me.householdName : '',
     }));
   } catch (_) {}
 }
@@ -282,7 +302,10 @@ function syncToast(t) {
 }
 function whoFromUser(u) {
   const em = String(u && u.email || '').toLowerCase();
-  return NAME_MAP[em] || (u && u.displayName ? String(u.displayName).split(/\s+/)[0] : 'Famille');
+  const names = DATA.memberNames && typeof DATA.memberNames === 'object' ? DATA.memberNames : {};
+  if (names[em]) return names[em];
+  if (u && u.displayName) return String(u.displayName).split(/\s+/)[0];
+  return em ? em.split('@')[0] : 'Membre';
 }
 function validRayon(r) {
   const s = String(r || '').trim();
@@ -327,7 +350,7 @@ function setAuthUi(state, message = '') {
   }
   const isEmbedded = window.self !== window.top;
   if (state === 'denied') {
-    showAuthError(message || 'Accès réservé à la famille Bueno.', false, true);
+    showAuthError(message || 'Accès non autorisé pour ce compte.', false, true);
   } else if (message) {
     showAuthError(message, isEmbedded || state === 'popup-error', false);
   } else {
@@ -1260,6 +1283,8 @@ async function startFamilySession(user) {
     DATA.eventCats = me.eventCats.slice();
     EVENT_CATS = me.eventCats.slice();
   }
+  if (Array.isArray(me.stores)) DATA.stores = me.stores.slice();
+  if (typeof me.householdName === 'string') DATA.householdName = me.householdName;
 
   setRoleUi(userRole);
 
@@ -1308,6 +1333,8 @@ async function startFamilySession(user) {
       DATA.eventCats = d.eventCats.slice();
       EVENT_CATS = d.eventCats.slice();
     }
+    DATA.stores = Array.isArray(d.stores) ? d.stores.slice() : LEGACY_STORES.slice();
+    if (typeof d.name === 'string') DATA.householdName = d.name;
     DATA.invitedEmails = Array.isArray(d.invitedEmails) ? d.invitedEmails.slice() : [];
     DATA.memberNames = d.memberNames && typeof d.memberNames === 'object' && !Array.isArray(d.memberNames) ? { ...d.memberNames } : {};
     const emailLow = String(user.email || '').toLowerCase();
@@ -1488,7 +1515,16 @@ function refreshThemeControls() {
     uSel.innerHTML = COURSE_UNITS.map((u) => `<option value="${esc(u)}">${u ? esc(u) : '—'}</option>`).join('');
     if (COURSE_UNITS.includes(curU)) uSel.value = curU;
   }
+  const pSel = $('nPanier');
+  if (pSel) {
+    const curP = pSel.value || 'Vide';
+    const opts = courseStoreOptions_(curP === 'Vide' ? '' : curP);
+    pSel.innerHTML = opts.map((s) => `<option value="${esc(s)}">${esc(storeLabel_(s))}</option>`).join('');
+    pSel.value = opts.includes(curP) ? curP : 'Vide';
+  }
   if (F.rayon !== 'Tous' && !DATA.themes.includes(F.rayon)) F.rayon = 'Tous';
+  if (F.panier !== 'Tous' && F.panier !== 'Vide' && !DATA.stores.includes(F.panier)) F.panier = 'Tous';
+  if (recapPanier !== 'Tous' && recapPanier !== 'Vide' && !DATA.stores.includes(recapPanier)) recapPanier = 'Tous';
   if (!EVENT_CATS.includes(curMeal) && !MEALS.includes(curMeal)) curMeal = 'À classer';
   buildChips();
 }
@@ -1499,8 +1535,7 @@ function activeFiltersFor(view) {
     if (F.rayon !== 'Tous') out.push(`Rayon : ${F.rayon}`);
     if (F.acheter !== 'Toutes') out.push(`À acheter : ${F.acheter}`);
     if (F.panier !== 'Tous') {
-      const pLabel = F.panier === 'Panier Auchan' ? 'Auchan' : F.panier === 'Panier Leclerc' ? 'Leclerc' : F.panier;
-      out.push(`Panier : ${pLabel}`);
+      out.push(`Panier : ${storeLabel_(F.panier)}`);
     }
     if (F.freq !== 'Toutes') out.push(`Fréquence : ${F.freq}`);
   } else if (view === 'recettes') {
@@ -1740,7 +1775,8 @@ function chipRow(id, key, values, labels) {
   if (!container) return;
   container.innerHTML = values.map((v, i) => {
     const active = F[key] === v;
-    const cls = 'chip' + (active ? ' on' : '') + (v === 'Panier Auchan' ? ' auchan' : '') + (v === 'Panier Leclerc' ? ' leclerc' : '');
+    const storeCls = key === 'panier' ? storeColorClass_(v) : '';
+    const cls = 'chip' + (active ? ' on' : '') + (storeCls ? ' ' + storeCls : '');
     return `<button type="button" class="${cls}" aria-pressed="${active ? 'true' : 'false'}" onclick="pickChip('${jsStr(key)}','${jsStr(v)}')">${esc(labels ? labels[i] : v)}</button>`;
   }).join('');
 }
@@ -1748,7 +1784,9 @@ function pickChip(key, v) { F[key] = v; buildChips(); render(); updateSummary();
 function buildChips() {
   chipRow('chipsRayon', 'rayon', ['Tous'].concat(DATA.themes), ['Tous'].concat(DATA.themes.map((t) => (RAYON_ICONS[t] ? RAYON_ICONS[t] + ' ' : '') + t)));
   chipRow('chipsAcheter', 'acheter', ['Toutes', 'Oui', 'Non']);
-  chipRow('chipsPanier', 'panier', ['Tous', 'Vide', 'Panier Auchan', 'Panier Leclerc'], ['Tous', 'Vide', 'Auchan', 'Leclerc']);
+  const pVals = ['Tous', 'Vide'].concat(DATA.stores);
+  const pLabels = ['Tous', 'Vide'].concat(DATA.stores.map(storeLabel_));
+  chipRow('chipsPanier', 'panier', pVals, pLabels);
   chipRow('chipsFreq', 'freq', ['Toutes', 'Non définie', 'Récurrent', 'Rare']);
   chipRow('chipsCat', 'cat', ['Toutes', 'Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'], ['Toutes', '🥨 Apéro', '🥗 Entrée', '🍽️ Plat', '🍰 Dessert', '🥤 Boisson']);
   chipRow('chipsRAcheter', 'racherter', ['Toutes', 'Oui', 'Non']);
@@ -1812,7 +1850,7 @@ function render() {
       ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddCourseFromSearch()">＋ Créer « ${esc(rawSearch)} »</button></div>`
       : '';
     const renderCourseCard = (r) => {
-      const cls = r.panier === 'Panier Auchan' ? 'auchan' : r.panier === 'Panier Leclerc' ? 'leclerc' : '';
+      const cls = storeColorClass_(r.panier);
       const nb = Number(r.nb) || 0;
       const qty = selectingCourses
         ? `<span class="selcircle${courseSel[r.id] ? ' on' : ''}" onclick="toggleCourseSel('${jsStr(r.id)}')">${courseSel[r.id] ? '✓' : ''}</span>`
@@ -1825,7 +1863,8 @@ function render() {
       const growAction = selectingCourses
         ? `onclick="toggleCourseSel('${jsStr(r.id)}')"`
         : `onclick="editCourse('${jsStr(r.id)}')" title="Toucher pour modifier"`;
-      return `<div class="item${_newKeys['c' + r.id] ? ' newitem' : ''}">${qty}${iconHtml(r)}<div class="grow course-tap" ${growAction}><div class="name">${esc(r.article)}</div><div class="sub">${esc(subtitleParts.join(' · '))}</div>${noteText ? `<div class="cmt course-note">${esc(noteText)}</div>` : ''}</div><div class="side side-compact"><select class="${cls}" aria-label="Panier pour ${esc(r.article)}" onclick="event.stopPropagation()" onchange="setPanier('${jsStr(r.id)}',this.value)">${[['Vide','—'],['Panier Auchan','Auchan'],['Panier Leclerc','Leclerc']].map((p) => `<option value="${p[0]}" ${p[0] === r.panier ? 'selected' : ''}>${p[1]}</option>`).join('')}</select></div></div>`;
+      const storeOpts = courseStoreOptions_(r.panier).map((s) => `<option value="${esc(s)}" ${s === r.panier ? 'selected' : ''}>${s === 'Vide' ? '—' : esc(storeLabel_(s))}</option>`).join('');
+      return `<div class="item${_newKeys['c' + r.id] ? ' newitem' : ''}">${qty}${iconHtml(r)}<div class="grow course-tap" ${growAction}><div class="name">${esc(r.article)}</div><div class="sub">${esc(subtitleParts.join(' · '))}</div>${noteText ? `<div class="cmt course-note">${esc(noteText)}</div>` : ''}</div><div class="side side-compact"><select class="${cls}" aria-label="Panier pour ${esc(r.article)}" onclick="event.stopPropagation()" onchange="setPanier('${jsStr(r.id)}',this.value)">${storeOpts}</select></div></div>`;
     };
     let coursesRowsHtml = '';
     if (!list.length) {
@@ -2049,7 +2088,7 @@ function editCourse(id) {
     selectField('eQteUnite', 'Unité', unitOptions, q.u) +
     selectField('eTheme', 'Rayon', DATA.themes, r.theme) +
     selectField('eFreq', 'Fréquence', ['Non définie', 'Récurrent', 'Rare'], r.frequence) +
-    selectField('ePanier', 'Panier', ['Vide', 'Panier Auchan', 'Panier Leclerc'], r.panier) +
+    `<label style="font-size:13px;color:#5a6b5a">Panier<select id="ePanier" style="margin-top:4px">${courseStoreOptions_(r.panier).map((s) => `<option value="${esc(s)}"${s === r.panier ? ' selected' : ''}>${esc(storeLabel_(s))}</option>`).join('')}</select></label>` +
     `<label class="wide" style="font-size:13px;color:#5a6b5a">Notes<textarea id="eNotes" rows="3" style="margin-top:4px;resize:vertical">${esc(r.notes || '')}</textarea></label>`;
   editNbCurrent = Number(r.nb) || 0;
   const nbBox = $('editNbBox');
@@ -6790,12 +6829,15 @@ function dragResolveDrop_(d, target) {
 
 // ---------- Récap (unit conversion fusion + mode En magasin) ----------
 const RECAP_TAKEN_STORAGE_KEY = 'courses-buenos-recap-taken';
-const RECAP_PANIER_OPTIONS = [
-  { value: 'Tous', label: 'Tous', cls: '' },
-  { value: 'Panier Auchan', label: 'Auchan', cls: 'auchan' },
-  { value: 'Panier Leclerc', label: 'Leclerc', cls: 'leclerc' },
-  { value: 'Vide', label: 'À répartir', cls: '' },
-];
+function recapPanierOptions_() {
+  const opts = [{ value: 'Tous', label: 'Tous', cls: '' }];
+  DATA.stores.forEach((s) => {
+    if (!s || s === 'Vide' || s === 'Tous' || s === 'À répartir') return;
+    opts.push({ value: s, label: storeLabel_(s), cls: storeColorClass_(s) });
+  });
+  opts.push({ value: 'Vide', label: 'À répartir', cls: '' });
+  return opts;
+}
 let _recapLines = [];
 let recapPanier = 'Tous';
 let recapHideTaken = false;
@@ -6828,15 +6870,13 @@ function recapLineQtyText(m) {
     : `${fmtQty(m.total)}${m.unit ? ' ' + m.unit : ''}`;
 }
 function recapPanierLabel(val) {
-  const opt = RECAP_PANIER_OPTIONS.find((o) => o.value === val);
-  return opt ? opt.label : val;
+  const opt = recapPanierOptions_().find((o) => o.value === val);
+  return opt ? opt.label : storeLabel_(val);
 }
 function recapMatchesPanier(m, panierFilter) {
   if (panierFilter === 'Tous') return true;
-  if (panierFilter === 'Panier Auchan') return m.hasAuchan;
-  if (panierFilter === 'Panier Leclerc') return m.hasLeclerc;
   if (panierFilter === 'Vide') return m.isToAssign;
-  return true;
+  return !!(m.stores && m.stores.has(panierFilter));
 }
 function setRecapPanier(v) {
   recapPanier = v;
@@ -6993,9 +7033,11 @@ function buildRecapData() {
   order.forEach((k) => {
     const m = merged[k];
     if (!m.raw && Math.round(m.total * 1e6) === 0) return;
-    m.hasAuchan = m.srcs.some((s) => s.type === 'courses' && s.panier === 'Panier Auchan');
-    m.hasLeclerc = m.srcs.some((s) => s.type === 'courses' && s.panier === 'Panier Leclerc');
-    m.isToAssign = !m.hasAuchan && !m.hasLeclerc;
+    m.stores = new Set();
+    m.srcs.forEach((s) => {
+      if (s.type === 'courses' && s.panier && s.panier !== 'Vide') m.stores.add(s.panier);
+    });
+    m.isToAssign = m.stores.size === 0;
     m.key = recapLineKey(m);
     allLines.push(m);
     (byRayon[m.rayon] = byRayon[m.rayon] || []).push(m);
@@ -7037,7 +7079,7 @@ function renderRecap() {
   const pct = totalCount ? Math.round((takenCount / totalCount) * 100) : 0;
 
   if (toolbar) {
-    const chipsHtml = RECAP_PANIER_OPTIONS.map((opt) => {
+    const chipsHtml = recapPanierOptions_().map((opt) => {
       const cnt = allLines.filter((m) => recapMatchesPanier(m, opt.value)).length;
       const cls = `chip${recapPanier === opt.value ? ' on' : ''}${opt.cls ? ' ' + opt.cls : ''}`;
       return `<button type="button" class="${cls}" onclick="setRecapPanier('${jsStr(opt.value)}')">${esc(opt.label)}${cnt ? ` (${cnt})` : ''}</button>`;
@@ -7072,7 +7114,7 @@ function renderRecap() {
       const seen = {}, provParts = [];
       m.srcs.forEach((s) => {
         const label = s.type === 'courses'
-          ? (s.panier === 'Panier Auchan' ? 'Courses (Auchan)' : s.panier === 'Panier Leclerc' ? 'Courses (Leclerc)' : 'Courses')
+          ? (s.panier && s.panier !== 'Vide' ? `Courses (${storeLabel_(s.panier)})` : 'Courses')
           : s.name;
         if (!seen[label]) { seen[label] = 1; provParts.push(label); }
       });
@@ -9973,12 +10015,13 @@ let adminDraft = null, adminConfirm = false;
 function adminBase() {
   return {
     themes: DATA.themes.map((n) => ({ n, st: '' })),
+    stores: DATA.stores.map((n) => ({ n, st: '' })),
     eventCats: EVENT_CATS.map((n) => ({ n, st: '' })),
   };
 }
 function openAdmin() {
   adminDraft = adminBase(); adminConfirm = false;
-  $('adminNewTheme').value = ''; $('adminNewEventCat').value = '';
+  $('adminNewTheme').value = ''; $('adminNewStore').value = ''; $('adminNewEventCat').value = '';
   const memSec = $('adminMembersSection');
   if (memSec) {
     memSec.style.display = userRole === 'admin' ? 'block' : 'none';
@@ -10006,7 +10049,7 @@ function renderAdminMembers() {
   }
   box.innerHTML = emails.map((em) => {
     const low = String(em).toLowerCase();
-    const label = names[low] || NAME_MAP[low] || '';
+    const label = names[low] || '';
     const isAdm = low === ADMIN_EMAIL;
     return `<div class="member-row"><div class="member-info">${label ? `<div class="member-name">${esc(label)}</div>` : ''}<div class="member-email">${esc(low)}</div></div>${isAdm ? '<span class="member-badge">admin</span>' : `<button type="button" class="member-del" title="Retirer l’accès" aria-label="Retirer ${esc(low)}" onclick="removeFamilyMember('${jsStr(low)}')">✕</button>`}</div>`;
   }).join('');
@@ -10307,12 +10350,14 @@ function buildAccountAiPrompt(target) {
   }
 
   if (target === 'gemini') {
+    const hhLabel = DATA.householdName || 'ton foyer';
+    const paniersList = ['Vide', ...DATA.stores];
     return [
-      `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’application de courses de la famille Bueno : « Lia fait les courses » (${ctx.origin}).`,
-      `N’utilise PLUS l’ancien Google Sheet ni Apps Script : toutes les données sont en temps réel sur cette nouvelle application.`,
+      `Tu es ${ctx.agentName}, l’assistant IA de ${who} pour gérer l’application de courses « Lia fait les courses » pour ${hhLabel} (${ctx.origin}).`,
+      `Toutes les données sont synchronisées en temps réel sur cette application.`,
       ``,
       `=== ACCÈS TECHNIQUE ===`,
-      `- Mode prioritaire (MCP) : utilise les outils du serveur MCP \`courses-buenos\` (${ctx.mcpUrl}).`,
+      `- Mode prioritaire (MCP) : utilise les outils du serveur MCP \`lia-courses\` (${ctx.mcpUrl}).`,
       `- Mode alternatif (API REST JSON si MCP indisponible) :`,
       `  - Base URL : ${ctx.restBase}`,
       `  - Schéma OpenAPI 3.1 : ${ctx.openApiUrl}`,
@@ -10326,9 +10371,9 @@ function buildAccountAiPrompt(target) {
       `- Événements : list_events, get_event, add_event_item, update_event_item, delete_event_item, set_meal_title.`,
       ``,
       `=== RÈGLES DE FONCTIONNEMENT ===`,
-      `1. En début de session, appelle get_context pour connaître les valeurs valides (dont mealTypes : les types de repas du semainier).`,
+      `1. En début de session, appelle get_context pour connaître les valeurs valides (dont mealTypes et paniers configurés pour le foyer).`,
       `2. Pour ajouter des courses : cherche d’abord avec list_courses (q) pour réutiliser les fiches existantes, puis utilise upsert_courses avec mode: "add" (déduplication automatique sans accents).`,
-      `   Valeurs valides : panier ∈ ["Vide", "Panier Auchan", "Panier Leclerc"], frequence ∈ ["Non définie", "Récurrent", "Rare"].`,
+      `   Valeurs valides : panier ∈ ${JSON.stringify(paniersList)} (cf. get_context → paniers), frequence ∈ ["Non définie", "Récurrent", "Rare"].`,
       `3. Pour rayer un article acheté : mets nb à 0 via update_course (remet panier à "Vide"). N’utilise PAS delete_course sauf demande explicite.`,
       `4. Pour la liste complète à acheter : appelle get_recap (articles nb > 0 + ingrédients des recettes cochées aAcheter: true + ingrédients des placements du semainier cochés, cumulés sans dédoublonnage). Un placement peut exclure certains ingrédients (ingredientsExclus : identifiants d'ingrédients de la recette) : seuls les ingrédients non exclus entrent dans le récap pour ce placement. Un placement peut aussi porter des quantités ajustées (ingredientsAjustes : carte identifiant d'ingrédient → quantité TOTALE à acheter pour ce placement, dans l'unité de l'ingrédient) : le récap utilise alors cette quantité telle quelle pour l'ingrédient concerné.`,
       `5. Pour les recettes : base = quantité par personne. Cocher aAcheter: true ajoute automatiquement les ingrédients au récap.`,
@@ -10340,10 +10385,13 @@ function buildAccountAiPrompt(target) {
     ].join('\n');
   }
 
+  const hhLabel = DATA.householdName || 'ton foyer';
+  const paniersList = ['Vide', ...DATA.stores];
+  const exampleStore = DATA.stores[0] || 'Vide';
   return [
-    `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} dans la famille Bueno.`,
-    `Tu gères les courses, recettes et événements familiaux via « Lia fait les courses » (${ctx.origin}).`,
-    `IMPORTANT : n’utilise PLUS l’ancien Google Sheet ni Google Apps Script.`,
+    `Tu es ${ctx.agentName}, l’agent IA personnel de ${who} pour ${hhLabel}.`,
+    `Tu gères les courses, recettes et événements du foyer via « Lia fait les courses » (${ctx.origin}).`,
+    `Toutes les données sont synchronisées en temps réel sur cette application.`,
     ``,
     `=== CONNEXION À L’API ===`,
     `- URL de base REST : ${ctx.restBase}`,
@@ -10358,7 +10406,7 @@ function buildAccountAiPrompt(target) {
     `1. Contexte & valeurs valides : GET /me`,
     `2. Courses :`,
     `   - GET /courses?q=lait&aAcheter=true&rayon=...&panier=...`,
-    `   - POST /courses/bulk  { "items": [{ "article": "Lait demi-écrémé", "nb": 2, "mode": "add", "qteNombre": 1, "qteUnite": "l", "theme": "Produits laitiers", "panier": "Panier Auchan", "frequence": "Récurrent" }] }`,
+    `   - POST /courses/bulk  { "items": [{ "article": "Lait demi-écrémé", "nb": 2, "mode": "add", "qteNombre": 1, "qteUnite": "l", "theme": "Produits laitiers", "panier": ${JSON.stringify(exampleStore)}, "frequence": "Récurrent" }] }`,
     `   - PATCH /courses/{id}  (mettre "nb": 0 pour rayer un article acheté)`,
     `   - DELETE /courses/{id} (uniquement sur demande explicite)`,
     `3. Récapitulatif par rayon : GET /recap`,
@@ -10372,7 +10420,7 @@ function buildAccountAiPrompt(target) {
     `   - POST /events/{eventId}/items  { "name": "...", "rayon": "...", "quantite": 1, "jour": "YYYY-MM-DD", "repas": "Midi|Dîner|Apéro|À classer", "partie": "Entrée|Plat|Dessert", "blocId": "(optionnel)" }`,
     `   - PATCH /events/{eventId}/items/{itemId}  |  DELETE /events/{eventId}/items/{itemId}`,
     `   - PUT /events/{eventId}/meal-title`,
-    `6. Semainier (calendrier familial des repas) :`,
+    `6. Semainier (calendrier des repas du foyer) :`,
     `   - GET /planning?from=YYYY-MM-DD&to=YYYY-MM-DD  (défaut : −7 j / +15 j)`,
     `   - POST /planning/meals  { "date": "YYYY-MM-DD", "type": "Midi" }  (type parmi mealTypes de GET /me)`,
     `   - DELETE /planning/meals/{mealId}  (refusé si le repas contient encore des recettes)`,
@@ -10383,7 +10431,7 @@ function buildAccountAiPrompt(target) {
     `   - GET /recettes/{id}/placements?futurs=true`,
     ``,
     `=== VALEURS ENUM STRICTES ===`,
-    `- panier : "Vide" | "Panier Auchan" | "Panier Leclerc"`,
+    `- panier : ${paniersList.map((p) => JSON.stringify(p)).join(' | ')} (cf. GET /me → paniers)`,
     `- frequence : "Non définie" | "Récurrent" | "Rare"`,
     `- categorie (recettes) : "Apéro" | "Entrée" | "Plat" | "Dessert" | "Boisson"`,
     `- qteUnite (articles) : valeur de unitesArticles renvoyée par GET /me. La quantité d'un article se donne en nombre + unité ("qteNombre": 500, "qteUnite": "g") ; le libellé "quantite" est alors composé automatiquement.`,
@@ -10454,7 +10502,7 @@ function copyAccountMcpConfig() {
   const ctx = getAccountPromptContext();
   const cfg = JSON.stringify({
     mcpServers: {
-      'courses-buenos': {
+      'lia-courses': {
         url: ctx.mcpUrl,
         headers: { Authorization: `Bearer ${ctx.tokenValue}` },
       },
@@ -10540,6 +10588,8 @@ function adminUsage(kind, name) {
     DATA.courses.forEach((c) => { if (c.theme.trim().toLowerCase() === t) n++; });
     DATA.eventItems.forEach((it) => { if (it.rayon.trim().toLowerCase() === t) n++; });
     DATA.recetteIngs.forEach((i) => { if (i.rayon.trim().toLowerCase() === t) n++; });
+  } else if (kind === 'store') {
+    DATA.courses.forEach((c) => { if ((c.panier || '').trim().toLowerCase() === t) n++; });
   } else {
     DATA.eventItems.forEach((it) => { if (it.repas.trim().toLowerCase() === t) n++; });
   }
@@ -10547,18 +10597,19 @@ function adminUsage(kind, name) {
 }
 function adminChips(kind, list, essential) {
   return list.map((c, i) => {
-    const icon = kind === 'theme' ? (RAYON_ICONS[c.n] || '🛒') : (MEAL_ICONS[c.n] || '📦');
-    const action = c.n === essential
+    const icon = kind === 'theme' ? (RAYON_ICONS[c.n] || '🛒') : kind === 'store' ? '🏪' : (MEAL_ICONS[c.n] || '📦');
+    const action = (essential && c.n === essential)
       ? '<span class="essential">indispensable</span>'
       : `<button title="${c.st === 'del' ? 'Restaurer' : 'Supprimer'}" onclick="toggleAdminItem('${kind}',${i})">${c.st === 'del' ? '↩' : '✕'}</button>`;
     const badge = c.st === 'new' ? '<span class="newbadge">nouveau</span>' : '';
     return `<span class="adminchip ${c.st}"><span class="adminname">${esc(icon + ' ' + c.n)}</span>${badge}${action}</span>`;
   }).join('');
 }
-function adminMods() { return adminDraft ? adminDraft.themes.concat(adminDraft.eventCats).filter((c) => c.st).length : 0; }
+function adminMods() { return adminDraft ? adminDraft.themes.concat(adminDraft.stores, adminDraft.eventCats).filter((c) => c.st).length : 0; }
 function renderAdmin() {
   if (!adminDraft) adminDraft = adminBase();
   $('adminThemes').innerHTML = adminChips('theme', adminDraft.themes, 'Autre');
+  if ($('adminStores')) $('adminStores').innerHTML = adminChips('store', adminDraft.stores, '');
   $('adminEventCats').innerHTML = adminChips('eventCat', adminDraft.eventCats, 'À classer');
   const mods = adminMods();
   $('adminDirty').textContent = mods ? `${mods} modification(s) non enregistrée(s)` : '';
@@ -10567,6 +10618,7 @@ function renderAdmin() {
   if (adminConfirm) {
     const lines = [];
     adminDraft.themes.filter((c) => c.st === 'del').forEach((c) => lines.push(`« ${esc(c.n)} » est utilisé par ${adminUsage('theme', c.n)} article(s) : ils passeront en « Autre ».`));
+    adminDraft.stores.filter((c) => c.st === 'del').forEach((c) => lines.push(`« ${esc(c.n)} » est utilisé par ${adminUsage('store', c.n)} article(s) : leur panier passera à « Vide ».`));
     adminDraft.eventCats.filter((c) => c.st === 'del').forEach((c) => lines.push(`« ${esc(c.n)} » est utilisé par ${adminUsage('eventCat', c.n)} article(s) : ils passeront en « À classer ».`));
     warn.innerHTML = `<b>Confirmer les suppressions ?</b><br>${lines.join('<br>')}<br><button class="danger" onclick="confirmSaveAdmin()">Oui, enregistrer</button><button class="grey" onclick="cancelAdminConfirm()">Retour</button>`;
     warn.className = 'adminwarn open';
@@ -10574,42 +10626,57 @@ function renderAdmin() {
 }
 function cancelAdminConfirm() { adminConfirm = false; renderAdmin(); }
 function toggleAdminItem(kind, i) {
-  const arr = adminDraft[kind === 'theme' ? 'themes' : 'eventCats'];
+  const key = kind === 'theme' ? 'themes' : kind === 'store' ? 'stores' : 'eventCats';
+  const arr = adminDraft[key];
   const c = arr[i]; if (!c) return;
   if (c.st === 'new') arr.splice(i, 1);
   else c.st = c.st === 'del' ? '' : 'del';
   adminConfirm = false; renderAdmin();
 }
 function addAdminItem(kind) {
-  const input = $(kind === 'theme' ? 'adminNewTheme' : 'adminNewEventCat');
+  const inputId = kind === 'theme' ? 'adminNewTheme' : kind === 'store' ? 'adminNewStore' : 'adminNewEventCat';
+  const key = kind === 'theme' ? 'themes' : kind === 'store' ? 'stores' : 'eventCats';
+  const input = $(inputId);
   const name = input.value.trim().replace(/\s+/g, ' ');
   if (!name) { errorToast('Nom manquant'); input.focus(); return; }
   if (name.length > 40) { errorToast('Nom trop long (40 caractères maximum)'); return; }
   if (/['"\\<>]/.test(name)) { errorToast('Nom invalide : éviter les guillemets et les chevrons'); return; }
-  const list = adminDraft[kind === 'theme' ? 'themes' : 'eventCats'];
+  const list = adminDraft[key];
   if (list.some((c) => c.n.toLowerCase() === name.toLowerCase())) { errorToast(`« ${name} » existe déjà`); return; }
-  if (kind === 'eventCat' && MEALS.includes(name)) { errorToast(`« ${name} » est déjà un repas`); return; }
-  if (kind === 'theme' && name.toLowerCase() === 'tous') { errorToast('« Tous » est réservé au filtre'); return; }
-  list.splice(list.length - 1, 0, { n: name, st: 'new' });
+  if (kind === 'store') {
+    if (list.filter((c) => c.st !== 'del').length >= 12) { errorToast('12 magasins maximum'); return; }
+    if (['vide', 'tous', 'à répartir', 'a repartir'].includes(name.toLowerCase())) { errorToast('Nom réservé'); return; }
+    list.push({ n: name, st: 'new' });
+  } else {
+    if (kind === 'eventCat' && MEALS.includes(name)) { errorToast(`« ${name} » est déjà un repas`); return; }
+    if (kind === 'theme' && name.toLowerCase() === 'tous') { errorToast('« Tous » est réservé au filtre'); return; }
+    list.splice(list.length - 1, 0, { n: name, st: 'new' });
+  }
   input.value = ''; adminConfirm = false; renderAdmin(); input.focus();
 }
 function saveAdmin() {
-  const dels = adminDraft.themes.concat(adminDraft.eventCats).some((c) => c.st === 'del');
+  const dels = adminDraft.themes.concat(adminDraft.stores, adminDraft.eventCats).some((c) => c.st === 'del');
   if (dels && !adminConfirm) { adminConfirm = true; renderAdmin(); return; }
   confirmSaveAdmin();
 }
 async function confirmSaveAdmin() {
   const themes = adminDraft.themes.filter((c) => c.st !== 'del').map((c) => c.n);
+  const stores = adminDraft.stores.filter((c) => c.st !== 'del').map((c) => c.n);
   const cats = adminDraft.eventCats.filter((c) => c.st !== 'del').map((c) => c.n);
   const removedThemes = new Set(adminDraft.themes.filter((c) => c.st === 'del').map((c) => c.n.toLowerCase()));
+  const removedStores = new Set(adminDraft.stores.filter((c) => c.st === 'del').map((c) => c.n.toLowerCase()));
   const removedCats = new Set(adminDraft.eventCats.filter((c) => c.st === 'del').map((c) => c.n.toLowerCase()));
   closeAdmin();
   try {
     const batch = writeBatch(db);
     let reclassified = 0;
     DATA.courses.forEach((c) => {
-      if (removedThemes.has(c.theme.trim().toLowerCase())) {
-        batch.update(doc(db, 'courses', c.id), { theme: 'Autre', updatedAt: serverTimestamp() });
+      const upd = {};
+      if (removedThemes.has(c.theme.trim().toLowerCase())) upd.theme = 'Autre';
+      if (removedStores.has((c.panier || '').trim().toLowerCase())) upd.panier = 'Vide';
+      if (Object.keys(upd).length) {
+        upd.updatedAt = serverTimestamp();
+        batch.update(doc(db, 'courses', c.id), upd);
         reclassified++;
       }
     });
@@ -10629,7 +10696,7 @@ async function confirmSaveAdmin() {
         reclassified++;
       }
     });
-    batch.update(doc(db, 'households', HOUSEHOLD_ID), { themes, eventCats: cats, updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'households', HOUSEHOLD_ID), { themes, stores, eventCats: cats, updatedAt: serverTimestamp() });
     await batch.commit();
     msg(`Administration enregistrée${reclassified ? ` (${reclassified} article(s) reclassé(s))` : ''}`);
   } catch (err) {

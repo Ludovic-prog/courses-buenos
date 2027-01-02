@@ -1085,3 +1085,23 @@ body.kb-open .edit-fab-wrap{display:none}
   .prep-fmt-btn.kb-done{display:none}
 }
 
+/* ===== #152 (Lot 2 #106) : palette générique pour magasins / paniers configurables ===== */
+.store-c0{background:#ffd9b3;border-color:#e8b382;color:#1c2b1c}
+.store-c1{background:#cce0ff;border-color:#97bdf5;color:#1c2b1c}
+.store-c2{background:#d7f0d8;border-color:#9fd3a2;color:#1c2b1c}
+.store-c3{background:#edd9f8;border-color:#cfabe6;color:#1c2b1c}
+.store-c4{background:#fcdcdc;border-color:#eda8a8;color:#1c2b1c}
+.store-c5{background:#d6f0f0;border-color:#9ad2d2;color:#1c2b1c}
+.chip.store-c0.on{background:#e07b1f;border-color:#e07b1f;color:#fff}
+.chip.store-c1.on{background:#2f6fd0;border-color:#2f6fd0;color:#fff}
+.chip.store-c2.on{background:#2e7d32;border-color:#2e7d32;color:#fff}
+.chip.store-c3.on{background:#6a1b9a;border-color:#6a1b9a;color:#fff}
+.chip.store-c4.on{background:#c62828;border-color:#c62828;color:#fff}
+.chip.store-c5.on{background:#00796b;border-color:#00796b;color:#fff}
+.side.side-compact select.store-c0{background:#ffd9b3}
+.side.side-compact select.store-c1{background:#cce0ff}
+.side.side-compact select.store-c2{background:#d7f0d8}
+.side.side-compact select.store-c3{background:#edd9f8}
+.side.side-compact select.store-c4{background:#fcdcdc}
+.side.side-compact select.store-c5{background:#d6f0f0}
+

@@ -4,7 +4,10 @@ const { parseMultipartPhoto } = require('./media-storage');
 
 const MEALS = ['Midi', 'Soir'];
 const PARTS = ['Entrée', 'Plat', 'Dessert'];
-const PANIERS = ['Vide', 'Panier Auchan', 'Panier Leclerc'];
+function validPaniersOf(cfg) {
+  const stores = cfg && Array.isArray(cfg.stores) ? cfg.stores : [];
+  return ['Vide', ...stores.filter((s) => typeof s === 'string' && s && s !== 'Vide' && s !== 'Tous' && s !== 'À répartir')];
+}
 const FREQUENCES = ['Non définie', 'Récurrent', 'Rare'];
 const RECETTE_CATS = ['Apéro', 'Entrée', 'Plat', 'Dessert', 'Boisson'];
 const RECETTE_STATUTS = ['Idée', 'Dans le panier'];
@@ -415,7 +418,7 @@ function createAgentModule(deps) {
       quantite: d.quantite || '',
       qteNombre: typeof d.qteNombre === 'number' ? d.qteNombre : null,
       qteUnite: d.qteUnite || '',
-      panier: PANIERS.includes(d.panier) ? d.panier : 'Vide',
+      panier: (typeof d.panier === 'string' && d.panier.trim()) ? d.panier.trim().slice(0, 40) : 'Vide',
       theme: d.theme || 'Autre',
       frequence: FREQUENCES.includes(d.frequence) ? d.frequence : 'Non définie',
       notes: d.notes || '',
@@ -575,7 +578,8 @@ function createAgentModule(deps) {
         eventCats: agent.cfg.eventCats,
         meals: MEALS,
         parts: PARTS,
-        paniers: PANIERS,
+        stores: Array.isArray(agent.cfg.stores) ? agent.cfg.stores : [],
+        paniers: validPaniersOf(agent.cfg),
         frequences: FREQUENCES,
         categoriesRecettes: RECETTE_CATS,
         unitesIngredients: ING_UNITS,
@@ -675,7 +679,7 @@ function createAgentModule(deps) {
           if (raw.notes !== undefined) upd.notes = cleanStr(raw.notes, 1000);
           if (nextNb === 0) {
             upd.panier = 'Vide';
-          } else if (raw.panier !== undefined && PANIERS.includes(raw.panier)) {
+          } else if (raw.panier !== undefined && validPaniersOf(agent.cfg).includes(raw.panier)) {
             upd.panier = raw.panier;
           }
 
@@ -703,7 +707,7 @@ function createAgentModule(deps) {
           const nb = raw.nb !== undefined
             ? Math.max(0, Math.min(999, Math.round(Number(raw.nb) || 0)))
             : 1;
-          const panier = nb === 0 ? 'Vide' : (PANIERS.includes(raw.panier) ? raw.panier : 'Vide');
+          const panier = nb === 0 ? 'Vide' : (validPaniersOf(agent.cfg).includes(raw.panier) ? raw.panier : 'Vide');
           const theme = validRayon(raw.theme !== undefined ? raw.theme : raw.rayon, agent.cfg.themes);
           const frequence = FREQUENCES.includes(raw.frequence) ? raw.frequence : 'Non définie';
           const cQn = cleanQteNombre(raw.qteNombre);
@@ -794,7 +798,7 @@ function createAgentModule(deps) {
       if (effectiveNb === 0) {
         upd.panier = 'Vide';
       } else if (fields.panier !== undefined) {
-        if (!PANIERS.includes(fields.panier)) throw httpError(400, 'Panier invalide.');
+        if (!validPaniersOf(agent.cfg).includes(fields.panier)) throw httpError(400, 'Panier invalide.');
         upd.panier = fields.panier;
       }
 
@@ -2048,9 +2052,9 @@ function createAgentModule(deps) {
     return {
       openapi: '3.1.0',
       info: {
-        title: 'Courses — Famille Bueno (API Agents IA)',
+        title: 'Lia fait les courses — API Agents IA',
         version: '1.0.0',
-        description: 'Passerelle REST sécurisée pour les agents IA familiaux (Gemini, Meta Muse — Lia, Cyrius, Marcy, Scilly). Authentification par jeton personnel Bearer cb_....',
+        description: 'Passerelle REST sécurisée pour les assistants IA personnels (Gemini, MCP, agents REST). Authentification par jeton personnel Bearer cb_....',
       },
       servers: [{ url: `${origin}/api/agent` }],
       security: [{ BearerAuth: [] }],
@@ -2059,7 +2063,7 @@ function createAgentModule(deps) {
           BearerAuth: {
             type: 'http',
             scheme: 'bearer',
-            description: 'Jeton personnel généré dans Mon compte → Mes jetons Agents IA (ex. cb_...).',
+            description: 'Jeton personnel généré dans Moi → Mes jetons Agents IA (ex. cb_...).',
           },
         },
       },
@@ -2067,7 +2071,7 @@ function createAgentModule(deps) {
         '/me': {
           get: {
             operationId: 'getContext',
-            summary: 'Contexte de l’agent et listes de référence (rayons, catégories, paniers, types de repas du semainier dans mealTypes)',
+            summary: 'Contexte de l’agent et listes de référence (rayons, catégories, magasins/paniers, types de repas du semainier dans mealTypes)',
             responses: { '200': { description: 'OK' } },
           },
         },
@@ -2078,7 +2082,7 @@ function createAgentModule(deps) {
             parameters: [
               { name: 'rayon', in: 'query', schema: { type: 'string' } },
               { name: 'aAcheter', in: 'query', schema: { type: 'boolean' } },
-              { name: 'panier', in: 'query', schema: { type: 'string' } },
+              { name: 'panier', in: 'query', schema: { type: 'string', maxLength: 40 } },
               { name: 'frequence', in: 'query', schema: { type: 'string' } },
               { name: 'q', in: 'query', schema: { type: 'string' } },
             ],
@@ -2102,7 +2106,7 @@ function createAgentModule(deps) {
                       qteNombre: { type: 'number', nullable: true, description: 'Quantité structurée : nombre (ex. 500).' },
                       qteUnite: { type: 'string', description: 'Quantité structurée : unité de la liste unitesArticles (ex. "g"). Si qteNombre/qteUnite sont fournis sans quantite, le libellé quantite est composé automatiquement.' },
                       theme: { type: 'string' },
-                      panier: { type: 'string', enum: PANIERS },
+                      panier: { type: 'string', maxLength: 40, description: 'Vide ou un magasin configuré du foyer (cf. GET /me → paniers).' },
                       frequence: { type: 'string', enum: FREQUENCES },
                       notes: { type: 'string' },
                     },
@@ -2630,7 +2634,7 @@ function createAgentModule(deps) {
         properties: {
           rayon: { type: 'string', description: 'Filtrer par rayon exact.' },
           aAcheter: { type: 'boolean', description: 'true = nb > 0 uniquement.' },
-          panier: { type: 'string', enum: ['Tous', ...PANIERS] },
+          panier: { type: 'string', maxLength: 40, description: 'Tous, Vide ou un magasin configuré du foyer (cf. get_context → paniers).' },
           frequence: { type: 'string', enum: ['Toutes', ...FREQUENCES] },
           q: { type: 'string', description: 'Recherche texte (insensible aux accents).' },
         },
@@ -2659,7 +2663,7 @@ function createAgentModule(deps) {
                 qteNombre: { type: 'number', description: 'Quantité structurée : nombre (ex. 500).' },
                 qteUnite: { type: 'string', description: 'Quantité structurée : unité de la liste unitesArticles (ex. "g").' },
                 theme: { type: 'string', description: 'Rayon (ex. Fruits et légumes).' },
-                panier: { type: 'string', enum: PANIERS },
+                panier: { type: 'string', maxLength: 40, description: 'Vide ou un magasin configuré du foyer (cf. get_context → paniers).' },
                 frequence: { type: 'string', enum: FREQUENCES },
                 notes: { type: 'string' },
               },
@@ -2683,7 +2687,7 @@ function createAgentModule(deps) {
           qteNombre: { type: 'number', nullable: true },
           qteUnite: { type: 'string' },
           theme: { type: 'string' },
-          panier: { type: 'string', enum: PANIERS },
+          panier: { type: 'string', maxLength: 40, description: 'Vide ou un magasin configuré du foyer (cf. get_context → paniers).' },
           frequence: { type: 'string', enum: FREQUENCES },
           notes: { type: 'string' },
         },
@@ -3062,7 +3066,7 @@ function createAgentModule(deps) {
         result: {
           protocolVersion: clientProto === '2025-03-26' || clientProto === '2025-06-18' ? clientProto : '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'courses-buenos', version: '1.0.0' },
+          serverInfo: { name: 'lia-courses', version: '1.0.0' },
         },
       });
     }
