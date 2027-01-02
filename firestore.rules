@@ -20,7 +20,13 @@ rules_version = '2';
 //   categorie ('Apéro'|'Entrée'|'Plat'|'Dessert'|'Boisson'),
 //   statut ('Idée'|'Dans le panier'), jour ('' or YYYY-MM-DD), occasion (string <=200),
 //   portions (string <=40), ingredients (string <=5000), etapes (string <=10000),
-//   ajoutePar (string <=80, immutable), createdByUid (string <=128, immutable),
+//   ajoutePar (string <=80, immutable),
+//   ingredientsExclus (optionnel, #136/#137 : liste dédoublonnée 0..200 d'identifiants
+//   d'ingrédients exclus des achats hors calendrier, mêmes bornes que planningPlacements),
+//   ingredientsAjustes (optionnel, #136/#137 : carte { identifiant -> quantité totale }
+//   pour les achats hors calendrier, validation structurelle par isValidQtyMap et
+//   assainissement strict des valeurs à la lecture côté client et API agent),
+//   createdByUid (string <=128, immutable),
 //   createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /recetteIngredients/{ingId}
 //   fields: householdId ('famille-bueno'), recetteId (string 1..128 single-segment, immutable FK -> /recettes),
@@ -251,7 +257,7 @@ service cloud.firestore {
 
     function isValidRecette(data) {
       return hasRequiredFields(['householdId', 'aAcheter', 'recette', 'categorie', 'statut', 'jour', 'occasion', 'portions', 'ingredients', 'etapes', 'ajoutePar', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'aAcheter', 'recette', 'categorie', 'statut', 'jour', 'occasion', 'portions', 'ingredients', 'etapes', 'ajoutePar', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'aAcheter', 'recette', 'categorie', 'statut', 'jour', 'occasion', 'portions', 'ingredients', 'etapes', 'ingredientsExclus', 'ingredientsAjustes', 'ajoutePar', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && data.aAcheter is bool
         && data.recette is string && data.recette.size() >= 1 && data.recette.size() <= 200
@@ -262,6 +268,8 @@ service cloud.firestore {
         && data.portions is string && data.portions.size() <= 40
         && data.ingredients is string && data.ingredients.size() <= 5000
         && data.etapes is string && data.etapes.size() <= 10000
+        && (!('ingredientsExclus' in data) || isValidStringList(data.ingredientsExclus, 0, 200, 128))
+        && (!('ingredientsAjustes' in data) || isValidQtyMap(data.ingredientsAjustes))
         && data.ajoutePar is string && data.ajoutePar.size() <= 80
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
