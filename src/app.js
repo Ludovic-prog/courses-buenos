@@ -360,9 +360,7 @@ async function signOutFamily() {
   clearMeCache();
   accountTokensCache = [];
   lastCreatedAccountBundle = null;
-  const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
-  const val = $('accountTokenValue'); if (val) val.value = '';
-  closeAccount();
+  resetAccountTokenReveal_();
   try { await fetch('/api/media/logout', { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
   try { if (typeof caches !== 'undefined') await caches.delete('courses-buenos-media-v1'); } catch (_) {}
   await signOutUser().catch(() => {});
@@ -1623,6 +1621,9 @@ function openAddRecetteFromSearch() {
 
 function show(v) {
   if (openRecetteId) releaseWakeLock(true);
+  if (v !== 'account' && (lastCreatedAccountBundle || ($('accountTokenReveal') && $('accountTokenReveal').style.display !== 'none'))) {
+    resetAccountTokenReveal_();
+  }
   currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
   recetteCatMenuOpen = false; ficheFieldEdit = '';
   ficheEtapesEditing = false; ficheEtapesDraft = null;
@@ -1641,11 +1642,14 @@ function show(v) {
   $('viewEventsBody').style.display = v === 'events' ? '' : 'none';
   $('viewRecetteDetail').style.display = 'none';
   $('viewRecapBody').style.display = v === 'recap' ? '' : 'none';
+  const accBody = $('viewAccountBody'); if (accBody) accBody.style.display = v === 'account' ? '' : 'none';
   applyFiltersUi();
   $('tabCourses').className = v === 'courses' ? 'on' : '';
   $('tabRecettes').className = v === 'recettes' ? 'on' : '';
   $('tabEvents').className = v === 'events' ? 'on' : '';
   $('tabRecap').className = v === 'recap' ? 'on' : '';
+  const tabAcc = $('tabAccount'); if (tabAcc) tabAcc.className = v === 'account' ? 'on' : '';
+  if (v === 'account') refreshAccountPage_();
   render();
   // 11e série : à l'entrée dans la vue Événements, la puce du jour
   // sélectionné doit être visible dans sa rangée (voir
@@ -1684,7 +1688,7 @@ function resetFilters() {
 }
 
 function updateSummary() {
-  const hideToggle = currentView === 'recap' || openRecetteId !== null;
+  const hideToggle = currentView === 'recap' || currentView === 'account' || openRecetteId !== null;
   // 7e série : en mode calendrier, les filtres « actifs » étaient ceux
   // du calendrier (le filtre « à acheter » du panneau #planFilters).
   // 9e série : en mode calendrier, le bouton « Filtres » n'était plus
@@ -10071,38 +10075,45 @@ function populateAccountScopeSelect() {
   }
 }
 
-function openAccount() {
+function resetAccountTokenReveal_() {
+  lastCreatedAccountBundle = null;
+  const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
+  const val = $('accountTokenValue'); if (val) val.value = '';
+}
+
+function refreshAccountPage_() {
   if (!currentUser) return;
   const roleLabel = userRole === 'admin' ? 'Administrateur' : userRole === 'event_guest' ? 'Invité événement' : 'Famille';
   const nameEl = $('accountUserName'); if (nameEl) nameEl.textContent = currentUserName || '';
   const emailEl = $('accountUserEmail'); if (emailEl) emailEl.textContent = currentUser.email || '';
   const roleEl = $('accountUserRole'); if (roleEl) roleEl.textContent = roleLabel;
+  const backBtn = $('accountGuestBackBtn'); if (backBtn) backBtn.style.display = userRole === 'event_guest' ? '' : 'none';
   const labelInp = $('accountAgentLabel'); if (labelInp) labelInp.value = '';
-  const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
-  const val = $('accountTokenValue'); if (val) val.value = '';
-  lastCreatedAccountBundle = null;
+  resetAccountTokenReveal_();
   setMemberMsg('accountTokensMsg', '', false);
   setMemberMsg('accountPromptMsg', '', false);
   const adminSec = $('accountAdminSection');
   if (adminSec) adminSec.style.display = userRole !== 'event_guest' ? 'block' : 'none';
   populateAccountScopeSelect();
   setAccountPromptTarget(accountPromptTarget);
-  $('accountOverlay').style.display = 'flex';
   loadAccountTokens();
+}
+
+function openAccount() {
+  if (!currentUser) return;
+  show('account');
 }
 
 function openAdminFromAccount() {
   if (userRole === 'event_guest') return;
-  closeAccount();
   openAdmin();
 }
 
 function closeAccount() {
-  const ov = $('accountOverlay');
-  if (ov) ov.style.display = 'none';
-  lastCreatedAccountBundle = null;
-  const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
-  const val = $('accountTokenValue'); if (val) val.value = '';
+  resetAccountTokenReveal_();
+  if (currentView === 'account') {
+    show(userRole === 'event_guest' ? 'events' : 'courses');
+  }
 }
 
 async function loadAccountTokens() {
@@ -10679,7 +10690,6 @@ const OVERLAY_CLOSERS = {
   shareOverlay: closeShare,
   recapOverlay: closeRecap,
   adminOverlay: closeAdmin,
-  accountOverlay: closeAccount,
   eventAccessOverlay: closeEventAccess,
   extractOverlay: closeExtract,
   addCourseOverlay: closeAddCourse,
