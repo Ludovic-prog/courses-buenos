@@ -905,3 +905,13 @@ body.kb-open .edit-fab-wrap{display:none}
 .edit-fab:active{transform:scale(.94)}
 .edit-rec-ings-pad{padding-bottom:92px}
 
+/* ===== #138 : harmonisation fiche bloc recette événement ===== */
+.fiche-block-card{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff;border:1.5px solid #d5e2d5;border-radius:13px;padding:10px 12px;margin-top:10px;flex-wrap:wrap}
+.fiche-block-actions{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.fiche-block-photo{margin-top:10px;border-radius:13px;overflow:hidden;border:1px solid #cfe0cf;background:#eef4ee;max-height:190px}
+.fiche-block-photo img{width:100%;height:100%;max-height:190px;object-fit:cover;display:block}
+.fiche-preview-edit-btn{align-self:flex-start;margin-top:4px;border:1px solid #b9cbb9;background:#fff;color:#28511f;border-radius:9px;padding:6px 10px;font-size:12.5px;font-weight:700;cursor:pointer}
+.fiche-buy-addbtn{flex:none;height:32px;padding:0 11px;border:1px solid #28511f;border-radius:999px;background:#eef6ee;color:#28511f;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.fiche-buy-addbtn:active{background:#28511f;color:#fff}
+.edit-ing-cmt{font-size:11.5px;color:#5a6b5a;font-style:italic;margin-top:2px}
+.block-prep-preview{padding:6px 10px 8px;border-top:1px dashed #e3ece3;font-size:13px;color:#2d4029}

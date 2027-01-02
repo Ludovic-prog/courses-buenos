@@ -477,7 +477,10 @@ function createAgentModule(deps) {
       repas: slotOf(d.repas, cfg.eventCats),
       partie: d.partie || '',
       commentaire: d.commentaire || '',
+      qteNombre: typeof d.qteNombre === 'number' && Number.isFinite(d.qteNombre) ? d.qteNombre : null,
+      qteUnite: d.qteUnite || '',
       blocId: d.blocId || '',
+      ordre: (typeof d.ordre === 'number' && Number.isInteger(d.ordre) && d.ordre >= 0 && d.ordre <= 100000) ? d.ordre : null,
     };
   }
 
@@ -1287,9 +1290,19 @@ function createAgentModule(deps) {
         db.collection('mealTitles').where('eventId', '==', eventId).get(),
         db.collection('eventRecipeBlocks').where('eventId', '==', eventId).get(),
       ]);
+      const items = itemsSnap.docs
+        .map((doc) => serializeEventItem(doc, agent.cfg))
+        .sort((a, b) => {
+          const ao = typeof a.ordre === 'number' ? a.ordre : null;
+          const bo = typeof b.ordre === 'number' ? b.ordre : null;
+          if (ao !== null && bo !== null) return ao - bo;
+          if (ao !== null) return -1;
+          if (bo !== null) return 1;
+          return String(a.rayon).localeCompare(String(b.rayon), 'fr') || String(a.name).localeCompare(String(b.name), 'fr');
+        });
       return {
         event: serializeEvent(evSnap, agent.scope === 'full'),
-        items: itemsSnap.docs.map((doc) => serializeEventItem(doc, agent.cfg)),
+        items,
         mealTitles: titlesSnap.docs.map(serializeMealTitle),
         recipeBlocks: blocksSnap.docs.map(serializeEventBlock),
         themes: agent.cfg.themes,
