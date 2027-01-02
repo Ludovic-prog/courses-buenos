@@ -5,19 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lia fait les courses</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512">
+<link rel="icon" href="/assets/icon-512.png">
 <meta name="theme-color" content="#28511f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Lia fait les courses">
-<link rel="apple-touch-icon" href="https://drive.google.com/thumbnail?id=1fACIt31d4nSUeJSk9wvzheMJR1MkVRQA&sz=w512">
+<link rel="apple-touch-icon" href="/assets/icon-512.png">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <div id="authGate" class="auth-gate">
-  <img src="https://drive.google.com/thumbnail?id=1NuFPgSXf4TzsoKjqqBQfIEHIQWoLrU5x&sz=w512" alt="Lia fait les courses">
+  <img src="/assets/logo.png" alt="Lia fait les courses">
   <h1>Lia fait les courses</h1>
-  <p id="authSubtitle">Connecte-toi avec ton compte Google familial pour accéder à la liste partagée, aux recettes et aux événements.</p>
+  <p id="authSubtitle">Connecte-toi avec ton compte Google pour accéder aux courses partagées, aux recettes, au semainier et aux événements de ton foyer.</p>
   <button id="googleSignInBtn" class="gbtn" type="button" onclick="handleGoogleSignIn()">Se connecter avec Google</button>
   <button id="authSwitchBtn" class="gbtn gbtn-sec" type="button" style="display:none" onclick="signOutFamily()">Changer de compte</button>
   <div id="authError" class="auth-err" style="display:none" role="alert"></div>
@@ -149,10 +149,10 @@
     <div class="account-grid">
       <div class="account-panel">
         <div class="flabel" style="padding-left:0">🤖 Mes jetons Agents IA (API &amp; MCP)</div>
-        <div class="adminnote" style="margin-bottom:8px">Crée un jeton personnel pour ton agent IA (ex. Gemini, Meta Muse, Lia, Cyrius, Marcy, Scilly). Le jeton s’affiche une seule fois et tu peux le révoquer à tout moment.</div>
+        <div class="adminnote" style="margin-bottom:8px">Crée un jeton personnel pour ton assistant IA (ex. Gemini, ChatGPT, Claude, Lia…). Le jeton s’affiche une seule fois et tu peux le révoquer à tout moment.</div>
         <div id="accountTokensList" class="member-list"></div>
         <div class="member-form">
-          <input id="accountAgentLabel" placeholder="Nom de l’agent, ex. Lia, Cyrius, Gemini, Muse" maxlength="80" oninput="updateAccountPrompt()" onkeydown="if(event.key==='Enter')createAccountToken()">
+          <input id="accountAgentLabel" placeholder="Nom de l’assistant, ex. Gemini, Lia, Mon assistant" maxlength="80" oninput="updateAccountPrompt()" onkeydown="if(event.key==='Enter')createAccountToken()">
           <select id="accountAgentScope" onchange="updateAccountPrompt()"></select>
           <button type="button" class="agent-create-btn" onclick="createAccountToken()">Générer un jeton</button>
         </div>
@@ -171,7 +171,7 @@
         <div class="flabel" style="padding-left:0">✨ Prompt prêt à fournir à une IA</div>
         <div class="adminnote" id="accountPromptHint" style="margin-bottom:8px">Choisis ton IA ci-dessous puis copie le prompt. Si tu viens de générer un jeton, il est déjà inséré automatiquement.</div>
         <div class="seg" style="margin-bottom:8px">
-          <button type="button" id="promptTabMuse" class="on" onclick="setAccountPromptTarget('muse')">Meta Muse / API REST</button>
+          <button type="button" id="promptTabMuse" class="on" onclick="setAccountPromptTarget('muse')">API REST / Assistant IA</button>
           <button type="button" id="promptTabGemini" onclick="setAccountPromptTarget('gemini')">Gemini / MCP</button>
         </div>
         <textarea id="accountAiPrompt" class="prompt-box" rows="10" readonly></textarea>
@@ -517,10 +517,13 @@
 </div></div>
 <div class="overlay" id="adminOverlay" onclick="if(event.target===this)closeAdmin()"><div class="sheet">
   <h2>⚙️ Administration</h2>
-  <div class="adminnote">Les rayons et catégories sont partagés par toute la famille. Modifications locales : rien n’est appliqué avant Enregistrer.</div>
+  <div class="adminnote">Les rayons, magasins et catégories sont partagés par tout le foyer. Modifications locales : rien n’est appliqué avant Enregistrer.</div>
   <div class="flabel" style="padding-left:0">Rayons des courses</div>
   <div class="adminchips" id="adminThemes"></div>
   <div class="adminadd"><input id="adminNewTheme" placeholder="Nouveau rayon, ex. Surgelés" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('theme')"><button onclick="addAdminItem('theme')">Ajouter</button></div>
+  <div class="flabel" style="padding-left:0">Magasins / Paniers des courses</div>
+  <div class="adminchips" id="adminStores"></div>
+  <div class="adminadd"><input id="adminNewStore" placeholder="Nouveau magasin, ex. Supermarché, Marché, Bio" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('store')"><button onclick="addAdminItem('store')">Ajouter</button></div>
   <div class="flabel" style="padding-left:0">Catégories des événements</div>
   <div class="adminchips" id="adminEventCats"></div>
   <div class="adminadd"><input id="adminNewEventCat" placeholder="Nouvelle catégorie, ex. Apéro" maxlength="40" onkeydown="if(event.key==='Enter')addAdminItem('eventCat')"><button onclick="addAdminItem('eventCat')">Ajouter</button></div>
@@ -567,7 +570,7 @@
     <label style="font-size:13px;color:#5a6b5a">Unité<select id="nQteUnite" style="margin-top:4px"></select></label>
     <label style="font-size:13px;color:#5a6b5a">Rayon<select id="nTheme" style="margin-top:4px"></select></label>
     <label style="font-size:13px;color:#5a6b5a">Fréquence<select id="nFreq" style="margin-top:4px"><option>Non définie</option><option>Récurrent</option><option>Rare</option></select></label>
-    <label style="font-size:13px;color:#5a6b5a">Panier<select id="nPanier" style="margin-top:4px"><option>Vide</option><option>Panier Auchan</option><option>Panier Leclerc</option></select></label>
+    <label style="font-size:13px;color:#5a6b5a">Panier<select id="nPanier" style="margin-top:4px"><option value="Vide">Vide</option></select></label>
     <label style="font-size:13px;color:#5a6b5a">Nb à acheter<input id="nNb" type="number" min="0" value="1" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
     <label class="wide" style="font-size:13px;color:#5a6b5a">Notes<input id="nNotes" placeholder="Marque, précision…" style="margin-top:4px" onkeydown="if(event.key==='Enter'){event.preventDefault();addCourse()}"></label>
   </div>

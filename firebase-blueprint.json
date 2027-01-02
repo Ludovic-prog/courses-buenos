@@ -2,7 +2,7 @@
   "entities": {
     "Household": {
       "title": "Household",
-      "description": "Configuration partagée de la famille Bueno (rayons, catégories événements, membres autorisés).",
+      "description": "Configuration partagée d'un foyer (rayons, magasins, catégories événements, membres autorisés).",
       "type": "object",
       "properties": {
         "name": { "type": "string", "maxLength": 100 },
@@ -17,6 +17,7 @@
         },
         "themes": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 60 },
         "eventCats": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 60 },
+        "stores": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 12 },
         "createdAt": { "type": "string", "description": "Firestore timestamp" },
         "updatedAt": { "type": "string", "description": "Firestore timestamp" }
       },
@@ -24,14 +25,14 @@
     },
     "CourseItem": {
       "title": "CourseItem",
-      "description": "Article de la liste de courses familiale.",
+      "description": "Article de la liste de courses d'un foyer.",
       "type": "object",
       "properties": {
         "householdId": { "type": "string", "maxLength": 64 },
         "nb": { "type": "integer", "minimum": 0, "maximum": 999 },
         "article": { "type": "string", "maxLength": 200 },
         "quantite": { "type": "string", "maxLength": 100 },
-        "panier": { "type": "string", "enum": ["Vide", "Panier Auchan", "Panier Leclerc"] },
+        "panier": { "type": "string", "minLength": 1, "maxLength": 40 },
         "theme": { "type": "string", "maxLength": 40 },
         "frequence": { "type": "string", "enum": ["Non définie", "Récurrent", "Rare"] },
         "notes": { "type": "string", "maxLength": 1000 },

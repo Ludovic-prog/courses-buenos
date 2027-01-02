@@ -1,4 +1,4 @@
-const CACHE_NAME = 'courses-buenos-shell-v7';
+const CACHE_NAME = 'courses-buenos-shell-v8';
 const MEDIA_CACHE = 'courses-buenos-media-v1';
 const MEDIA_CACHE_MAX_ENTRIES = 250;
 const APP_SHELL = [
@@ -6,6 +6,8 @@ const APP_SHELL = [
   '/styles.css',
   '/dist/app.bundle.js',
   '/manifest.webmanifest',
+  '/assets/icon-512.png',
+  '/assets/logo.png',
   '/invite',
   '/invite.css',
   '/invite.js',
