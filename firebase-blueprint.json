@@ -58,6 +58,13 @@
         "portions": { "type": "string", "maxLength": 40 },
         "ingredients": { "type": "string", "maxLength": 5000 },
         "etapes": { "type": "string", "maxLength": 10000 },
+        "ingredientsExclus": { "type": "array", "items": { "type": "string", "maxLength": 128 }, "maxItems": 200 },
+        "ingredientsAjustes": {
+          "type": "object",
+          "description": "Carte optionnelle identifiant d'ingrédient -> quantité totale à acheter hors calendrier (200 entrées max, valeurs 0..1000000).",
+          "maxProperties": 200,
+          "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1000000 }
+        },
         "ajoutePar": { "type": "string", "maxLength": 80 },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "description": "Firestore timestamp" },

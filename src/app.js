@@ -435,6 +435,10 @@ function mapRecette(docSnap) {
     portions: String(d.portions == null ? '' : d.portions),
     ingredients: d.ingredients || '',
     etapes: d.etapes || '',
+    ingredientsExclus: Array.isArray(d.ingredientsExclus)
+      ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
+      : [],
+    ingredientsAjustes: sanitizeQtyMap_(d.ingredientsAjustes),
     ajoutePar: d.ajoutePar || '',
     createdByUid: d.createdByUid || '',
   };
@@ -555,7 +559,7 @@ function mapPlanningPlacement(docSnap) {
     // 6e série : ingrédients exclus du panier pour CE placement
     // (identifiants d'ingrédients de la recette) — absents = tous pris.
     ingredientsExclus: Array.isArray(d.ingredientsExclus)
-      ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x)
+      ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
       : [],
     // 7e série : quantités AJUSTÉES pour CE placement — carte
     // { identifiant d'ingrédient : quantité TOTALE à acheter, dans
@@ -981,6 +985,7 @@ let editingCourseId = null;
 let editingRecetteId = null;
 let deleteTarget = null;
 let confirmCallback = null;
+let confirmAltCallback = null;
 let _lastRenderAt = 0;
 let _delPress = null;
 
@@ -1129,6 +1134,10 @@ function show(v) {
   currentView = v; openRecetteId = null; recetteReturnTo = 'list'; _recapHistPushed = false;
   recetteCatMenuOpen = false; ficheFieldEdit = '';
   ficheEtapesEditing = false; ficheEtapesDraft = null;
+  recetteEditing = false; recetteEditDraft = null; recetteEditDirty = false;
+  ficheSession = null; prepColorMenuOpen = false; editPrepFabOpen = false;
+  const detBox = $('viewRecetteDetail'); if (detBox) delete detBox.dataset.editMounted;
+  syncEtapesEditingChrome_();
   blockFicheKey = '';
   $('viewCourses').style.display = v === 'courses' ? '' : 'none';
   $('viewRecettes').style.display = v === 'recettes' ? '' : 'none';
@@ -1650,16 +1659,31 @@ async function saveEdit() {
   }
 }
 
-function openConfirm({ title, text, confirmLabel = 'Supprimer', confirmClass = 'danger', onConfirm }) {
+function openConfirm({ title, text, confirmLabel = 'Supprimer', confirmClass = 'danger', onConfirm, altLabel = '', altClass = '', onAlt = null, cancelLabel = 'Annuler' }) {
   deleteTarget = null;
   confirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
+  confirmAltCallback = typeof onAlt === 'function' ? onAlt : null;
   $('confirmTitle').textContent = title || 'Confirmer ?';
   $('confirmText').textContent = text || '';
+  const altBtn = $('confirmAltBtn');
+  if (altBtn) {
+    if (altLabel && confirmAltCallback) {
+      altBtn.textContent = altLabel;
+      altBtn.className = altClass || '';
+      altBtn.style.display = '';
+    } else {
+      altBtn.textContent = '';
+      altBtn.className = '';
+      altBtn.style.display = 'none';
+    }
+  }
   const btn = $('confirmActionBtn');
   if (btn) {
     btn.textContent = confirmLabel;
     btn.className = confirmClass;
   }
+  const cancelBtn = $('confirmCancelBtn');
+  if (cancelBtn) cancelBtn.textContent = cancelLabel || 'Annuler';
   $('confirmOverlay').style.display = 'flex';
 }
 function askDeleteCourse(id, skipPressGuard = false) {
@@ -1676,8 +1700,8 @@ function deleteCourseFromEdit() {
   if (!editingCourseId) return;
   askDeleteCourse(editingCourseId, true);
 }
-function askDeleteRecette(id) {
-  if (!delPressOk_('r' + id)) return;
+function askDeleteRecette(id, skipGuard) {
+  if (!skipGuard && !delPressOk_('r' + id)) return;
   const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
   confirmCallback = null;
   deleteTarget = { type: 'recette', id };
@@ -1707,7 +1731,23 @@ function askDeleteIngredient(id) {
   const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
   $('confirmOverlay').style.display = 'flex';
 }
-function closeConfirm() { $('confirmOverlay').style.display = 'none'; deleteTarget = null; confirmCallback = null; }
+function closeConfirm() {
+  $('confirmOverlay').style.display = 'none';
+  deleteTarget = null;
+  confirmCallback = null;
+  confirmAltCallback = null;
+  const altBtn = $('confirmAltBtn');
+  if (altBtn) { altBtn.style.display = 'none'; altBtn.textContent = ''; altBtn.className = ''; }
+  const cancelBtn = $('confirmCancelBtn');
+  if (cancelBtn) cancelBtn.textContent = 'Annuler';
+}
+async function doConfirmAlt() {
+  if (typeof confirmAltCallback === 'function') {
+    const fn = confirmAltCallback;
+    closeConfirm();
+    await fn();
+  }
+}
 
 async function doDelete() {
   if (typeof confirmCallback === 'function') {
@@ -1736,6 +1776,10 @@ async function doDelete() {
       if (openRecetteId === t.id) {
         releaseWakeLock(true);
         const fromRecap = recetteReturnTo === 'recap';
+        recetteEditing = false; recetteEditDraft = null; recetteEditDirty = false;
+        ficheSession = null; prepColorMenuOpen = false; editPrepFabOpen = false;
+        const detBox = $('viewRecetteDetail'); if (detBox) delete detBox.dataset.editMounted;
+        syncEtapesEditingChrome_();
         openRecetteId = null;
         if (fromRecap) closeRecette();
       }
@@ -1866,45 +1910,72 @@ function fmtRecetteDate(iso) {
   }
   return s;
 }
-function ingQty(recette, ing) {
-  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * personsOf(recette);
+function recetteIngNaturalQty_(recette, ing) {
+  return (Number(ing.base) || 0) * personsOf(recette);
 }
-// Quantité d'un ingrédient POUR LE MODE CUISINE (#127) : la cuisine
-// part de la recette seule, jamais de l'état d'achat. Le marqueur
-// « déjà acheté » de la validation des courses (finishRecap écrit
-// mode 'ajusté', adj 0 sur les ingrédients pris) ne doit pas s'y lire
-// comme une quantité nulle — ne pas acheter un ingrédient signifie
-// qu'on l'a déjà, pas qu'il en faut zéro : adj à 0 retombe donc sur la
-// quantité par personne. Un ajustement réel de la recette (adj > 0)
-// est honoré, proportionné aux personnes du mode cuisine (adj est un
-// total pour les portions de la recette).
+function recetteBuyIngQty_(recette, ing) {
+  const aj = recette && recette.ingredientsAjustes;
+  if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
+    const v = aj[ing.id];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000) return v;
+  }
+  return recetteIngNaturalQty_(recette, ing);
+}
+function ingQty(recette, ing) {
+  return recetteBuyIngQty_(recette, ing);
+}
+// Quantité d'un ingrédient POUR LE MODE CUISINE (#127/#136) : la cuisine
+// part toujours de la quantité par personne de la recette, jamais des
+// exclusions/ajustements d'achat.
 function cookIngQty_(r, ing, pers) {
-  const adj = Number(ing.adj) || 0;
-  if (ing.mode === 'ajusté' && adj > 0) return adj * pers / personsOf(r);
   return (Number(ing.base) || 0) * pers;
 }
 function ingsOf(recetteId) {
   return DATA.recetteIngs.filter((i) => i.recetteId === recetteId)
     .sort((a, b) => a.rayon.localeCompare(b.rayon) || a.name.localeCompare(b.name));
 }
-function openRecette(id) {
+function nextFuturePlacementForRecette_(recetteId) {
+  const today = todayIso_();
+  const mealById = {};
+  DATA.planningMeals.forEach((m) => { mealById[m.id] = m; });
+  return DATA.planningPlacements
+    .filter((p) => p.recetteId === recetteId && p.date >= today)
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      const ma = mealById[a.repasId], mb = mealById[b.repasId];
+      const ta = ma ? MEAL_TYPES.indexOf(ma.type) : 99;
+      const tb = mb ? MEAL_TYPES.indexOf(mb.type) : 99;
+      if (ta !== tb) return ta - tb;
+      const oa = ma ? (Number(ma.ordre) || 0) : 0;
+      const ob = mb ? (Number(mb.ordre) || 0) : 0;
+      if (oa !== ob) return oa - ob;
+      return (Number(a.ordre) || 0) - (Number(b.ordre) || 0);
+    })[0] || null;
+}
+function openRecette(id, opts) {
+  const fromPlanning = !!(opts && opts.fromPlanning);
   recetteReturnTo = 'list'; _recapHistPushed = false;
-  planCtx = null;
-  // #129 (point 1) : si la fiche s'ouvre PAR-DESSUS le calendrier, on
-  // mémorise sa position exacte (défilement + fenêtre de jours) et on
-  // marque la vue comme masquée. Le retour de la fiche restaurera cette
-  // position (cf. renderPlanning). Sans cette capture, la restauration
-  // ne jouait que si un rendu intermédiaire (instantané Firestore)
-  // passait pendant l'ouverture de la fiche — sinon _planWasHidden
-  // restait faux, planDidScroll vrai, et le calendrier repartait en
-  // haut (retour iPad de Ludovic : ouvrir une recette, revenir, et se
-  // retrouver au début du calendrier).
+  if (!fromPlanning) {
+    planCtx = null;
+    ficheSession = null;
+    ficheAnchorPastPlacementId = null;
+    const nextP = nextFuturePlacementForRecette_(id);
+    ficheSelectedPlacementId = nextP ? nextP.id : null;
+  }
+  fichePreviewOpen = false;
+  recetteEditing = false;
+  recetteEditDraft = null;
+  recetteEditDirty = false;
+  prepColorMenuOpen = false;
+  editPrepFabOpen = false;
   if (!openRecetteId && currentView === 'recettes' && recettesMode === 'calendrier' && planFrom && planTo) {
     _planReturnScroll = { y: window.scrollY, from: planFrom, to: planTo };
     _planWasHidden = true;
   }
   openRecetteId = id;
   syncPlanFiltersUi_();
+  syncEtapesEditingChrome_();
+  const modeToggleOpen = $('recettesModeToggle'); if (modeToggleOpen) modeToggleOpen.style.display = 'none';
   $('viewRecettes').style.display = 'none';
   $('viewRecettesBody').style.display = 'none';
   renderRecetteDetail();
@@ -1917,6 +1988,12 @@ function closeRecette() {
   releaseWakeLock(true);
   recetteCatMenuOpen = false; ficheFieldEdit = '';
   ficheEtapesEditing = false; ficheEtapesDraft = null;
+  recetteEditing = false; recetteEditDraft = null; recetteEditDirty = false;
+  prepColorMenuOpen = false; editPrepFabOpen = false;
+  ficheSession = null; ficheSelectedPlacementId = null; ficheAnchorPastPlacementId = null; fichePreviewOpen = false;
+  _ficheStage = null; _ficheRenderDeferred = false;
+  const detBox = $('viewRecetteDetail'); if (detBox) delete detBox.dataset.editMounted;
+  syncEtapesEditingChrome_();
   if (recetteReturnTo === 'recap') {
     backToRecapFromPane();
     return;
@@ -1925,6 +2002,7 @@ function closeRecette() {
   planCtx = null;
   $('viewRecetteDetail').style.display = 'none';
   if (currentView === 'recettes') {
+    const modeToggleClose = $('recettesModeToggle'); if (modeToggleClose) modeToggleClose.style.display = '';
     $('viewRecettes').style.display = '';
     $('viewRecettesBody').style.display = '';
   }
@@ -1932,12 +2010,51 @@ function closeRecette() {
   render();
   syncModalHistory();
 }
-// ---------- #111 : déroulement des recettes par étapes, avec mise en forme HTML ----------
-// Assainissement : liste blanche stricte de balises, aucun attribut conservé ;
-// les balises dangereuses (script, style, iframe…) sont supprimées avec leur contenu,
-// les autres balises inconnues sont « déballées » (leur texte est conservé).
+// ---------- #111 / #137 : déroulement des recettes avec mise en forme HTML sûre ----------
+// Assainissement : liste blanche stricte de balises ; seul l'attribut class
+// restreint aux 5 couleurs tc-* sur <span> est conservé. Les balises
+// dangereuses sont supprimées avec leur contenu ; les balises inconnues
+// sont déballées.
 const ETAPES_TAGS_OK_ = new Set(['H3', 'H4', 'STRONG', 'B', 'EM', 'I', 'U', 'UL', 'OL', 'LI', 'P', 'BR']);
 const ETAPES_TAGS_DROP_ = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEXTAREA', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'FORM', 'SVG', 'MATH', 'LINK', 'META', 'BASE']);
+const ETAPES_COLORS_ = [
+  { id: '', label: 'Noir', hex: '#1c2b1c' },
+  { id: 'tc-red', label: 'Rouge', hex: '#c62828' },
+  { id: 'tc-orange', label: 'Orange', hex: '#d84315' },
+  { id: 'tc-green', label: 'Vert', hex: '#2e7d32' },
+  { id: 'tc-blue', label: 'Bleu', hex: '#1565c0' },
+  { id: 'tc-purple', label: 'Violet', hex: '#6a1b9a' },
+];
+const ETAPES_COLOR_IDS_ = new Set(['tc-red', 'tc-orange', 'tc-green', 'tc-blue', 'tc-purple']);
+
+function mapEtapesColor_(raw) {
+  if (!raw) return '';
+  const s = String(raw).trim().toLowerCase();
+  if (ETAPES_COLOR_IDS_.has(s)) return s;
+  let r, g, b;
+  const hx = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+  if (hx) {
+    const h = hx[1].length === 3 ? hx[1].split('').map((c) => c + c).join('') : hx[1];
+    r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16);
+  } else {
+    const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+    if (!rgb) return '';
+    r = parseInt(rgb[1], 10); g = parseInt(rgb[2], 10); b = parseInt(rgb[3], 10);
+  }
+  const targets = [
+    ['tc-red', 198, 40, 40],
+    ['tc-orange', 216, 67, 21],
+    ['tc-green', 46, 125, 50],
+    ['tc-blue', 21, 101, 192],
+    ['tc-purple', 106, 27, 154],
+  ];
+  let best = '', bestD = 999999;
+  for (const [id, tr, tg, tb] of targets) {
+    const d = (r - tr) ** 2 + (g - tg) ** 2 + (b - tb) ** 2;
+    if (d < bestD) { bestD = d; best = id; }
+  }
+  return bestD <= 1800 ? best : '';
+}
 
 function sanitizeEtapesHtml(html) {
   const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
@@ -1947,6 +2064,28 @@ function sanitizeEtapesHtml(html) {
       if (ch.nodeType !== 1) return;
       const tag = ch.tagName;
       if (ETAPES_TAGS_DROP_.has(tag)) return;
+      if (tag === 'FONT' || tag === 'SPAN') {
+        let colorCls = '';
+        if (ch.classList) {
+          for (const cls of ch.classList) {
+            if (ETAPES_COLOR_IDS_.has(cls)) { colorCls = cls; break; }
+          }
+        }
+        if (!colorCls && tag === 'FONT') colorCls = mapEtapesColor_(ch.getAttribute('color'));
+        if (!colorCls && ch.getAttribute('style')) {
+          const m = String(ch.getAttribute('style')).match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
+          if (m) colorCls = mapEtapesColor_(m[1]);
+        }
+        if (colorCls) {
+          const sp = document.createElement('span');
+          sp.className = colorCls;
+          walk(ch, sp);
+          out.appendChild(sp);
+        } else {
+          walk(ch, out);
+        }
+        return;
+      }
       const mapped = (tag === 'H1' || tag === 'H2' || tag === 'H5' || tag === 'H6') ? 'H4' : tag;
       if (ETAPES_TAGS_OK_.has(mapped)) {
         const el = document.createElement(mapped.toLowerCase());
@@ -2398,7 +2537,7 @@ function cookShowSessionPage_() {
   renderCook();
 }
 
-function openCookMeal(mealId) {
+function openCookMeal(mealId, startPlacementId) {
   const pls = planPlacementsOfMeal(mealId)
     .filter((p) => DATA.recettes.some((r) => r.id === p.recetteId));
   if (!pls.length) return;
@@ -2411,18 +2550,25 @@ function openCookMeal(mealId) {
     })),
     idx: 0,
   };
-  // Mémoire de position : retrouver la recette quittée à la précédente
-  // session de ce repas (par placement si possible — l'ordre a pu
-  // changer — sinon par l'index, borné).
-  try {
-    const raw = localStorage.getItem('cook-session:' + mealId);
-    if (raw) {
-      const s = JSON.parse(raw);
-      const byPlacement = s && s.placementId ? cookSession.items.findIndex((it) => it.placementId === s.placementId) : -1;
-      if (byPlacement >= 0) cookSession.idx = byPlacement;
-      else if (s && Number.isInteger(s.idx)) cookSession.idx = Math.max(0, Math.min(cookSession.items.length - 1, s.idx));
-    }
-  } catch (_) { /* stockage indisponible : première recette */ }
+  const explicitIdx = startPlacementId
+    ? cookSession.items.findIndex((it) => it.placementId === startPlacementId)
+    : -1;
+  if (explicitIdx >= 0) {
+    cookSession.idx = explicitIdx;
+  } else {
+    // Mémoire de position : retrouver la recette quittée à la précédente
+    // session de ce repas (par placement si possible — l'ordre a pu
+    // changer — sinon par l'index, borné).
+    try {
+      const raw = localStorage.getItem('cook-session:' + mealId);
+      if (raw) {
+        const s = JSON.parse(raw);
+        const byPlacement = s && s.placementId ? cookSession.items.findIndex((it) => it.placementId === s.placementId) : -1;
+        if (byPlacement >= 0) cookSession.idx = byPlacement;
+        else if (s && Number.isInteger(s.idx)) cookSession.idx = Math.max(0, Math.min(cookSession.items.length - 1, s.idx));
+      }
+    } catch (_) { /* stockage indisponible : première recette */ }
+  }
   cookWakeWasDesired = wakeLockDesired;
   wakeLockDesired = true;
   acquireWakeLock(true);
@@ -2816,13 +2962,11 @@ function syncEtapesEditor(textareaId) {
 // fiche, le registre garde une entrée périmée dont le DOM a disparu).
 function syncEtapesEditingChrome_() {
   const visual = Object.values(etapesEditors_).some((e) => e.active && document.contains(e.ta));
-  const on = visual || ficheEtapesEditing || blockPrepEditing;
+  const on = visual || ficheEtapesEditing || blockPrepEditing || recetteEditing;
   document.body.classList.toggle('etapes-editing', !!on);
 }
 
 // Bloc de niveau supérieur contenant le caret dans l'éditeur visuel
-// (remonte depuis le nœud d'ancrage de la sélection jusqu'au premier
-// élément de bloc, sans sortir de l'éditeur).
 function etapesBlockAtCaret_(rich) {
   const sel = window.getSelection();
   if (!sel || !sel.rangeCount) return null;
@@ -2839,13 +2983,6 @@ function etapesCmd(textareaId, cmd) {
   if (!ed || !ed.active) return;
   ed.rich.focus();
   if (cmd === 'h4') {
-    // #129 (point 3) : « Section » est une BASCULE. formatBlock seul ne
-    // bascule pas — réappliquer H4 sur un <h4> ne change rien, et aucun
-    // bouton ne remettait le bloc en paragraphe : un texte mis en
-    // section y restait prisonnier (retour de Ludovic). Si le bloc au
-    // caret est déjà une section (h4, ou h3 hérité), on le remet en
-    // paragraphe normal ; sinon on le met en section. Le HTML produit
-    // reste dans la liste blanche des étapes (h4 et p y figurent).
     const block = etapesBlockAtCaret_(ed.rich);
     const isSection = !!block && (block.tagName === 'H4' || block.tagName === 'H3');
     document.execCommand('formatBlock', false, isSection ? 'P' : 'H4');
@@ -2855,175 +2992,1101 @@ function etapesCmd(textareaId, cmd) {
   else if (cmd === 'list') document.execCommand('insertUnorderedList', false, null);
 }
 
-// Édition en place de la fiche recette (3e série) : menu du type,
-// champ en cours d'édition (date / occasion) et éditeur d'étapes intégré
-// à la fiche — la pop-up d'édition globale n'est plus le passage obligé.
+// ---------- #137 : nouvelle fiche recette unifiée, swipe calendrier & édition 2 onglets ----------
 let recetteCatMenuOpen = false;
-let ficheFieldEdit = ''; // '', 'jour', 'occasion'
+let ficheFieldEdit = '';
 let ficheEtapesEditing = false;
 let ficheEtapesDraft = null;
 let ficheEtapesForId = '';
 
+// État fiche #137
+let ficheSelectedPlacementId = null;
+let ficheAnchorPastPlacementId = null;
+let fichePreviewOpen = false;
+let ficheSession = null; // { items: [placementId...], idx }
+let _ficheStage = null;
+let _ficheSwipeAt = 0;
+let _ficheRenderDeferred = false;
+
+// État édition 2 onglets #137
+let recetteEditing = false;
+let recetteEditTab = 'ings'; // 'ings' | 'prep'
+let recetteEditDraft = null;
+let recetteEditDirty = false;
+let recetteEditRecalcMode = 'recalc'; // 'recalc' | 'keep'
+let prepColorMenuOpen = false;
+let editPrepFabOpen = false;
+let _prepDraftSeq = 1;
+let _lastPrepFocusId = null;
+let _prepSavedRange = null;
+
+function etapesToStructured_(text) {
+  const blocks = etapesBlocks(text);
+  return blocks.map((b) => {
+    if (b.title) {
+      return { id: 'ps-' + (_prepDraftSeq++), type: 'section', text: stripTags_(b.html) };
+    }
+    let inner = String(b.html || '');
+    const m = inner.match(/^<p>([\s\S]*)<\/p>$/i);
+    if (m) inner = m[1];
+    return { id: 'ps-' + (_prepDraftSeq++), type: 'step', html: sanitizeEtapesHtml(inner) };
+  });
+}
+
+function structuredToEtapes_(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const parts = [];
+  items.forEach((it) => {
+    if (!it) return;
+    if (it.type === 'section') {
+      const t = String(it.text || '').trim();
+      if (t) parts.push(`<h4>${esc(t)}</h4>`);
+    } else {
+      const h = sanitizeEtapesHtml(it.html || '').trim();
+      if (stripTags_(h)) parts.push(`<p>${h}</p>`);
+    }
+  });
+  return parts.join('\n').slice(0, 10000);
+}
+
+function cookFromFiche() {
+  const r = DATA.recettes.find((x) => x.id === openRecetteId);
+  if (!r) return;
+  const nextP = nextFuturePlacementForRecette_(r.id);
+  if (nextP) openCookMeal(nextP.repasId, nextP.id);
+  else openCook(r.id);
+}
+
+function ficheSessionItems_() {
+  const today = todayIso_();
+  const dates = [...new Set(DATA.planningPlacements.filter((p) => p.date >= today).map((p) => p.date))].sort();
+  const out = [];
+  dates.forEach((iso) => {
+    planMealsOfDay(iso).forEach((m) => {
+      planVisiblePlacements_(m.id, iso, today).forEach((p) => {
+        if (DATA.recettes.some((r) => r.id === p.recetteId)) out.push(p.id);
+      });
+    });
+  });
+  return out;
+}
+
+function fichePlacementsForRecette_(recetteId, selectedId) {
+  const today = todayIso_();
+  const mealById = {};
+  DATA.planningMeals.forEach((m) => { mealById[m.id] = m; });
+  const future = DATA.planningPlacements
+    .filter((p) => p.recetteId === recetteId && p.date >= today)
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      const ma = mealById[a.repasId], mb = mealById[b.repasId];
+      const ta = ma ? MEAL_TYPES.indexOf(ma.type) : 99;
+      const tb = mb ? MEAL_TYPES.indexOf(mb.type) : 99;
+      if (ta !== tb) return ta - tb;
+      return (Number(a.ordre) || 0) - (Number(b.ordre) || 0);
+    });
+  const pastExtras = [];
+  [selectedId, ficheAnchorPastPlacementId].forEach((pid) => {
+    if (!pid || pastExtras.some((x) => x.id === pid)) return;
+    const found = DATA.planningPlacements.find((p) => p.id === pid && p.recetteId === recetteId);
+    if (found && found.date < today) pastExtras.push(found);
+  });
+  return pastExtras.length ? [...pastExtras, ...future] : future;
+}
+
+function fichePageHtml_(r, selPlId) {
+  const today = todayIso_();
+  const mealById = {};
+  DATA.planningMeals.forEach((m) => { mealById[m.id] = m; });
+  const placements = fichePlacementsForRecette_(r.id, selPlId);
+  const activePl = placements.length
+    ? (placements.find((p) => p.id === selPlId) || placements[0])
+    : null;
+  const activeTarget = activePl || r;
+  const activeIsPl = !!activePl;
+  const activePers = activePl ? activePl.personnes : personsOf(r);
+
+  const nextCookP = nextFuturePlacementForRecette_(r.id);
+  const cookPers = nextCookP ? nextCookP.personnes : personsOf(r);
+  const cookTitle = nextCookP
+    ? `Cuisiner pour la prochaine date (${fmtRecetteDate(nextCookP.date)}, ${cookPers} pers.)`
+    : `Cuisiner pour ${cookPers} personne(s)`;
+
+  const headHtml =
+    `<div class="fiche-head">` +
+      `<button type="button" class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button>` +
+      `<div class="fiche-head-title">${iconRecette(r)} ${esc(r.recette)}</div>` +
+      `<button type="button" class="fiche-edit-btn" onclick="openRecetteEdit()" aria-label="Éditer la recette">✎ Éditer</button>` +
+      `<button type="button" class="fiche-cook-btn" title="${esc(cookTitle)}" onclick="cookFromFiche()">🍳 Cuisiner <span class="fiche-cook-pers">${cookPers}</span></button>` +
+    `</div>`;
+
+  const subbarHtml =
+    `<div class="recette-subbar" style="margin-top:10px">` +
+      `<div class="rmeta-list">` +
+        `<button type="button" class="rmeta-badge btnlike" title="Placer cette recette dans le semainier" onclick="openPlanAddFromFiche()">📅 ＋ Ajouter une date</button>` +
+        (r.occasion && r.occasion.trim() ? `<span class="rmeta-badge">✨ ${esc(r.occasion.trim())}</span>` : '') +
+      `</div>` +
+      `<span class="fiche-sec-hint">Base : ${personsOf(r)} pers.</span>` +
+    `</div>`;
+
+  let datesHtml = '';
+  if (placements.length) {
+    datesHtml =
+      `<div class="fiche-dates-sec">` +
+        `<div class="fiche-sec-head"><span class="fiche-sec-label">Dates prévues (${placements.length})</span><span class="fiche-sec-hint">${placements.length > 1 ? 'Touchez une ligne' : ''}</span></div>` +
+        `<div class="fiche-date-list">` +
+          placements.map((p) => {
+            const mt = mealById[p.repasId];
+            const isSel = activePl && p.id === activePl.id;
+            const isPast = p.date < today;
+            return `<div class="fiche-date-card${isSel ? ' selected' : ''}" onclick="selectFichePlacement('${jsStr(p.id)}',event)">` +
+              basketBtnHtml_(p.aAcheter, `event.stopPropagation();toggleFicheDateBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du panier' : 'Prévoir dans les courses') +
+              `<div class="fiche-date-main">` +
+                `<div class="fiche-date-title-row">` +
+                  `<span class="fiche-date-title">🗓️ ${esc(fmtRecetteDate(p.date))}${mt ? ' · ' + (MEAL_ICONS[mt.type] || '') + ' ' + esc(mt.type) : ''}</span>` +
+                  (isPast ? `<span class="fiche-past-badge">Passée</span>` : '') +
+                  (isSel && placements.length > 1 ? `<span class="fiche-active-badge">active</span>` : '') +
+                `</div>` +
+                `<div class="fiche-date-pers-row">` +
+                  `<span class="fiche-date-pers"><span aria-label="Personnes">👥</span><button type="button" aria-label="Moins de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',-1)">−</button><span class="n">${p.personnes}</span><button type="button" aria-label="Plus de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',1)">+</button></span>` +
+                  `<span class="fiche-buy-state${p.aAcheter ? '' : ' off'}">${p.aAcheter ? 'Au panier' : 'Hors panier'}</span>` +
+                `</div>` +
+              `</div>` +
+              `<div class="fiche-date-actions">` +
+                `<button type="button" class="mini-iconbtn" title="Déplacer" aria-label="Déplacer" onclick="openPlanMove('${jsStr(p.id)}')">⇄</button>` +
+                `<button type="button" class="mini-iconbtn planctx-del" data-del="p${esc(p.id)}" title="Retirer du semainier" aria-label="Retirer du semainier" onclick="askDeletePlacement('${jsStr(p.id)}')">🗑</button>` +
+              `</div>` +
+            `</div>`;
+          }).join('') +
+        `</div>` +
+      `</div>`;
+  } else {
+    datesHtml =
+      `<div class="fiche-dates-sec">` +
+        `<div class="fiche-sec-head"><span class="fiche-sec-label">Dates prévues</span></div>` +
+        `<div class="fiche-date-card${r.aAcheter ? ' selected' : ''}">` +
+          basketBtnHtml_(r.aAcheter, `toggleRecette('${jsStr(r.id)}',${!r.aAcheter})`, r.aAcheter ? 'Retirer du panier' : 'Acheter cette recette hors calendrier') +
+          `<div class="fiche-date-main">` +
+            `<div class="fiche-date-title">Aucune date prévue</div>` +
+            `<div class="fiche-empty-note">Coche le caddie pour acheter cette recette hors calendrier.</div>` +
+            `<div class="fiche-date-pers-row">` +
+              `<span class="fiche-date-pers"><span aria-label="Personnes">👥</span><button type="button" aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${personsOf(r) - 1})">−</button><span class="n">${personsOf(r)}</span><button type="button" aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${personsOf(r) + 1})">+</button></span>` +
+              `<span class="fiche-buy-state${r.aAcheter ? '' : ' off'}">${r.aAcheter ? 'Au panier' : 'Hors panier'}</span>` +
+            `</div>` +
+          `</div>` +
+        `</div>` +
+      `</div>`;
+  }
+
+  // Zone Ingrédients à acheter (visible uniquement si la cible active est au panier)
+  const ings = ingsOf(r.id);
+  let buyHtml = '';
+  if (activeTarget.aAcheter) {
+    const excl = Array.isArray(activeTarget.ingredientsExclus) ? activeTarget.ingredientsExclus : [];
+    const aj = (activeTarget.ingredientsAjustes && typeof activeTarget.ingredientsAjustes === 'object') ? activeTarget.ingredientsAjustes : {};
+    const nSel = ings.filter((i) => !excl.includes(i.id)).length;
+    const subLabel = activePl
+      ? `Pour le ${fmtRecetteDate(activePl.date)} (${activePers} pers.)`
+      : `Hors calendrier (${activePers} pers.)`;
+    const rows = ings.length
+      ? ings.map((ing) => {
+          const inc = !excl.includes(ing.id);
+          const hasAj = Object.prototype.hasOwnProperty.call(aj, ing.id) && typeof aj[ing.id] === 'number' && Number.isFinite(aj[ing.id]) && aj[ing.id] >= 0 && aj[ing.id] <= 1000000;
+          const q = activeIsPl ? planIngQty_(activePl, ing) : recetteBuyIngQty_(r, ing);
+          const step = Number(ing.base) > 0 ? Number(ing.base) : 1;
+          const atFloor = q <= step + 1e-9;
+          const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
+          const topChip = !inc
+            ? `<span class="ingchip excl">exclu</span>`
+            : !hasAj
+              ? `<span class="ingchip follow">×${activePers}</span>`
+              : '';
+          const adjHtml = inc && hasAj
+            ? `<span class="plan-ings-adj"><span class="ingchip adj">ajusté</span><button type="button" class="plan-ing-reset" title="Revenir à la quantité calculée" aria-label="Revenir à la quantité calculée" onclick="resyncFicheBuyIng('${jsStr(ing.id)}')">↺</button></span>`
+            : '';
+          const dis = inc ? '' : ' disabled';
+          const disMinus = (inc && !atFloor) ? '' : ' disabled';
+          return `<div class="fiche-buy-row">` +
+            basketBtnHtml_(inc, `toggleFicheBuyIng('${jsStr(ing.id)}',${!inc})`, inc ? 'Retirer des courses' : 'Ajouter aux courses', true) +
+            `<div class="ingline${inc ? '' : ' excluded'}">` +
+              `<div class="ing-row-top">` +
+                `<div class="iname"><div class="inametxt">${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
+                `<div class="ing-row-badges">${topChip}</div>` +
+              `</div>` +
+              `<div class="ing-row-bottom">` +
+                `<span class="istep"><button type="button" aria-label="Diminuer" onclick="stepFicheBuyIng('${jsStr(ing.id)}',-1)"${disMinus}>−</button><span class="iqty">${fmtQty(q)}${unitStr}</span><button type="button" aria-label="Augmenter" onclick="stepFicheBuyIng('${jsStr(ing.id)}',1)"${dis}>+</button></span>` +
+                adjHtml +
+              `</div>` +
+            `</div>` +
+          `</div>`;
+        }).join('')
+      : `<div class="count" style="padding:6px 2px">Aucun ingrédient dans cette recette.</div>`;
+    buyHtml =
+      `<div class="fiche-buy-sec">` +
+        `<div class="fiche-buy-head">` +
+          `<div><div class="fiche-sec-label green">Ingrédients à acheter${ings.length ? ` · ${nSel}/${ings.length}` : ''}</div><div class="fiche-buy-sub">${esc(subLabel)}</div></div>` +
+          (ings.length ? `<div class="fiche-buy-allbtns"><button type="button" class="chip" onclick="setAllFicheBuyIngs(true)">Tout</button><button type="button" class="chip" onclick="setAllFicheBuyIngs(false)">Aucun</button></div>` : '') +
+        `</div>` +
+        (ings.length && nSel === 0 ? `<div class="plan-ings-none">Rien à acheter pour cette recette</div>` : '') +
+        rows +
+      `</div>`;
+  } else {
+    buyHtml =
+      `<div class="fiche-not-in-cart">` +
+        `<strong>${activePl ? `Non prévue aux courses pour le ${esc(fmtRecetteDate(activePl.date))}` : 'Recette non prévue aux courses'}</strong><br>` +
+        `Coche le caddie 🛒 ci-dessus pour choisir les ingrédients à acheter.` +
+      `</div>`;
+  }
+
+  // Aperçu dépliable de la recette (ingrédients & préparation en lecture seule)
+  const etapesText = (r.etapes || '').trim();
+  const previewBodyHtml = fichePreviewOpen
+    ? `<div class="fiche-preview-body">` +
+        `<div>` +
+          `<div class="fiche-sec-label">Ingrédients (${activePl ? `pour le ${esc(fmtRecetteDate(activePl.date))} · ${activePers} pers.` : `base ${personsOf(r)} pers.`})</div>` +
+          (ings.length
+            ? `<ul>${ings.map((i) => `<li><strong>${fmtQty((Number(i.base) || 0) * activePers)}${i.unit ? ' ' + esc(i.unit) : ''}</strong> ${esc(i.name)}</li>`).join('')}</ul>`
+            : `<div class="sub">Aucun ingrédient renseigné.</div>`) +
+        `</div>` +
+        `<div>` +
+          `<div class="fiche-sec-label" style="margin-bottom:4px">Préparation</div>` +
+          (etapesText ? `<div class="recette-prep-body">${renderEtapesHtml(etapesText)}</div>` : `<div class="sub">Aucune étape renseignée.</div>`) +
+        `</div>` +
+      `</div>`
+    : '';
+  const previewHtml =
+    `<div class="fiche-preview-card">` +
+      `<button type="button" class="fiche-preview-toggle" onclick="toggleFichePreview()"><span>📖 Aperçu de la recette</span><span>${fichePreviewOpen ? '▾' : '▸'}</span></button>` +
+      previewBodyHtml +
+    `</div>`;
+
+  return headHtml + subbarHtml + datesHtml + buyHtml + previewHtml;
+}
+
+function getFicheActiveTarget_() {
+  const r = DATA.recettes.find((x) => x.id === openRecetteId);
+  if (!r) return null;
+  const pls = fichePlacementsForRecette_(r.id, ficheSelectedPlacementId);
+  if (pls.length) {
+    const p = pls.find((x) => x.id === ficheSelectedPlacementId) || pls[0];
+    return { kind: 'placement', doc: p, recette: r };
+  }
+  return { kind: 'recette', doc: r, recette: r };
+}
+
+function selectFichePlacement(placementId, ev) {
+  if (ev && ev.target && ev.target.closest && ev.target.closest('button,input,select,textarea')) return;
+  if (Date.now() - _ficheSwipeAt < 250) return;
+  const p = DATA.planningPlacements.find((x) => x.id === placementId);
+  if (!p) return;
+  ficheSelectedPlacementId = p.id;
+  planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
+  if (ficheSession && Array.isArray(ficheSession.items)) {
+    const sIdx = ficheSession.items.indexOf(p.id);
+    if (sIdx >= 0) ficheSession.idx = sIdx;
+  }
+  renderRecetteDetail();
+}
+
+function toggleFichePreview() {
+  if (Date.now() - _ficheSwipeAt < 400) return;
+  fichePreviewOpen = !fichePreviewOpen;
+  renderRecetteDetail();
+}
+
+async function toggleFicheDateBuy(placementId, v) {
+  if (Date.now() - _ficheSwipeAt < 400) return;
+  const p = DATA.planningPlacements.find((x) => x.id === placementId);
+  ficheSelectedPlacementId = placementId;
+  if (p) {
+    planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
+    if (ficheSession && Array.isArray(ficheSession.items)) {
+      const sIdx = ficheSession.items.indexOf(p.id);
+      if (sIdx >= 0) ficheSession.idx = sIdx;
+    }
+    const prev = p.aAcheter;
+    p.aAcheter = v === true;
+    renderRecetteDetail();
+    const ok = await togglePlacementBuy(placementId, v);
+    if (ok === false) {
+      p.aAcheter = prev;
+      renderRecetteDetail();
+    }
+  } else {
+    await togglePlacementBuy(placementId, v);
+  }
+  if (v && p) {
+    const hadSaved = (Array.isArray(p.ingredientsExclus) && p.ingredientsExclus.length > 0)
+      || (p.ingredientsAjustes && Object.keys(p.ingredientsAjustes).length > 0);
+    if (hadSaved) msg('Choix d’ingrédients restaurés');
+  }
+}
+
+async function persistFicheTarget_(target, fields, errMsg) {
+  const col = target.kind === 'placement' ? 'planningPlacements' : 'recettes';
+  try {
+    await updateDoc(doc(db, col, target.doc.id), { ...fields, updatedAt: serverTimestamp() });
+    Object.assign(target.doc, fields);
+    renderRecetteDetail();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${col}/${target.doc.id}`);
+    errorToast(errMsg);
+    renderRecetteDetail();
+  }
+}
+
+async function toggleFicheBuyIng(ingId, included) {
+  if (Date.now() - _ficheSwipeAt < 400) return;
+  const t = getFicheActiveTarget_(); if (!t) return;
+  const excl = new Set(Array.isArray(t.doc.ingredientsExclus) ? t.doc.ingredientsExclus : []);
+  if (included) excl.delete(ingId); else excl.add(ingId);
+  await persistFicheTarget_(t, { ingredientsExclus: [...excl].slice(0, 200) }, 'Erreur : sélection des ingrédients non enregistrée.');
+}
+
+async function setAllFicheBuyIngs(included) {
+  if (Date.now() - _ficheSwipeAt < 400) return;
+  const t = getFicheActiveTarget_(); if (!t) return;
+  const excl = included ? [] : ingsOf(t.recette.id).map((i) => i.id).slice(0, 200);
+  await persistFicheTarget_(t, { ingredientsExclus: excl }, 'Erreur : sélection des ingrédients non enregistrée.');
+}
+
+async function stepFicheBuyIng(ingId, dir) {
+  if (Date.now() - _ficheSwipeAt < 400) return;
+  const t = getFicheActiveTarget_(); if (!t) return;
+  const ing = DATA.recetteIngs.find((x) => x.id === ingId); if (!ing) return;
+  const step = Number(ing.base) > 0 ? Number(ing.base) : 1;
+  const cur = t.kind === 'placement' ? planIngQty_(t.doc, ing) : recetteBuyIngQty_(t.doc, ing);
+  const nat = t.kind === 'placement' ? planIngNaturalQty_(t.doc, ing) : recetteIngNaturalQty_(t.doc, ing);
+  let q;
+  if (dir < 0) {
+    if (cur <= step + 1e-9) return;
+    q = Math.max(step, Math.round((cur - step) * 1000) / 1000);
+  } else {
+    q = Math.min(1000000, Math.round((cur + step) * 1000) / 1000);
+  }
+  const aj = { ...((t.doc.ingredientsAjustes && typeof t.doc.ingredientsAjustes === 'object') ? t.doc.ingredientsAjustes : {}) };
+  if (Math.abs(q - nat) < 1e-9) delete aj[ing.id];
+  else aj[ing.id] = q;
+  await persistFicheTarget_(t, { ingredientsAjustes: aj }, 'Erreur : quantité non enregistrée.');
+}
+
+async function resyncFicheBuyIng(ingId) {
+  if (Date.now() - _ficheSwipeAt < 400) return;
+  const t = getFicheActiveTarget_(); if (!t) return;
+  const aj = { ...((t.doc.ingredientsAjustes && typeof t.doc.ingredientsAjustes === 'object') ? t.doc.ingredientsAjustes : {}) };
+  if (!Object.prototype.hasOwnProperty.call(aj, ingId)) return;
+  delete aj[ingId];
+  await persistFicheTarget_(t, { ingredientsAjustes: aj }, 'Erreur : quantité non enregistrée.');
+}
+
+// ---------- Carrousel swipe calendrier sur la fiche recette (#137) ----------
+function ficheNeighborIdx_(dir) {
+  const n = ficheSession.items.length;
+  return (ficheSession.idx + dir + n) % n;
+}
+function ficheBuildStage_(dir) {
+  const body = $('ficheSwipeBody');
+  if (!body || !ficheSession || ficheSession.items.length < 2) return null;
+  const nIdx = ficheNeighborIdx_(dir);
+  const np = DATA.planningPlacements.find((x) => x.id === ficheSession.items[nIdx]);
+  if (!np) return null;
+  const nr = DATA.recettes.find((x) => x.id === np.recetteId);
+  if (!nr) return null;
+  const track = document.createElement('div');
+  track.className = 'fiche-track';
+  const cur = document.createElement('div');
+  cur.className = 'fiche-page';
+  while (body.firstChild) cur.appendChild(body.firstChild);
+  const nei = document.createElement('div');
+  nei.className = 'fiche-page';
+  nei.innerHTML = fichePageHtml_(nr, np.id);
+  if (dir > 0) { track.appendChild(cur); track.appendChild(nei); }
+  else { track.appendChild(nei); track.appendChild(cur); }
+  body.appendChild(track);
+  const w = body.getBoundingClientRect().width || 320;
+  const base = dir > 0 ? 0 : -w;
+  track.style.transition = 'none';
+  track.style.transform = `translate3d(${base}px,0,0)`;
+  return { track, cur, dir, nIdx, w, base };
+}
+function ficheMoveStage_(stage, dx) {
+  stage.track.style.transition = 'none';
+  stage.track.style.transform = `translate3d(${stage.base + dx}px,0,0)`;
+}
+function ficheTeardownStage_(stage) {
+  const body = $('ficheSwipeBody');
+  if (!body) return;
+  while (stage.cur.firstChild) body.appendChild(stage.cur.firstChild);
+  if (stage.track.parentNode === body) body.removeChild(stage.track);
+}
+function ficheFinishStage_(stage, commit) {
+  const target = commit ? (stage.dir > 0 ? -stage.w : 0) : stage.base;
+  let done = false;
+  const end = () => {
+    if (done) return; done = true;
+    ficheTeardownStage_(stage);
+    if (_ficheStage === stage) _ficheStage = null;
+    if (commit && ficheSession) {
+      ficheSession.idx = stage.nIdx;
+      const np = DATA.planningPlacements.find((x) => x.id === ficheSession.items[stage.nIdx]);
+      if (np) {
+        openRecetteId = np.recetteId;
+        ficheSelectedPlacementId = np.id;
+        ficheAnchorPastPlacementId = null;
+        fichePreviewOpen = false;
+        planCtx = { recetteId: np.recetteId, placementId: np.id, pers: np.personnes };
+        window.scrollTo(0, 0);
+      }
+    }
+    if (commit || _ficheRenderDeferred) {
+      _ficheRenderDeferred = false;
+      renderRecetteDetail();
+    }
+  };
+  stage.track.addEventListener('transitionend', end, { once: true });
+  stage.track.style.transition = 'transform 0.28s cubic-bezier(.22,.61,.36,1)';
+  stage.track.style.transform = `translate3d(${target}px,0,0)`;
+  setTimeout(end, 340);
+}
+function ficheGo_(delta) {
+  if (!ficheSession || ficheSession.items.length < 2 || _ficheStage || recetteEditing) return;
+  const stage = ficheBuildStage_(delta > 0 ? 1 : -1);
+  if (!stage) return;
+  _ficheStage = stage;
+  _ficheSwipeAt = Date.now();
+  requestAnimationFrame(() => requestAnimationFrame(() => ficheFinishStage_(stage, true)));
+}
+function ficheSessionPrev() { ficheGo_(-1); }
+function ficheSessionNext() { ficheGo_(1); }
+
+function bindFicheSwipe_() {
+  const body = $('ficheSwipeBody');
+  if (!body || body.dataset.swipeInit) return;
+  body.dataset.swipeInit = '1';
+  let cand = null;
+  body.addEventListener('pointerdown', (e) => {
+    if (_ficheStage || recetteEditing || !ficheSession || ficheSession.items.length < 2) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest('button,input,select,textarea,[contenteditable]')) return;
+    cand = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lastX: e.clientX, lastT: Date.now(), locked: false, stage: null };
+  });
+  body.addEventListener('pointermove', (e) => {
+    if (!cand || e.pointerId !== cand.id) return;
+    const dx = e.clientX - cand.x0, dy = e.clientY - cand.y0;
+    if (!cand.locked) {
+      if (Math.abs(dy) >= 12 && Math.abs(dy) > Math.abs(dx) * 1.1) { cand = null; return; }
+      if (Math.abs(dx) < 22 || Math.abs(dx) <= Math.abs(dy) * 1.4) return;
+      const stage = ficheBuildStage_(dx < 0 ? 1 : -1);
+      if (!stage) { cand = null; return; }
+      cand.locked = true; cand.stage = stage; _ficheStage = stage;
+      try { body.setPointerCapture(cand.id); } catch (_) {}
+      _ficheSwipeAt = Date.now();
+    }
+    if (Math.abs(e.clientX - cand.lastX) > 2) { cand.lastX = e.clientX; cand.lastT = Date.now(); }
+    ficheMoveStage_(cand.stage, dx);
+  });
+  const endCand = (e, cancelled) => {
+    if (!cand || e.pointerId !== cand.id) return;
+    const c = cand; cand = null;
+    if (!c.stage) return;
+    const dx = e.clientX - c.x0;
+    const dt = Math.max(16, Date.now() - c.lastT);
+    const vx = (e.clientX - c.lastX) / dt;
+    const dist = Math.max(56, c.stage.w * 0.22);
+    const sameDir = (c.stage.dir > 0 && dx < 0) || (c.stage.dir < 0 && dx > 0);
+    const commit = !cancelled && sameDir && (Math.abs(dx) >= dist || Math.abs(vx) >= 0.45);
+    _ficheSwipeAt = Date.now();
+    ficheFinishStage_(c.stage, commit);
+  };
+  body.addEventListener('pointerup', (e) => endCand(e, false));
+  body.addEventListener('pointercancel', (e) => endCand(e, true));
+  body.addEventListener('lostpointercapture', (e) => endCand(e, true));
+}
+
+// ---------- Page d'édition de recette à 2 onglets (#137) ----------
+function openRecetteEdit() {
+  const r = DATA.recettes.find((x) => x.id === openRecetteId); if (!r) return;
+  recetteEditDraft = {
+    id: r.id,
+    titre: r.recette || '',
+    categorie: RECETTE_CATS.includes(r.categorie) ? r.categorie : 'Plat',
+    occasion: r.occasion || '',
+    basePersons: personsOf(r),
+    ings: ingsOf(r.id).map((i) => ({ ...i })),
+    prep: etapesToStructured_(r.etapes || ''),
+    deletedIngIds: [],
+  };
+  recetteEditDirty = false;
+  recetteEditing = true;
+  recetteEditTab = 'ings';
+  prepColorMenuOpen = false;
+  editPrepFabOpen = false;
+  syncEtapesEditingChrome_();
+  renderRecetteEditNow_();
+  syncModalHistory();
+  window.scrollTo(0, 0);
+}
+
+function attemptCloseRecetteEdit() {
+  if (!recetteEditing) return;
+  if (!recetteEditDirty) {
+    recetteEditing = false;
+    recetteEditDraft = null;
+    prepColorMenuOpen = false;
+    editPrepFabOpen = false;
+    syncEtapesEditingChrome_();
+    renderRecetteDetail();
+    syncModalHistory();
+    return;
+  }
+  openConfirm({
+    title: 'Modifications non enregistrées',
+    text: 'Tu as modifié cette recette sans enregistrer. Que veux-tu faire ?',
+    altLabel: 'Enregistrer',
+    altClass: 'confirm-save',
+    onAlt: async () => {
+      await saveRecetteEdit();
+    },
+    confirmLabel: 'Quitter sans enregistrer',
+    confirmClass: 'danger',
+    cancelLabel: 'Continuer l’édition',
+    onConfirm: async () => {
+      recetteEditing = false;
+      recetteEditDraft = null;
+      recetteEditDirty = false;
+      prepColorMenuOpen = false;
+      editPrepFabOpen = false;
+      syncEtapesEditingChrome_();
+      renderRecetteDetail();
+      syncModalHistory();
+    },
+  });
+}
+
+function setRecetteEditTab(tab) {
+  recetteEditTab = tab === 'prep' ? 'prep' : 'ings';
+  prepColorMenuOpen = false;
+  editPrepFabOpen = false;
+  renderRecetteEditNow_();
+}
+
+function setEditRecalcMode(m) {
+  recetteEditRecalcMode = m === 'keep' ? 'keep' : 'recalc';
+  renderRecetteEditNow_();
+}
+
+function stepEditBasePersons(delta) {
+  const d = recetteEditDraft; if (!d) return;
+  const oldP = d.basePersons;
+  const newP = Math.max(1, Math.min(99, oldP + delta));
+  if (newP === oldP) return;
+  if (recetteEditRecalcMode === 'keep') {
+    d.ings.forEach((ing) => {
+      const displayedTotal = (Number(ing.base) || 0) * oldP;
+      ing.base = Math.max(0.0001, Math.round((displayedTotal / newP) * 10000) / 10000);
+    });
+  }
+  d.basePersons = newP;
+  recetteEditDirty = true;
+  renderRecetteEditNow_();
+}
+
+function onEditRecetteMetaInput(field, val) {
+  if (!recetteEditDraft) return;
+  recetteEditDraft[field] = val;
+  recetteEditDirty = true;
+}
+
+function deleteDraftIng(ingId) {
+  const d = recetteEditDraft; if (!d) return;
+  const idx = d.ings.findIndex((i) => i.id === ingId);
+  if (idx < 0) return;
+  const removed = d.ings[idx];
+  d.ings.splice(idx, 1);
+  if (removed && !String(removed.id).startsWith('tmp-')) d.deletedIngIds.push(removed.id);
+  recetteEditDirty = true;
+  renderRecetteEditNow_();
+}
+
+function onEditFabClick() {
+  if (!recetteEditing) return;
+  if (recetteEditTab === 'ings') {
+    openIngEdit(null);
+  } else {
+    editPrepFabOpen = !editPrepFabOpen;
+    renderRecetteEditNow_();
+  }
+}
+
+function addPrepItem_(type, insertAt) {
+  const d = recetteEditDraft; if (!d) return;
+  const id = 'ps-' + (_prepDraftSeq++);
+  const item = type === 'section'
+    ? { id, type: 'section', text: 'Nouvelle section' }
+    : { id, type: 'step', html: '' };
+  if (typeof insertAt === 'number' && insertAt >= 0 && insertAt <= d.prep.length) {
+    d.prep.splice(insertAt, 0, item);
+  } else {
+    d.prep.push(item);
+  }
+  recetteEditDirty = true;
+  editPrepFabOpen = false;
+  prepColorMenuOpen = false;
+  renderRecetteEditNow_();
+  requestAnimationFrame(() => {
+    const el = document.querySelector(`[data-prep-id="${id}"]`);
+    if (el) { el.focus(); if (type === 'section' && el.select) el.select(); }
+  });
+}
+
+function addDraftPrepStep() { addPrepItem_('step'); }
+function addDraftPrepSection() { addPrepItem_('section'); }
+function addDraftPrepStepInSection(secId) {
+  const d = recetteEditDraft; if (!d) return;
+  const idx = d.prep.findIndex((x) => x.id === secId);
+  if (idx < 0) { addPrepItem_('step'); return; }
+  let end = idx + 1;
+  while (end < d.prep.length && d.prep[end].type !== 'section') end++;
+  addPrepItem_('step', end);
+}
+
+function deleteDraftPrepItem(id) {
+  const d = recetteEditDraft; if (!d) return;
+  d.prep = d.prep.filter((x) => x.id !== id);
+  recetteEditDirty = true;
+  renderRecetteEditNow_();
+}
+
+function toggleDraftPrepType(id) {
+  const d = recetteEditDraft; if (!d) return;
+  const idx = d.prep.findIndex((x) => x.id === id); if (idx < 0) return;
+  const it = d.prep[idx];
+  if (it.type === 'section') {
+    d.prep[idx] = { id: it.id, type: 'step', html: esc(it.text || '') };
+  } else {
+    d.prep[idx] = { id: it.id, type: 'section', text: stripTags_(it.html || '') };
+  }
+  recetteEditDirty = true;
+  renderRecetteEditNow_();
+}
+
+function onPrepSecInput(id, val) {
+  const d = recetteEditDraft; if (!d) return;
+  const it = d.prep.find((x) => x.id === id);
+  if (it) { it.text = val; recetteEditDirty = true; }
+}
+
+function onPrepStepInput(id, el) {
+  const d = recetteEditDraft; if (!d) return;
+  const it = d.prep.find((x) => x.id === id);
+  if (it && el) { it.html = el.innerHTML; recetteEditDirty = true; }
+}
+
+function savePrepSelection_() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return;
+  const r = sel.getRangeAt(0);
+  const el = r.commonAncestorContainer.nodeType === 1
+    ? r.commonAncestorContainer.closest('.prep-ed-body')
+    : r.commonAncestorContainer.parentElement && r.commonAncestorContainer.parentElement.closest('.prep-ed-body');
+  if (el && el.dataset.prepId) {
+    _lastPrepFocusId = el.dataset.prepId;
+    _prepSavedRange = r.cloneRange();
+  }
+}
+
+function restorePrepSelection_() {
+  if (!_lastPrepFocusId) return null;
+  const el = document.querySelector(`.prep-ed-body[data-prep-id="${_lastPrepFocusId}"]`);
+  if (!el) return null;
+  el.focus();
+  if (_prepSavedRange && document.contains(_prepSavedRange.startContainer)) {
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(_prepSavedRange);
+  }
+  return el;
+}
+
+function prepFmtCmd(cmd) {
+  prepColorMenuOpen = false;
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = 'none';
+  const el = restorePrepSelection_();
+  if (!el) { msg('Clique d’abord dans une étape'); return; }
+  document.execCommand(cmd, false, null);
+  onPrepStepInput(_lastPrepFocusId, el);
+  savePrepSelection_();
+}
+
+function togglePrepColorMenu() {
+  savePrepSelection_();
+  prepColorMenuOpen = !prepColorMenuOpen;
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = prepColorMenuOpen ? 'flex' : 'none';
+}
+
+function applyPrepColor(colorCls) {
+  prepColorMenuOpen = false;
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = 'none';
+  const el = restorePrepSelection_();
+  if (!el) { msg('Sélectionne du texte dans une étape'); return; }
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) { msg('Sélectionne le texte à colorer'); return; }
+  const range = sel.getRangeAt(0);
+  if (colorCls && ETAPES_COLOR_IDS_.has(colorCls)) {
+    const sp = document.createElement('span');
+    sp.className = colorCls;
+    sp.appendChild(range.extractContents());
+    range.insertNode(sp);
+  } else {
+    const frag = range.extractContents();
+    frag.querySelectorAll('span').forEach((s) => {
+      if ([...s.classList].some((c) => ETAPES_COLOR_IDS_.has(c))) {
+        while (s.firstChild) s.parentNode.insertBefore(s.firstChild, s);
+        s.remove();
+      }
+    });
+    range.insertNode(frag);
+  }
+  onPrepStepInput(_lastPrepFocusId, el);
+  savePrepSelection_();
+}
+
+function blurPrepEditor_() {
+  prepColorMenuOpen = false;
+  const pop = $('prepColorPop');
+  if (pop) pop.style.display = 'none';
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
+}
+
+function openPrepImport() {
+  const ov = $('prepImportOverlay');
+  if (!ov) return;
+  const ta = $('prepImportText');
+  if (ta) ta.value = '';
+  ov.style.display = 'flex';
+  if (ta) requestAnimationFrame(() => ta.focus());
+}
+function closePrepImport() {
+  const ov = $('prepImportOverlay');
+  if (ov) ov.style.display = 'none';
+}
+function doPrepImport(replace) {
+  const d = recetteEditDraft; if (!d) return;
+  const ta = $('prepImportText');
+  const raw = ta ? ta.value : '';
+  const items = raw.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    if (/^#+\s+/.test(line)) return { id: 'ps-' + (_prepDraftSeq++), type: 'section', text: line.replace(/^#+\s+/, '') };
+    if (line.endsWith(':') && line.length <= 60) return { id: 'ps-' + (_prepDraftSeq++), type: 'section', text: line.slice(0, -1).trim() };
+    return { id: 'ps-' + (_prepDraftSeq++), type: 'step', html: esc(line.replace(/^[-•]\s+/, '')) };
+  });
+  closePrepImport();
+  if (!items.length) return;
+  if (replace) d.prep = items;
+  else d.prep.push(...items);
+  recetteEditDirty = true;
+  msg(`${items.length} bloc(s) importé(s)`);
+  renderRecetteEditNow_();
+}
+
+function bindEditPrepDrag_() {
+  const listEl = $('prepEdList');
+  if (!listEl) return;
+  listEl.querySelectorAll('.prep-ed-handle').forEach((handle) => {
+    handle.addEventListener('pointerdown', (ev) => {
+      const d = recetteEditDraft; if (!d) return;
+      ev.preventDefault();
+      const srcIdx = Number(handle.dataset.dragIdx);
+      const arr = d.prep;
+      const srcItem = arr[srcIdx]; if (!srcItem) return;
+      const isSection = srcItem.type === 'section';
+      let end = srcIdx + 1;
+      if (isSection) { while (end < arr.length && arr[end].type !== 'section') end++; }
+      const stepCount = isSection ? (end - srcIdx - 1) : 0;
+      const nodes = [...listEl.querySelectorAll('.prep-ed-item')];
+      for (let i = srcIdx; i < end; i++) { if (nodes[i]) nodes[i].classList.add('dragging-src'); }
+      const ghost = document.createElement('div');
+      ghost.className = 'prep-drag-ghost';
+      ghost.innerHTML = isSection
+        ? `📁 ${esc(srcItem.text || 'Section')} <span style="color:#5a6b5a;font-weight:600">(${stepCount} étape${stepCount > 1 ? 's' : ''})</span>`
+        : `${esc(stripTags_(srcItem.html || '') || 'Étape').slice(0, 60)}`;
+      ghost.style.left = Math.max(8, ev.clientX - 30) + 'px';
+      ghost.style.top = (ev.clientY - 22) + 'px';
+      document.body.appendChild(ghost);
+      let dropTarget = null;
+      const clearMarkers = () => nodes.forEach((n) => n.classList.remove('prep-drop-before', 'prep-drop-after'));
+      const onMove = (me) => {
+        ghost.style.left = Math.max(8, me.clientX - 30) + 'px';
+        ghost.style.top = (me.clientY - 22) + 'px';
+        if (me.clientY < 70) window.scrollBy(0, -10);
+        else if (me.clientY > window.innerHeight - 70) window.scrollBy(0, 10);
+        clearMarkers();
+        dropTarget = null;
+        for (let i = 0; i < nodes.length; i++) {
+          if (i >= srcIdx && i < end) continue;
+          const rect = nodes[i].getBoundingClientRect();
+          if (me.clientY >= rect.top - 6 && me.clientY <= rect.bottom + 6) {
+            const before = me.clientY < rect.top + rect.height / 2;
+            nodes[i].classList.add(before ? 'prep-drop-before' : 'prep-drop-after');
+            dropTarget = { idx: i, before };
+            break;
+          }
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        ghost.remove();
+        clearMarkers();
+        nodes.forEach((n) => n.classList.remove('dragging-src'));
+        if (!dropTarget) return;
+        const moved = arr.splice(srcIdx, end - srcIdx);
+        let insertAt = dropTarget.before ? dropTarget.idx : dropTarget.idx + 1;
+        if (dropTarget.idx >= end) insertAt -= moved.length;
+        insertAt = Math.max(0, Math.min(arr.length, insertAt));
+        arr.splice(insertAt, 0, ...moved);
+        recetteEditDirty = true;
+        renderRecetteEditNow_();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  });
+}
+
+async function saveRecetteEdit() {
+  const d = recetteEditDraft; if (!d) return;
+  const titre = String(d.titre || '').trim().slice(0, 200);
+  if (!titre) { msg('Nom de la recette manquant'); return; }
+  const categorie = RECETTE_CATS.includes(d.categorie) ? d.categorie : 'Plat';
+  const occasion = String(d.occasion || '').trim().slice(0, 200);
+  const portions = String(Math.max(1, Math.min(99, Math.round(Number(d.basePersons) || 4))));
+  const etapes = structuredToEtapes_(d.prep);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'recettes', d.id), {
+    recette: titre,
+    categorie,
+    occasion,
+    portions,
+    etapes,
+    updatedAt: serverTimestamp(),
+  });
+  d.deletedIngIds.forEach((iid) => {
+    batch.delete(doc(db, 'recetteIngredients', iid));
+  });
+  d.ings.forEach((ing) => {
+    const base = Math.max(0.0001, Math.min(100000, Math.round((Number(ing.base) || 0.0001) * 10000) / 10000));
+    if (String(ing.id).startsWith('tmp-')) {
+      const ref = doc(collection(db, 'recetteIngredients'));
+      batch.set(ref, {
+        householdId: HOUSEHOLD_ID,
+        recetteId: d.id,
+        name: String(ing.name || '').trim().slice(0, 200),
+        base,
+        unit: String(ing.unit || '').slice(0, 20),
+        rayon: validRayon(ing.rayon),
+        mode: 'suivi',
+        adj: 0,
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(doc(db, 'recetteIngredients', ing.id), {
+        name: String(ing.name || '').trim().slice(0, 200),
+        base,
+        unit: String(ing.unit || '').slice(0, 20),
+        rayon: validRayon(ing.rayon),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+  try {
+    await batch.commit();
+    recetteEditing = false;
+    recetteEditDraft = null;
+    recetteEditDirty = false;
+    prepColorMenuOpen = false;
+    editPrepFabOpen = false;
+    syncEtapesEditingChrome_();
+    msg('Recette enregistrée');
+    renderRecetteDetail();
+    syncModalHistory();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `recettes/${d.id}`);
+    errorToast('Erreur : recette non enregistrée.');
+  }
+}
+
+function renderRecetteEditNow_() {
+  const box = $('viewRecetteDetail');
+  if (!box || !recetteEditing || !recetteEditDraft) return;
+  box.dataset.editMounted = '1';
+  renderRecetteEdit_(box);
+}
+
+function renderRecetteEdit_(box) {
+  const d = recetteEditDraft;
+  if (!d) return;
+  const headHtml =
+    `<div class="edit-rec-head">` +
+      `<button type="button" class="back" title="Retour" aria-label="Retour" onclick="attemptCloseRecetteEdit()">‹</button>` +
+      `<div class="edit-rec-head-title">Éditer la recette</div>` +
+      `<button type="button" class="edit-rec-save" onclick="saveRecetteEdit()">Enregistrer</button>` +
+    `</div>`;
+  const metaHtml =
+    `<div class="edit-rec-meta">` +
+      `<div class="edit-rec-meta-row">` +
+        `<select aria-label="Catégorie" onchange="onEditRecetteMetaInput('categorie',this.value)">${RECETTE_CATS.map((c) => `<option value="${esc(c)}"${c === d.categorie ? ' selected' : ''}>${iconRecette({ categorie: c })} ${esc(c)}</option>`).join('')}</select>` +
+        `<input type="text" value="${esc(d.titre)}" placeholder="Nom de la recette" aria-label="Nom de la recette" oninput="onEditRecetteMetaInput('titre',this.value)">` +
+      `</div>` +
+      `<input type="text" value="${esc(d.occasion)}" placeholder="Occasion (optionnel)" aria-label="Occasion" oninput="onEditRecetteMetaInput('occasion',this.value)">` +
+    `</div>`;
+  const stepCount = d.prep.filter((x) => x.type === 'step').length;
+  const tabsHtml =
+    `<div class="edit-rec-tabs">` +
+      `<button type="button" class="${recetteEditTab === 'ings' ? 'on' : ''}" onclick="setRecetteEditTab('ings')">🥕 Ingrédients (${d.ings.length})</button>` +
+      `<button type="button" class="${recetteEditTab === 'prep' ? 'on' : ''}" onclick="setRecetteEditTab('prep')">📝 Préparation (${stepCount})</button>` +
+    `</div>`;
+
+  let bodyHtml = '';
+  if (recetteEditTab === 'ings') {
+    bodyHtml =
+      `<div class="edit-rec-ings-pad">` +
+        `<div class="edit-base-card">` +
+          `<div class="edit-base-row">` +
+            `<span class="edit-base-label">Recette classique pour :</span>` +
+            `<span class="edit-base-stepper"><span>👥</span><button type="button" aria-label="Moins de personnes" onclick="stepEditBasePersons(-1)">−</button><span class="n">${d.basePersons}</span><button type="button" aria-label="Plus de personnes" onclick="stepEditBasePersons(1)">+</button></span>` +
+          `</div>` +
+          `<div class="edit-base-note">Les quantités ci-dessous sont saisies pour <strong>${d.basePersons} personne${d.basePersons > 1 ? 's' : ''}</strong>.</div>` +
+          `<div class="edit-recalc-row"><span>Si je change ${d.basePersons} :</span>` +
+            `<button type="button" class="chip${recetteEditRecalcMode === 'recalc' ? ' on' : ''}" onclick="setEditRecalcMode('recalc')">Recalculer</button>` +
+            `<button type="button" class="chip${recetteEditRecalcMode === 'keep' ? ' on' : ''}" onclick="setEditRecalcMode('keep')">Garder saisies</button>` +
+          `</div>` +
+        `</div>` +
+        `<div class="edit-ing-list">` +
+          (d.ings.length
+            ? d.ings.map((ing) => {
+                const tot = (Number(ing.base) || 0) * d.basePersons;
+                const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
+                return `<div class="edit-ing-row" onclick="openIngEdit('${jsStr(ing.id)}')">` +
+                  `<div class="edit-ing-main"><div class="edit-ing-name">${esc(ing.name)}</div><div class="edit-ing-sub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
+                  `<div class="edit-ing-tot"><div class="edit-ing-qty">${fmtQty(tot)}${unitStr}</div><div class="edit-ing-for">pour ${d.basePersons}</div></div>` +
+                  `<button type="button" class="prep-ed-mini del" title="Supprimer" aria-label="Supprimer" onclick="event.stopPropagation();deleteDraftIng('${jsStr(ing.id)}')">🗑</button>` +
+                `</div>`;
+              }).join('')
+            : `<div class="count" style="text-align:center;padding:18px 8px">Aucun ingrédient — touche le bouton ＋ en bas.</div>`) +
+        `</div>` +
+        `<div class="edit-rec-danger-wrap"><button type="button" class="edit-rec-danger-btn" onclick="askDeleteRecette('${jsStr(d.id)}',true)">🗑 Supprimer cette recette</button></div>` +
+      `</div>`;
+  } else {
+    const colorPopHtml = `<div class="prep-color-pop" id="prepColorPop" style="display:${prepColorMenuOpen ? 'flex' : 'none'}">${ETAPES_COLORS_.map((c) => `<button type="button" class="prep-color-dot" title="${esc(c.label)}" aria-label="${esc(c.label)}" style="background:${c.hex}" onpointerdown="event.preventDefault()" onclick="applyPrepColor('${c.id}')"></button>`).join('')}</div>`;
+    let n = 0;
+    const rowsHtml = d.prep.length
+      ? d.prep.map((it, idx) => {
+          if (it.type === 'section') {
+            let cnt = 0;
+            for (let k = idx + 1; k < d.prep.length && d.prep[k].type !== 'section'; k++) cnt++;
+            return `<div class="prep-ed-item is-section" data-prep-idx="${idx}">` +
+              `<div class="prep-ed-handle" data-drag-idx="${idx}" title="Glisser la section et ses étapes">⋮⋮</div>` +
+              `<div class="prep-ed-content">` +
+                `<input type="text" class="prep-ed-sec-input" data-prep-id="${esc(it.id)}" value="${esc(it.text || '')}" placeholder="Nom de la section…" oninput="onPrepSecInput('${jsStr(it.id)}',this.value)">` +
+                `<span class="prep-ed-cnt">${cnt}</span>` +
+                `<div class="prep-ed-btns">` +
+                  `<button type="button" class="prep-ed-mini" title="Ajouter une étape dans cette section" onclick="addDraftPrepStepInSection('${jsStr(it.id)}')">＋</button>` +
+                  `<button type="button" class="prep-ed-mini" title="Convertir en étape" onclick="toggleDraftPrepType('${jsStr(it.id)}')">↕</button>` +
+                  `<button type="button" class="prep-ed-mini del" title="Supprimer la section" onclick="deleteDraftPrepItem('${jsStr(it.id)}')">🗑</button>` +
+                `</div>` +
+              `</div>` +
+            `</div>`;
+          }
+          n++;
+          return `<div class="prep-ed-item" data-prep-idx="${idx}">` +
+            `<div class="prep-ed-handle" data-drag-idx="${idx}" title="Glisser l’étape">⋮⋮</div>` +
+            `<div class="prep-ed-content">` +
+              `<span class="prep-step-num" style="margin-top:0">${n}</span>` +
+              `<div class="prep-ed-body" contenteditable="true" data-prep-id="${esc(it.id)}" data-placeholder="Décrire l’étape…" onfocus="savePrepSelection_()" onmouseup="savePrepSelection_()" onkeyup="savePrepSelection_()" oninput="onPrepStepInput('${jsStr(it.id)}',this)">${sanitizeEtapesHtml(it.html || '')}</div>` +
+              `<div class="prep-ed-btns">` +
+                `<button type="button" class="prep-ed-mini" title="Convertir en section" onclick="toggleDraftPrepType('${jsStr(it.id)}')">§</button>` +
+                `<button type="button" class="prep-ed-mini del" title="Supprimer l’étape" onclick="deleteDraftPrepItem('${jsStr(it.id)}')">🗑</button>` +
+              `</div>` +
+            `</div>` +
+          `</div>`;
+        }).join('')
+      : `<div class="count" style="text-align:center;padding:18px 8px">Aucune étape — utilise le bouton ＋ en bas ou « Importer ».</div>`;
+    bodyHtml =
+      `<div class="prep-top-bar">` +
+        `<div class="prep-ed-hint">Glisse le liseré gauche <strong>⋮⋮</strong> pour déplacer.</div>` +
+        `<button type="button" class="prep-fmt-btn import-btn" onclick="openPrepImport()">📥 Importer</button>` +
+      `</div>` +
+      `<div class="prep-ed-list" id="prepEdList">${rowsHtml}</div>` +
+      `<div class="prep-fmt-dock" id="prepFmtDock"><div class="prep-fmt-dock-inner">` +
+        `<button type="button" class="prep-fmt-btn" title="Gras" onpointerdown="event.preventDefault()" onclick="prepFmtCmd('bold')"><strong>G</strong></button>` +
+        `<button type="button" class="prep-fmt-btn" title="Italique" onpointerdown="event.preventDefault()" onclick="prepFmtCmd('italic')"><em>I</em></button>` +
+        `<button type="button" class="prep-fmt-btn" title="Souligné" onpointerdown="event.preventDefault()" onclick="prepFmtCmd('underline')"><u>S</u></button>` +
+        `<span class="prep-color-wrap"><button type="button" class="prep-fmt-btn" title="Couleur du texte" onpointerdown="event.preventDefault()" onclick="togglePrepColorMenu()">A ▾</button>${colorPopHtml}</span>` +
+        `<button type="button" class="prep-fmt-btn kb-done" title="Terminer la saisie" onclick="blurPrepEditor_()">✓</button>` +
+      `</div></div>`;
+  }
+
+  const fabHtml =
+    `<div class="edit-fab-wrap${recetteEditTab === 'prep' ? ' above-dock' : ''}">` +
+      (recetteEditTab === 'prep' && editPrepFabOpen
+        ? `<div class="edit-fab-menu"><button type="button" onclick="addDraftPrepStep()">＋ Étape</button><button type="button" class="sec" onclick="addDraftPrepSection()">＋ Section</button></div>`
+        : '') +
+      `<button type="button" class="edit-fab" aria-label="Ajouter" onclick="onEditFabClick()">${(recetteEditTab === 'prep' && editPrepFabOpen) ? '×' : '＋'}</button>` +
+    `</div>`;
+
+  box.innerHTML = headHtml + metaHtml + tabsHtml + bodyHtml + fabHtml;
+  box.style.display = '';
+  if (recetteEditTab === 'prep') bindEditPrepDrag_();
+}
+
 function renderRecetteDetail() {
   const box = $('viewRecetteDetail');
   if (!box) return;
-  if (!openRecetteId) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  if (!openRecetteId) { delete box.dataset.editMounted; box.style.display = 'none'; box.innerHTML = ''; return; }
+  if (recetteEditing && recetteEditDraft && recetteEditDraft.id === openRecetteId) {
+    // Préserve le DOM, le focus et le clavier lors des instantanés Firestore en arrière-plan.
+    if (box.dataset.editMounted !== '1') {
+      box.dataset.editMounted = '1';
+      renderRecetteEdit_(box);
+    }
+    if (cookState) renderCook();
+    return;
+  }
+  delete box.dataset.editMounted;
   const r = DATA.recettes.find((x) => x.id === openRecetteId);
   if (!r) { releaseWakeLock(true); openRecetteId = null; box.style.display = 'none'; box.innerHTML = ''; return; }
-  if (ficheEtapesForId !== r.id) {
-    ficheEtapesForId = r.id;
-    ficheEtapesEditing = false; ficheEtapesDraft = null;
-    recetteCatMenuOpen = false; ficheFieldEdit = '';
-  }
-  // Un instantané Firestore peut forcer un re-rendu pendant l'édition des
-  // étapes : on préserve le brouillon et le mode (visuel / texte) pour
-  // restaurer l'éditeur tel quel après la reconstruction du DOM.
-  let ficheEtapesWasVisual = false;
-  if (ficheEtapesEditing) {
-    ficheEtapesWasVisual = !!(etapesEditors_['ficheEtapes'] && etapesEditors_['ficheEtapes'].active);
-    const ta0 = $('ficheEtapes');
-    if (ta0) { syncEtapesEditor('ficheEtapes'); ficheEtapesDraft = ta0.value; }
-  }
-  const pers = personsOf(r);
-  const ings = ingsOf(r.id);
-
-  const metaBadges = [];
-  // Retours de test (2e série) : l'en-tête ne répète ni la catégorie (déjà
-  // portée par l'icône du voletHead) ni les occurrences planifiées (elles
-  // sont détaillées dans la section des placements, plus bas).
-  // 4e série : le champ « date » historique de la recette disparaît de la
-  // fiche — le bouton « Ajouter une date » (dans la sous-barre, plus bas)
-  // crée directement une occurrence dans le semainier. L'occasion, elle,
-  // continue de s'éditer en place sur son badge.
-  if (ficheFieldEdit === 'occasion') {
-    metaBadges.push(`<input type="text" class="rmeta-input" id="ficheOccasionInput" value="${esc(r.occasion || '')}" placeholder="Occasion…" aria-label="Occasion" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onblur="saveRecetteOccasion('${jsStr(r.id)}')">`);
-  } else if (r.occasion && r.occasion.trim()) {
-    metaBadges.push(`<button type="button" class="rmeta-badge btnlike" title="Modifier l’occasion" onclick="ficheEditField('occasion')">✨ ${esc(r.occasion.trim())}</button>`);
-  }
-  const planMealByIdD = {};
-  DATA.planningMeals.forEach((m) => { planMealByIdD[m.id] = m; });
-  // 3e série : seules les occurrences d'aujourd'hui et futures sont
-  // affichées (les passées n'ont plus d'intérêt dans la fiche).
-  const todayPlan = todayIso_();
-  const mesPlacements = DATA.planningPlacements
-    .filter((p) => p.recetteId === r.id && p.date >= todayPlan)
-    .sort((a, b) => a.date.localeCompare(b.date));
-  // Section des placements (retours de test, 2e série) : plus de titre
-  // « Dans le semainier » — une ligne par placement de la recette, avec un
-  // bouton Cuisiner propre à chacun (au nombre de personnes du placement).
-  // 5e série : TOUTES les lignes d'occurrence portent les mêmes actions
-  // (personnes, déplacer, retirer) en boutons icônes compacts — pas
-  // seulement celle du placement d'origine quand la fiche est ouverte
-  // depuis le calendrier. La ligne d'origine garde sa surbrillance.
-  const planPlacement = (planCtx && planCtx.recetteId === r.id && planCtx.placementId)
-    ? DATA.planningPlacements.find((x) => x.id === planCtx.placementId) || null
-    : null;
-  let planCardHtml = '';
-  if (mesPlacements.length) {
-    const rows = mesPlacements.slice(0, 6).map((p) => {
-      const mt = planMealByIdD[p.repasId];
-      const isCtx = planPlacement && p.id === planPlacement.id;
-      const btns = `<button type="button" class="mini-iconbtn" title="Cuisiner pour ${p.personnes} personnes" aria-label="Cuisiner pour ${p.personnes} personnes" onclick="openCook('${jsStr(r.id)}',${p.personnes})">🍳</button>` +
-        `<span class="persStepper mini"><button type="button" aria-label="Moins de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',-1)">−</button><span>${p.personnes}</span><button type="button" aria-label="Plus de personnes" onclick="stepPlacementPers('${jsStr(p.id)}',1)">+</button></span>` +
-        `<button type="button" class="mini-iconbtn" title="Déplacer" aria-label="Déplacer" onclick="openPlanMove('${jsStr(p.id)}')">⇄</button>` +
-        `<button type="button" class="mini-iconbtn planctx-del" data-del="p${esc(p.id)}" title="Retirer du semainier" aria-label="Retirer du semainier" onclick="askDeletePlacement('${jsStr(p.id)}')">🗑</button>`;
-      return `<div class="planctx-row${isCtx ? ' ctx' : ''}"><span class="planctx-when">🗓️ ${esc(fmtRecetteDate(p.date))}${mt ? ' · ' + esc(mt.type) : ''} · 👥 ${p.personnes}</span><span class="planctx-btns">${btns}</span></div>`;
-    }).join('');
-    planCardHtml = `<div class="planctx-card">${rows}` +
-      (mesPlacements.length > 6 ? `<div class="planctx-more">… +${mesPlacements.length - 6} autre(s) placement(s)</div>` : '') +
-      `</div>`;
-  }
-
-  // 4e série : le bouton « Écran allumé » disparaît de la fiche — seul le
-  // mode Cuisiner (bouton « 🍳 Cuisiner ») active l'écran allumé. La
-  // sous-barre porte le bouton « Ajouter une date », qui ouvre le choix
-  // date + repas et crée l'occurrence dans le semainier (le champ date
-  // historique de la recette n'est plus édité ici).
-  const addDateBtnHtml = `<button type="button" class="rmeta-badge btnlike" title="Placer cette recette dans le semainier" onclick="openPlanAddFromFiche()">📅 Ajouter une date</button>`;
-  const subbarHtml = `<div class="recette-subbar"><div class="rmeta-list">${addDateBtnHtml}${metaBadges.join('')}</div></div>`;
-
-  const ingsHtml = ings.length
-    ? ings.map((ing) => {
-      const q = ingQty(r, ing);
-      const chip = ing.mode === 'ajusté'
-        ? `<span class="ingchip adj">ajusté</span><button type="button" class="iconbtn" title="Remettre au nombre de personnes" aria-label="Remettre au nombre de personnes" onclick="resyncIng('${jsStr(ing.id)}')">↺</button>`
-        : `<span class="ingchip follow">×${pers}</span>`;
-      const unitStr = ing.unit ? ' ' + esc(ing.unit) : '';
-      return `<div class="ingline">` +
-        `<div class="ing-row-top">` +
-          `<div class="iname clickable" title="Modifier" onclick="openIngEdit('${jsStr(ing.id)}')"><div class="inametxt">${esc(ing.name)}</div><div class="isub">${fmtQty(ing.base)}${unitStr} / pers. · ${esc(ing.rayon)}</div></div>` +
-          `<div class="ing-row-badges">${chip}</div>` +
-        `</div>` +
-        `<div class="ing-row-bottom">` +
-          `<span class="istep"><button type="button" class="zero" title="Mettre à zéro" aria-label="Mettre à zéro" onclick="zeroIng('${jsStr(ing.id)}')">0</button><button type="button" aria-label="Diminuer" onclick="stepIng('${jsStr(ing.id)}',-1)">−</button><span class="iqty">${fmtQty(q)}${unitStr}</span><button type="button" aria-label="Augmenter" onclick="stepIng('${jsStr(ing.id)}',1)">+</button></span>` +
-          `<button type="button" class="ing-delbtn" data-del="i${esc(ing.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteIngredient('${jsStr(ing.id)}')">🗑</button>` +
-        `</div>` +
-      `</div>`;
-    }).join('')
-    : '<div class="count" style="padding:6px 2px">Aucun ingrédient pour le moment.</div>';
-
-  const etapesText = (r.etapes || '').trim();
-  // 3e série : les étapes s'éditent directement dans la fiche (éditeur
-  // visuel intégré, même machinerie que la pop-up : initEtapesEditor sur
-  // le textarea de la fiche) — plus de détour par l'édition globale.
-  let prepHtml;
-  if (ficheEtapesEditing) {
-    const draft = ficheEtapesDraft != null ? ficheEtapesDraft : (r.etapes || '');
-    prepHtml =
-      `<div class="recette-prep-card">` +
-        `<div class="recette-prep-head"><h3>📝 Préparation</h3></div>` +
-        `<label class="wide fiche-etapes-label">Étapes<textarea id="ficheEtapes" rows="8" placeholder="Les étapes de la recette, dans l'ordre…">${esc(draft)}</textarea></label>` +
-        `<div class="fiche-etapes-actions"><button type="button" class="grey" onclick="cancelFicheEtapes()">Annuler</button><button type="button" onclick="saveFicheEtapes('${jsStr(r.id)}')">Enregistrer</button></div>` +
-      `</div>`;
-  } else {
-    prepHtml =
-      `<div class="recette-prep-card">` +
-        `<div class="recette-prep-head"><h3>📝 Préparation</h3>${etapesText ? `<button type="button" class="recette-prep-edit" title="Modifier la préparation" aria-label="Modifier la préparation" onclick="startFicheEtapesEdit()">✎</button>` : ''}</div>` +
-        (etapesText
-          ? `<div class="recette-prep-body">${renderEtapesHtml(etapesText)}</div>`
-          : `<button type="button" class="prep-add-btn" onclick="startFicheEtapesEdit()">＋ Ajouter les étapes</button>`) +
-      `</div>`;
-  }
-
-  // 3e série : fiche éditable en place — le titre est un champ, l'icône
-  // du type ouvre le menu des types, le crayon d'édition globale a
-  // disparu. Les occurrences (aujourd'hui + futur) passent AU-DESSUS de
-  // la ligne « personnes + Cuisiner ».
-  const catMenuHtml = recetteCatMenuOpen
-    ? `<div class="catmenu" role="menu" aria-label="Type de recette">${RECETTE_CATS.map((c) => `<button type="button" class="catmenu-item${c === r.categorie ? ' on' : ''}" onclick="setRecetteCategorie('${jsStr(r.id)}','${jsStr(c)}')"><span class="catmenu-ic">${iconRecette({ categorie: c })}</span>${esc(c)}</button>`).join('')}</div>`
+  if (_ficheStage) { _ficheRenderDeferred = true; return; }
+  const navHtml = (ficheSession && ficheSession.items.length >= 2)
+    ? `<div class="fiche-nav" id="ficheNav">` +
+        `<button type="button" class="fiche-nav-btn" id="fichePrevBtn" onclick="ficheSessionPrev()" aria-label="Recette précédente">‹</button>` +
+        `<span class="fiche-nav-pos" id="ficheNavPos">${ficheSession.idx + 1} / ${ficheSession.items.length}</span>` +
+        `<button type="button" class="fiche-nav-btn" id="ficheNextBtn" onclick="ficheSessionNext()" aria-label="Recette suivante">›</button>` +
+      `</div>`
     : '';
-  box.innerHTML =
-    `<div class="voletHead"><button class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button><button type="button" class="iconbtn cat-icon-btn" title="Type : ${esc(r.categorie || 'Plat')} — toucher pour changer" aria-label="Changer le type de recette" onclick="toggleRecetteCatMenu()">${iconRecette(r)}</button><input class="vtitle-input" id="recTitleInput" value="${esc(r.recette)}" aria-label="Nom de la recette" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onblur="saveRecetteTitle('${jsStr(r.id)}')">${basketBtnHtml_(r.aAcheter, `toggleRecette('${jsStr(r.id)}',${!r.aAcheter})`, r.aAcheter ? 'Retirer du récap' : 'À acheter (récap)')}<button class="iconbtn" data-del="r${esc(r.id)}" title="Supprimer" aria-label="Supprimer" onclick="askDeleteRecette('${jsStr(r.id)}')">🗑</button></div>` +
-    catMenuHtml +
-    subbarHtml +
-    planCardHtml +
-    `<div class="ingtoprow"><div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="setPersons('${jsStr(r.id)}',${pers - 1})">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="setPersons('${jsStr(r.id)}',${pers + 1})">+</button></div><button class="newbtn" title="Nouvel ingrédient" aria-label="Nouvel ingrédient" onclick="openIngEdit(null)">＋</button><button class="newbtn cookbtn" onclick="openCook('${jsStr(r.id)}')">🍳 Cuisiner</button></div>` +
-    ingsHtml +
-    prepHtml;
+  box.innerHTML = navHtml + `<div id="ficheSwipeBody">${fichePageHtml_(r, ficheSelectedPlacementId)}</div>`;
   box.style.display = '';
-  if (ficheEtapesEditing && $('ficheEtapes')) {
-    initEtapesEditor('ficheEtapes');
-    if (ficheEtapesWasVisual) toggleEtapesEditor('ficheEtapes');
-  }
+  bindFicheSwipe_();
   if (cookState) renderCook();
 }
-// ---------- Édition en place de la fiche recette (3e série) ----------
-function toggleRecetteCatMenu() {
-  recetteCatMenuOpen = !recetteCatMenuOpen;
-  render();
-}
+
+// ---------- Anciens helpers conservés en compatibilité ----------
+function toggleRecetteCatMenu() { recetteCatMenuOpen = !recetteCatMenuOpen; render(); }
 async function setRecetteCategorie(id, cat) {
   recetteCatMenuOpen = false;
   if (!RECETTE_CATS.includes(cat)) { render(); return; }
   const r = DATA.recettes.find((x) => x.id === id);
   if (!r || r.categorie === cat) { render(); return; }
-  try {
-    await updateDoc(doc(db, 'recettes', id), { categorie: cat, updatedAt: serverTimestamp() });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
-    errorToast('Erreur : type non enregistré.');
-    render();
-  }
+  try { await updateDoc(doc(db, 'recettes', id), { categorie: cat, updatedAt: serverTimestamp() }); }
+  catch (err) { handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`); errorToast('Erreur : type non enregistré.'); render(); }
 }
 async function saveRecetteTitle(id) {
   const inp = $('recTitleInput'); if (!inp) return;
@@ -3031,71 +4094,22 @@ async function saveRecetteTitle(id) {
   const v = inp.value.trim().slice(0, 200);
   if (!v) { inp.value = r.recette; return; }
   if (v === r.recette) return;
-  try {
-    await updateDoc(doc(db, 'recettes', id), { recette: v, updatedAt: serverTimestamp() });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
-    errorToast('Erreur : titre non enregistré.');
-    render();
-  }
+  try { await updateDoc(doc(db, 'recettes', id), { recette: v, updatedAt: serverTimestamp() }); }
+  catch (err) { handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`); errorToast('Erreur : titre non enregistré.'); render(); }
 }
-function ficheEditField(f) {
-  // Depuis la 4e série, seul le badge « occasion » s'édite en place : le
-  // champ date a été remplacé par l'ajout d'occurrence au semainier.
-  ficheFieldEdit = f;
-  render();
-  const inp = $('ficheOccasionInput');
-  if (inp) {
-    inp.focus();
-    if (inp.select) inp.select();
-  }
-}
+function ficheEditField(f) { ficheFieldEdit = f; render(); }
 async function saveRecetteOccasion(id) {
   const inp = $('ficheOccasionInput'); if (!inp) return;
   ficheFieldEdit = '';
   const r = DATA.recettes.find((x) => x.id === id); if (!r) return;
   const v = inp.value.trim().slice(0, 120);
   if ((r.occasion || '') === v) { render(); return; }
-  try {
-    await updateDoc(doc(db, 'recettes', id), { occasion: v, updatedAt: serverTimestamp() });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
-    errorToast('Erreur : occasion non enregistrée.');
-    render();
-  }
+  try { await updateDoc(doc(db, 'recettes', id), { occasion: v, updatedAt: serverTimestamp() }); }
+  catch (err) { handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`); errorToast('Erreur : occasion non enregistrée.'); render(); }
 }
-function startFicheEtapesEdit() {
-  const r = DATA.recettes.find((x) => x.id === openRecetteId); if (!r) return;
-  ficheEtapesForId = r.id;
-  ficheEtapesEditing = true;
-  ficheEtapesDraft = r.etapes || '';
-  render();
-  syncEtapesEditingChrome_();
-  const ta = $('ficheEtapes');
-  if (ta) ta.focus();
-}
-function cancelFicheEtapes() {
-  ficheEtapesEditing = false;
-  ficheEtapesDraft = null;
-  render();
-  syncEtapesEditingChrome_();
-}
-async function saveFicheEtapes(id) {
-  syncEtapesEditor('ficheEtapes');
-  const ta = $('ficheEtapes');
-  const val = ta ? ta.value.slice(0, 10000) : '';
-  ficheEtapesEditing = false;
-  ficheEtapesDraft = null;
-  syncEtapesEditingChrome_();
-  try {
-    await updateDoc(doc(db, 'recettes', id), { etapes: val, updatedAt: serverTimestamp() });
-    msg('Préparation enregistrée');
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recettes/${id}`);
-    errorToast('Erreur : préparation non enregistrée.');
-    render();
-  }
-}
+function startFicheEtapesEdit() { openRecetteEdit(); setRecetteEditTab('prep'); }
+function cancelFicheEtapes() { attemptCloseRecetteEdit(); }
+async function saveFicheEtapes() { await saveRecetteEdit(); }
 
 async function setPersons(id, n) {
   n = Math.max(1, Math.min(99, Math.round(Number(n) || 1)));
@@ -3109,63 +4123,107 @@ async function setPersons(id, n) {
 async function stepIng(id, dir) {
   const ing = DATA.recetteIngs.find((x) => x.id === id); if (!ing) return;
   const rec = DATA.recettes.find((x) => x.id === ing.recetteId); if (!rec) return;
-  const q = Math.max(0, Math.round((ingQty(rec, ing) + dir * (Number(ing.base) || 0)) * 1000) / 1000);
+  const q = Math.min(1000000, Math.max(0, Math.round((recetteBuyIngQty_(rec, ing) + dir * (Number(ing.base) || 0)) * 1000) / 1000));
+  const aj = { ...((rec.ingredientsAjustes && typeof rec.ingredientsAjustes === 'object') ? rec.ingredientsAjustes : {}) };
+  if (Math.abs(q - recetteIngNaturalQty_(rec, ing)) < 1e-9) delete aj[ing.id];
+  else aj[ing.id] = q;
   try {
-    await updateDoc(doc(db, 'recetteIngredients', id), { mode: 'ajusté', adj: q, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, 'recettes', rec.id), { ingredientsAjustes: aj, updatedAt: serverTimestamp() });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recetteIngredients/${id}`);
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${rec.id}`);
     errorToast('Erreur : quantité non enregistrée.');
   }
 }
 async function zeroIng(id) {
+  const ing = DATA.recetteIngs.find((x) => x.id === id); if (!ing) return;
+  const rec = DATA.recettes.find((x) => x.id === ing.recetteId); if (!rec) return;
+  const excl = new Set(Array.isArray(rec.ingredientsExclus) ? rec.ingredientsExclus : []);
+  excl.add(id);
   try {
-    await updateDoc(doc(db, 'recetteIngredients', id), { mode: 'ajusté', adj: 0, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, 'recettes', rec.id), { ingredientsExclus: [...excl].slice(0, 200), updatedAt: serverTimestamp() });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recetteIngredients/${id}`);
-    errorToast('Erreur : quantité non enregistrée.');
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${rec.id}`);
+    errorToast('Erreur : exclusion impossible.');
   }
 }
 async function resyncIng(id) {
+  const ing = DATA.recetteIngs.find((x) => x.id === id); if (!ing) return;
+  const rec = DATA.recettes.find((x) => x.id === ing.recetteId); if (!rec) return;
+  const aj = { ...((rec.ingredientsAjustes && typeof rec.ingredientsAjustes === 'object') ? rec.ingredientsAjustes : {}) };
+  delete aj[id];
   try {
-    await updateDoc(doc(db, 'recetteIngredients', id), { mode: 'suivi', adj: 0, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, 'recettes', rec.id), { ingredientsAjustes: aj, updatedAt: serverTimestamp() });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `recetteIngredients/${id}`);
+    handleFirestoreError(err, OperationType.UPDATE, `recettes/${rec.id}`);
     errorToast('Erreur : resynchronisation impossible.');
   }
 }
 
 let editingIngId = null;
+function updateIngPerPersHint_() {
+  const hint = $('giPerPersHint');
+  if (!hint) return;
+  if (!recetteEditing || !recetteEditDraft) { hint.style.display = 'none'; return; }
+  const total = Number($('giBase').value) || 0;
+  const u = $('giUnit').value;
+  const p = recetteEditDraft.basePersons || 4;
+  hint.style.display = '';
+  hint.textContent = total > 0
+    ? `Équivalent stocké : ${fmtQty(Math.round((total / p) * 10000) / 10000)}${u ? ' ' + u : ''} / personne`
+    : `Indique la quantité totale pour ${p} personne${p > 1 ? 's' : ''}.`;
+}
 function openIngEdit(id) {
   editingIngId = id || null;
-  const ing = id ? DATA.recetteIngs.find((x) => x.id === id) : null;
+  const inDraft = recetteEditing && recetteEditDraft;
+  const ing = id
+    ? (inDraft ? recetteEditDraft.ings.find((x) => x.id === id) : DATA.recetteIngs.find((x) => x.id === id))
+    : null;
   if (id && !ing) return;
   $('ingEditTitle').textContent = ing ? 'Modifier l’ingrédient' : 'Nouvel ingrédient';
-  // 6e série : même référentiel que les articles (ING_UNITS = COURSE_UNITS) et
-  // libellé « — » pour l'unité vide — l'ancien libellé « pièce » pour ''
-  // doublonnait le vrai « pièce » dans le sélecteur. Une unité héritée hors
-  // liste est PRÉSERVÉE en tête de liste (même traitement que les articles,
-  // cf. editCourse) : elle s'affiche telle quelle, sans écrasement silencieux.
   const curIngU = ing ? (ing.unit || '') : '';
   const ingUnitOptions = ING_UNITS.includes(curIngU) ? ING_UNITS : [curIngU, ...ING_UNITS];
   $('giUnit').innerHTML = ingUnitOptions.map((u) => `<option value="${esc(u)}">${u ? esc(u) : '—'}</option>`).join('');
   $('giRayon').innerHTML = DATA.themes.map((t) => `<option>${esc(t)}</option>`).join('');
+  const lbl = $('giQtyLabel');
+  if (inDraft) {
+    const p = recetteEditDraft.basePersons || 4;
+    if (lbl) lbl.textContent = `Quantité pour ${p} pers.`;
+    $('giBase').value = ing ? Math.round((Number(ing.base) || 0) * p * 100) / 100 : '';
+  } else {
+    if (lbl) lbl.textContent = 'Quantité / personne';
+    $('giBase').value = ing ? ing.base : '';
+  }
   $('giNom').value = ing ? ing.name : '';
-  $('giBase').value = ing ? ing.base : '';
   if (ing) { $('giUnit').value = curIngU; $('giRayon').value = ing.rayon; }
+  updateIngPerPersHint_();
   $('ingEditOverlay').style.display = 'flex';
 }
 function closeIngEdit() { $('ingEditOverlay').style.display = 'none'; editingIngId = null; }
 async function saveIngEdit() {
   const name = $('giNom').value.trim();
-  const base = Number($('giBase').value) || 0;
+  const rawQty = Number($('giBase').value) || 0;
   if (!name) { msg('Nom de l’ingrédient manquant'); return; }
-  if (!(base > 0)) { msg('Quantité par personne manquante'); return; }
+  if (!(rawQty > 0)) { msg('Quantité manquante'); return; }
   const unit = $('giUnit').value;
   const rayon = validRayon($('giRayon').value);
+  if (recetteEditing && recetteEditDraft) {
+    const p = recetteEditDraft.basePersons || 4;
+    const base = Math.max(0.0001, Math.round((rawQty / p) * 10000) / 10000);
+    if (editingIngId) {
+      const target = recetteEditDraft.ings.find((x) => x.id === editingIngId);
+      if (target) Object.assign(target, { name: name.slice(0, 200), base, unit, rayon });
+    } else {
+      recetteEditDraft.ings.push({ id: 'tmp-' + (_prepDraftSeq++), recetteId: recetteEditDraft.id, name: name.slice(0, 200), base, unit, rayon, mode: 'suivi', adj: 0 });
+    }
+    recetteEditDirty = true;
+    closeIngEdit();
+    renderRecetteEditNow_();
+    return;
+  }
   try {
     if (editingIngId) {
       const id = editingIngId; closeIngEdit();
-      await updateDoc(doc(db, 'recetteIngredients', id), { name: name.slice(0, 200), base, unit, rayon, updatedAt: serverTimestamp() });
+      await updateDoc(doc(db, 'recetteIngredients', id), { name: name.slice(0, 200), base: rawQty, unit, rayon, updatedAt: serverTimestamp() });
     } else {
       const recetteId = openRecetteId; if (!recetteId) return;
       closeIngEdit();
@@ -3173,7 +4231,7 @@ async function saveIngEdit() {
         householdId: HOUSEHOLD_ID,
         recetteId,
         name: name.slice(0, 200),
-        base,
+        base: rawQty,
         unit,
         rayon,
         mode: 'suivi',
@@ -3441,7 +4499,7 @@ function planDayHtml_(iso, today) {
         html += `<div class="item plan-row" data-dragkey="placement:${esc(p.id)}" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
           basketBtnHtml_(p.aAcheter, `togglePlacementBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du récap' : 'À acheter (récap)') +
           `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
-          (p.aAcheter ? `<button type="button" class="plan-ings-btn" title="Choisir les ingrédients et leurs quantités pour le panier" aria-label="Choisir les ingrédients et leurs quantités pour le panier" onclick="openPlanIngs('${jsStr(p.id)}')">🧾${pBadge}</button>` : '') +
+          (p.aAcheter ? `<button type="button" class="plan-ings-btn" title="Ouvrir la fiche et choisir les ingrédients pour le panier" aria-label="Ouvrir la fiche et choisir les ingrédients pour le panier" onclick="openRecetteFromPlanning('${jsStr(p.id)}')">🧾${pBadge}</button>` : '') +
         `</div>`;
       });
       html += '</div>';
@@ -3477,6 +4535,7 @@ function renderPlanning() {
   // ouverte ; seul le rendu de la fiche a lieu.
   const ficheOpen = !!openRecetteId;
   const recBody = $('viewRecettesBody');
+  if (toggle) toggle.style.display = (currentView === 'recettes' && !ficheOpen) ? '' : 'none';
   if (recBody && ficheOpen) recBody.style.display = 'none';
   if (listBox) listBox.style.display = (isCal || ficheOpen) ? 'none' : '';
   if (count) count.style.display = (isCal || ficheOpen) ? 'none' : '';
@@ -3821,7 +4880,7 @@ async function choosePlanAddMeal(type) {
   try {
     const mealId = await ensurePlanMeal_(date, type);
     const ordre = DATA.planningPlacements.filter((p) => p.repasId === mealId).length;
-    await addDoc(collection(db, 'planningPlacements'), {
+    const newRef = await addDoc(collection(db, 'planningPlacements'), {
       householdId: HOUSEHOLD_ID,
       repasId: mealId,
       date,
@@ -3833,6 +4892,7 @@ async function choosePlanAddMeal(type) {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (openRecetteId === recetteId) ficheSelectedPlacementId = newRef.id;
     msg(`Placée au ${type} du ${fmtRecetteDate(date)}`);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'planningPlacements');
@@ -3843,9 +4903,11 @@ async function choosePlanAddMeal(type) {
 async function togglePlacementBuy(id, v) {
   try {
     await updateDoc(doc(db, 'planningPlacements', id), { aAcheter: v === true, updatedAt: serverTimestamp() });
+    return true;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `planningPlacements/${id}`);
     errorToast('Erreur de mise à jour du placement.');
+    return false;
   }
 }
 
@@ -3897,19 +4959,15 @@ async function togglePlanDayBuy(iso, v) {
 function planIngQty_(p, ing) {
   const aj = p.ingredientsAjustes;
   if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
-    // Défense en profondeur (audit de la 7e série) : la borne est portée
-    // par le calcul lui-même, pas seulement par l'assainissement à la
-    // lecture — nombre strict (pas de coercition), fini, [0, 1000000].
     const v = aj[ing.id];
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000) return v;
   }
-  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
+  return (Number(ing.base) || 0) * p.personnes;
 }
-// Quantité « naturelle » d'un ingrédient pour un placement (sans
-// ajustement propre au placement) : sert de référence au stepper —
-// revenir à cette valeur retire l'ajustement au lieu de le figer.
+// Quantité « naturelle » d'un ingrédient pour un placement (#136 : ne
+// dépend plus de ing.mode/ing.adj de la fiche recette).
 function planIngNaturalQty_(p, ing) {
-  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * p.personnes;
+  return (Number(ing.base) || 0) * p.personnes;
 }
 let planIngsId = null;
 // ---------- #133 : session « Ingrédients à acheter » ----------
@@ -4255,12 +5313,12 @@ async function togglePlanIng(placementId, ingId, included) {
   const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
   const excl = new Set(Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : []);
   if (included) excl.delete(ingId); else excl.add(ingId);
-  await savePlanIngsExclus_(p, [...excl]);
+  await savePlanIngsExclus_(p, [...excl].slice(0, 200));
 }
 async function setAllPlanIngs(included) {
   if (Date.now() - _planIngsSwipeAt < 400) return; // idem togglePlanIng
   const p = DATA.planningPlacements.find((x) => x.id === planIngsId); if (!p) return;
-  await savePlanIngsExclus_(p, included ? [] : ingsOf(p.recetteId).map((i) => i.id));
+  await savePlanIngsExclus_(p, included ? [] : ingsOf(p.recetteId).map((i) => i.id).slice(0, 200));
 }
 // Stepper de la popup : pas d'une part de personne (comme stepIng de la
 // fiche). La quantité écrite est le TOTAL pour ce placement ; retomber
@@ -4317,10 +5375,27 @@ async function stepPlacementPers(id, d) {
   const p = DATA.planningPlacements.find((x) => x.id === id); if (!p) return;
   const n = Math.max(1, Math.min(99, p.personnes + d));
   if (n === p.personnes) return;
+  const prev = p.personnes;
+  const inFiche = openRecetteId && p.recetteId === openRecetteId;
   setPlanPers_(n); // le dernier nombre utilisé devient le défaut des prochains placements
+  if (inFiche) {
+    ficheSelectedPlacementId = id;
+    planCtx = { recetteId: p.recetteId, placementId: p.id, pers: n };
+    if (ficheSession && Array.isArray(ficheSession.items)) {
+      const sIdx = ficheSession.items.indexOf(p.id);
+      if (sIdx >= 0) ficheSession.idx = sIdx;
+    }
+    p.personnes = n;
+    renderRecetteDetail();
+  }
   try {
     await updateDoc(doc(db, 'planningPlacements', id), { personnes: n, updatedAt: serverTimestamp() });
   } catch (err) {
+    if (inFiche) {
+      p.personnes = prev;
+      if (planCtx && planCtx.placementId === id) planCtx.pers = prev;
+      renderRecetteDetail();
+    }
     handleFirestoreError(err, OperationType.UPDATE, `planningPlacements/${id}`);
     errorToast('Erreur : nombre de personnes non enregistré.');
   }
@@ -4424,9 +5499,18 @@ function askDeletePlacement(id) {
 function openRecetteFromPlanning(placementId) {
   if (Date.now() - _lastDragEnd < 350) return; // fin d'un glisser-déposer : pas d'ouverture parasite
   const p = DATA.planningPlacements.find((x) => x.id === placementId); if (!p) return;
-  openRecette(p.recetteId);
+  const today = todayIso_();
   planCtx = { recetteId: p.recetteId, placementId: p.id, pers: p.personnes };
-  renderRecetteDetail();
+  ficheSelectedPlacementId = p.id;
+  ficheAnchorPastPlacementId = p.date < today ? p.id : null;
+  if (p.date >= today) {
+    const items = ficheSessionItems_();
+    const idx = items.indexOf(p.id);
+    ficheSession = idx >= 0 ? { items, idx } : null;
+  } else {
+    ficheSession = null; // Pas de swipe sur les recettes du passé (#137)
+  }
+  openRecette(p.recetteId, { fromPlanning: true });
 }
 
 // ---------- Glisser-déposer tactile (placements du semainier, blocs recette
@@ -4842,8 +5926,10 @@ function parseCourseQty_(txt) {
 function buildRecapData() {
   const merged = {}, order = [], byName = {};
   DATA.recettes.filter((r) => r.aAcheter === true).forEach((r) => {
+    const excl = Array.isArray(r.ingredientsExclus) ? r.ingredientsExclus : [];
     ingsOf(r.id).forEach((ing) => {
-      const q = ingQty(r, ing);
+      if (excl.includes(ing.id)) return;
+      const q = recetteBuyIngQty_(r, ing);
       if (Math.round(q * 1e6) <= 0) return;
       const key = `${ing.name.trim().toLowerCase()}|${ing.unit}`;
       if (!merged[key]) {
@@ -4856,10 +5942,6 @@ function buildRecapData() {
       merged[key].srcs.push({ type: 'recette', recetteId: r.id, ingId: ing.id, name: r.recette, qty: q });
     });
   });
-  // Semainier (#119) : les placements cochés « à acheter » S'AJOUTENT aux
-  // recettes cochées du catalogue (cumul sans dédoublonnage, décision de
-  // Ludovic). Quantités au nombre de personnes du placement ; un ingrédient
-  // « ajusté » garde sa quantité absolue.
   const planMealById = {};
   DATA.planningMeals.forEach((m) => { planMealById[m.id] = m; });
   DATA.planningPlacements.filter((p) => p.aAcheter === true).forEach((p) => {
@@ -4867,11 +5949,6 @@ function buildRecapData() {
     if (!r) return;
     const meal = planMealById[p.repasId] || {};
     const label = `${r.recette} · ${fmtRecetteDate(p.date)} ${meal.type || ''}`.trim();
-    // 6e série : sélection d'ingrédients propre au placement — seuls les
-    // ingrédients NON exclus entrent dans le récap (défaut : tous).
-    // 7e série : une quantité AJUSTÉE pour ce placement (ingredientsAjustes)
-    // remplace la quantité calculée — calcul partagé planIngQty_, identique
-    // à celui de l'API agents.
     const excl = Array.isArray(p.ingredientsExclus) ? p.ingredientsExclus : [];
     ingsOf(r.id).forEach((ing) => {
       if (excl.includes(ing.id)) return;
@@ -4885,7 +5962,7 @@ function buildRecapData() {
         (byName[nk] = byName[nk] || []).push(merged[key]);
       }
       merged[key].total += q;
-      merged[key].srcs.push({ type: 'planning', recetteId: r.id, ingId: ing.id, name: label, qty: q });
+      merged[key].srcs.push({ type: 'planning', recetteId: r.id, placementId: p.id, ingId: ing.id, name: label, qty: q });
     });
   });
   DATA.courses.filter((c) => c.nb > 0).forEach((c) => {
@@ -5071,23 +6148,30 @@ function confirmFinishRecap() {
   });
 
   const completedRecettes = [];
+  const partialExclByRecette = new Map();
   affectedRecetteIds.forEach((rid) => {
     const rec = DATA.recettes.find((r) => r.id === rid && r.aAcheter === true);
     if (!rec) return;
     const allIngs = ingsOf(rid);
     if (!allIngs.length) return;
+    const curExcl = new Set(Array.isArray(rec.ingredientsExclus) ? rec.ingredientsExclus : []);
     const allDone = allIngs.every((ing) => (
-      takenIngIds.has(ing.id) || Math.round(ingQty(rec, ing) * 1e6) <= 0
+      takenIngIds.has(ing.id) || curExcl.has(ing.id) || Math.round(recetteBuyIngQty_(rec, ing) * 1e6) <= 0
     ));
-    if (allDone) completedRecettes.push(rec);
+    if (allDone) {
+      completedRecettes.push(rec);
+    } else {
+      allIngs.forEach((ing) => { if (takenIngIds.has(ing.id)) curExcl.add(ing.id); });
+      partialExclByRecette.set(rid, [...curExcl].slice(0, 200));
+    }
   });
 
   const lines = [`${takenLines.length} article(s) pris seront validés :`];
   if (courseIds.size) lines.push(`• ${courseIds.size} article(s) de courses remis à 0 (panier vidé).`);
-  if (takenIngIds.size) lines.push(`• ${takenIngIds.size} ingrédient(s) de recette marqués comme achetés.`);
+  if (takenIngIds.size) lines.push(`• ${takenIngIds.size} ingrédient(s) de recette marqués comme pris (exclus hors calendrier).`);
   if (completedRecettes.length) {
     const names = completedRecettes.map((r) => `« ${r.recette} »`).join(', ');
-    lines.push(`• Recette(s) entièrement prise(s) : ${names} — décochée(s) (« À acheter ») et ingrédients réinitialisés pour la prochaine fois.`);
+    lines.push(`• Recette(s) entièrement prise(s) : ${names} — décochée(s) (« À acheter ») et choix réinitialisés pour la prochaine fois.`);
   }
 
   openConfirm({
@@ -5102,15 +6186,11 @@ function confirmFinishRecap() {
         ops.push({ ref: doc(db, 'courses', cid), data: { nb: 0, panier: 'Vide', updatedAt: serverTimestamp() } });
       });
       completedRecettes.forEach((rec) => {
-        ops.push({ ref: doc(db, 'recettes', rec.id), data: { aAcheter: false, updatedAt: serverTimestamp() } });
-        ingsOf(rec.id).forEach((ing) => {
-          ops.push({ ref: doc(db, 'recetteIngredients', ing.id), data: { mode: 'suivi', adj: 0, updatedAt: serverTimestamp() } });
-        });
+        ops.push({ ref: doc(db, 'recettes', rec.id), data: { aAcheter: false, ingredientsExclus: [], ingredientsAjustes: {}, updatedAt: serverTimestamp() } });
       });
-      takenIngIds.forEach((ingId) => {
-        const ing = DATA.recetteIngs.find((x) => x.id === ingId);
-        if (!ing || completedRecetteIds.has(ing.recetteId)) return;
-        ops.push({ ref: doc(db, 'recetteIngredients', ingId), data: { mode: 'ajusté', adj: 0, updatedAt: serverTimestamp() } });
+      partialExclByRecette.forEach((excl, rid) => {
+        if (completedRecetteIds.has(rid)) return;
+        ops.push({ ref: doc(db, 'recettes', rid), data: { ingredientsExclus: excl, updatedAt: serverTimestamp() } });
       });
 
       try {
@@ -5131,7 +6211,7 @@ function confirmFinishRecap() {
   });
 }
 
-let _recapPickIdx = null, _recapQtyIngId = null, _recapNbId = null, _recapNbUnitQty = null, _recapNbLineUnit = '';
+let _recapPickIdx = null, _recapQtyIngId = null, _recapQtyCtx = null, _recapNbId = null, _recapNbUnitQty = null, _recapNbLineUnit = '';
 function recapIngClick(idx) {
   const m = _recapLines[idx]; if (!m || !m.srcs || !m.srcs.length) return;
   if (m.srcs.length === 1) { openRecapSrc(idx, 0); return; }
@@ -5150,11 +6230,13 @@ function recapPickChoose(i) {
 }
 function openRecapSrc(lineIdx, srcIdx) {
   const m = _recapLines[lineIdx]; if (!m || !m.srcs[srcIdx]) return;
-  if (m.srcs[srcIdx].type === 'courses') { openRecapNb(m, m.srcs[srcIdx]); return; }
-  openRecapQty(m.srcs[srcIdx].ingId);
+  const s = m.srcs[srcIdx];
+  if (s.type === 'courses') { openRecapNb(m, s); return; }
+  openRecapQty(s.ingId, s);
 }
-function openRecapQty(ingId) {
+function openRecapQty(ingId, src) {
   _recapQtyIngId = ingId;
+  _recapQtyCtx = src ? { type: src.type, recetteId: src.recetteId, placementId: src.placementId || null, ingId } : null;
   renderRecapQty();
   if (_recapQtyIngId) $('recapQtyOverlay').style.display = 'flex';
 }
@@ -5163,24 +6245,62 @@ function renderRecapQty() {
   if (!ing) { closeRecapQty(); return; }
   const rec = DATA.recettes.find((x) => x.id === ing.recetteId);
   if (!rec) { closeRecapQty(); return; }
-  const pers = personsOf(rec), q = ingQty(rec, ing);
+  const isPl = _recapQtyCtx && _recapQtyCtx.type === 'planning' && _recapQtyCtx.placementId;
+  const pl = isPl ? DATA.planningPlacements.find((x) => x.id === _recapQtyCtx.placementId) : null;
+  const pers = pl ? pl.personnes : personsOf(rec);
+  const q = pl ? planIngQty_(pl, ing) : recetteBuyIngQty_(rec, ing);
+  const aj = (pl ? pl.ingredientsAjustes : rec.ingredientsAjustes) || {};
+  const isAdj = Object.prototype.hasOwnProperty.call(aj, ing.id);
   $('recapQtyTitle').textContent = ing.name;
-  $('recapQtyRecipe').textContent = rec.recette;
+  $('recapQtyRecipe').textContent = pl ? `${rec.recette} · ${fmtRecetteDate(pl.date)}` : rec.recette;
   $('recapQtyBase').textContent = `${fmtQty(ing.base)} ${ing.unit} / pers.`;
   $('recapQtyPers').textContent = pers;
   $('recapQtyTotal').textContent = `${fmtQty(q)} ${ing.unit}`;
   const chip = $('recapQtyChip');
-  if (ing.mode === 'ajusté') { chip.textContent = 'ajusté'; chip.className = 'ingchip adj'; }
+  if (isAdj) { chip.textContent = 'ajusté'; chip.className = 'ingchip adj'; }
   else { chip.textContent = `×${pers} · suit les personnes`; chip.className = 'ingchip follow'; }
-  $('recapQtyResync').style.display = ing.mode === 'ajusté' ? '' : 'none';
+  $('recapQtyResync').style.display = isAdj ? '' : 'none';
 }
-async function recapQtyStep(dir) { if (_recapQtyIngId) { await stepIng(_recapQtyIngId, dir); renderRecapQty(); } }
-async function recapQtyResync() { if (_recapQtyIngId) { await resyncIng(_recapQtyIngId); renderRecapQty(); } }
+async function recapQtyStep(dir) {
+  if (!_recapQtyIngId) return;
+  if (_recapQtyCtx && _recapQtyCtx.type === 'planning' && _recapQtyCtx.placementId) {
+    const pl = DATA.planningPlacements.find((x) => x.id === _recapQtyCtx.placementId);
+    const ing = DATA.recetteIngs.find((x) => x.id === _recapQtyIngId);
+    if (pl && ing) {
+      const step = Number(ing.base) > 0 ? Number(ing.base) : 1;
+      const q = Math.max(step, Math.round((planIngQty_(pl, ing) + dir * step) * 1000) / 1000);
+      await setPlanIngQty_(pl, ing, q);
+    }
+  } else {
+    await stepIng(_recapQtyIngId, dir);
+  }
+  renderRecapQty();
+}
+async function recapQtyResync() {
+  if (!_recapQtyIngId) return;
+  if (_recapQtyCtx && _recapQtyCtx.type === 'planning' && _recapQtyCtx.placementId) {
+    await resyncPlanIng(_recapQtyCtx.placementId, _recapQtyIngId);
+  } else {
+    await resyncIng(_recapQtyIngId);
+  }
+  renderRecapQty();
+}
 function recapQtyOpenRecette() {
   const ing = DATA.recetteIngs.find((x) => x.id === _recapQtyIngId); if (!ing) return;
-  const rid = ing.recetteId; closeRecapQty(); openRecetteFromRecap(rid);
+  const ctx = _recapQtyCtx;
+  closeRecapQty();
+  if (ctx && ctx.type === 'planning' && ctx.placementId) {
+    openRecetteFromPlanning(ctx.placementId);
+    recetteReturnTo = 'recap'; currentView = 'recettes';
+    $('viewRecapBody').style.display = 'none';
+    $('tabCourses').className = ''; $('tabRecettes').className = 'on';
+    $('tabEvents').className = ''; $('tabRecap').className = '';
+    syncModalHistory();
+  } else {
+    openRecetteFromRecap(ing.recetteId);
+  }
 }
-function closeRecapQty() { $('recapQtyOverlay').style.display = 'none'; _recapQtyIngId = null; }
+function closeRecapQty() { $('recapQtyOverlay').style.display = 'none'; _recapQtyIngId = null; _recapQtyCtx = null; }
 function openRecapNb(line, src) {
   _recapNbId = src.courseId; _recapNbUnitQty = src.unitQty; _recapNbLineUnit = line.unit || '';
   renderRecapNb();
@@ -8509,6 +9629,7 @@ document.addEventListener('visibilitychange', () => {
 
 const OVERLAY_CLOSERS = {
   cookOverlay: closeCook,
+  prepImportOverlay: closePrepImport,
   planAddOverlay: closePlanAdd,
   planIngsOverlay: closePlanIngs,
   confirmOverlay: closeConfirm,
@@ -8548,7 +9669,7 @@ function getOpenOverlays() {
 }
 
 function currentModalDepth() {
-  return getOpenOverlays().length + ((openRecetteId || blockFicheKey) ? 1 : 0);
+  return getOpenOverlays().length + ((openRecetteId || blockFicheKey) ? 1 : 0) + (recetteEditing ? 1 : 0);
 }
 
 function syncModalHistory() {
@@ -8580,6 +9701,10 @@ if (typeof window !== 'undefined') {
       const closer = OVERLAY_CLOSERS[topEl.id];
       if (closer) closer();
       else topEl.style.display = 'none';
+      return;
+    }
+    if (recetteEditing) {
+      attemptCloseRecetteEdit();
       return;
     }
     if (openRecetteId !== null) {
@@ -8649,6 +9774,11 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (recetteEditing) {
+    e.preventDefault();
+    attemptCloseRecetteEdit();
+    return;
+  }
   const dd = $('evDropdown');
   if (dd && dd.style.display !== 'none') {
     e.preventDefault();
@@ -8663,9 +9793,18 @@ Object.assign(window, {
   openAddRecette, closeAddRecette, openAddRecetteFromSearch,
   setNb, setPanier, addCourse, toggleRecette, addRecette,
   editCourse, editRecette, saveEdit, closeEdit, deleteCourseFromEdit,
-  askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doDelete,
+  askDeleteCourse, askDeleteRecette, askDeleteIngredient, closeConfirm, doConfirmAlt, doDelete,
   openRecette, closeRecette, setPersons, stepIng, zeroIng, resyncIng, toggleWakeLock,
-  openIngEdit, closeIngEdit, saveIngEdit,
+  openIngEdit, closeIngEdit, saveIngEdit, updateIngPerPersHint_,
+  cookFromFiche, selectFichePlacement, toggleFichePreview, toggleFicheDateBuy,
+  toggleFicheBuyIng, setAllFicheBuyIngs, stepFicheBuyIng, resyncFicheBuyIng,
+  ficheSessionPrev, ficheSessionNext,
+  openRecetteEdit, attemptCloseRecetteEdit, setRecetteEditTab, setEditRecalcMode,
+  stepEditBasePersons, onEditRecetteMetaInput, deleteDraftIng, onEditFabClick,
+  addDraftPrepStep, addDraftPrepSection, addDraftPrepStepInSection,
+  deleteDraftPrepItem, toggleDraftPrepType, onPrepSecInput, onPrepStepInput,
+  savePrepSelection_, prepFmtCmd, togglePrepColorMenu, applyPrepColor,
+  openPrepImport, closePrepImport, doPrepImport, saveRecetteEdit, blurPrepEditor_,
   setRecapPanier, toggleRecapHideTaken, toggleRecapTaken, clearRecapTaken, confirmFinishRecap,
   recapIngClick, closeRecapPick, recapPickChoose,
   recapQtyStep, recapQtyResync, recapQtyOpenRecette, closeRecapQty,
@@ -8719,6 +9858,32 @@ Object.assign(window, {
   openCookBlock,
   pickEvCat, pickEvCatAll, pickAllDays,
 });
+
+// Suivi du viewport visuel (clavier virtuel mobile) pour garder popups et barre
+// de mise en forme toujours visibles au-dessus du clavier.
+function syncVisualViewport_() {
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : window.innerHeight;
+  const top = vv ? vv.offsetTop : 0;
+  const kb = Math.max(0, window.innerHeight - h - top);
+  document.documentElement.style.setProperty('--vv-h', Math.round(h) + 'px');
+  document.documentElement.style.setProperty('--vv-top', Math.round(top) + 'px');
+  document.documentElement.style.setProperty('--vv-kb', Math.round(kb) + 'px');
+  if (document.body) document.body.classList.toggle('kb-open', kb > 100);
+}
+if (typeof window !== 'undefined') {
+  syncVisualViewport_();
+  window.addEventListener('resize', syncVisualViewport_);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncVisualViewport_);
+    window.visualViewport.addEventListener('scroll', syncVisualViewport_);
+  }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('selectionchange', () => {
+    if (recetteEditing && recetteEditTab === 'prep') savePrepSelection_();
+  });
+}
 
 applyFiltersUi();
 updateFabVisibility();

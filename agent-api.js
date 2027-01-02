@@ -103,20 +103,28 @@ function sanitizeQtyMap(v) {
 // Quantité d'un ingrédient pour un placement du semainier — calcul
 // PARTAGÉ avec l'app cliente (planIngQty_ dans src/app.js), à garder
 // identique : un ajustement propre au placement (ingredientsAjustes)
-// remplace la quantité calculée ; sinon ingrédient « ajusté » de la
-// recette → sa quantité absolue ; sinon quantité par personne ×
-// personnes du placement. (L'exclusion, ingredientsExclus, est traitée
-// par l'appelant.)
+// remplace la quantité calculée ; sinon quantité par personne ×
+// personnes du placement. (#136 : ne lit plus ing.mode/ing.adj — les
+// achats hors calendrier et calendrier sont découplés.)
 function planPlacementIngQty(p, ing, pers) {
   const aj = p ? p.ingredientsAjustes : null;
   if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
-    // Défense en profondeur (audit de la 7e série) : la borne est portée
-    // par le calcul lui-même — nombre strict (pas de coercition), fini,
-    // [0, 1000000] — même si l'appelant n'a pas assaini la carte.
     const v = aj[ing.id];
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000) return v;
   }
-  return ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * pers;
+  return (Number(ing.base) || 0) * pers;
+}
+
+// Quantité d'un ingrédient pour l'achat HORS CALENDRIER d'une recette —
+// symétrique de planPlacementIngQty (#136/#137), partagé avec
+// recetteBuyIngQty_ dans src/app.js.
+function recetteBuyIngQty(rec, ing, pers) {
+  const aj = rec ? rec.ingredientsAjustes : null;
+  if (aj && typeof aj === 'object' && Object.prototype.hasOwnProperty.call(aj, ing.id)) {
+    const v = aj[ing.id];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000) return v;
+  }
+  return (Number(ing.base) || 0) * pers;
 }
 
 function cleanQteNombre(v) {
@@ -426,6 +434,10 @@ function createAgentModule(deps) {
       portions: String(d.portions == null ? '' : d.portions),
       ingredientsTexte: d.ingredients || '',
       etapes: d.etapes || '',
+      ingredientsExclus: Array.isArray(d.ingredientsExclus)
+        ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
+        : [],
+      ingredientsAjustes: sanitizeQtyMap(d.ingredientsAjustes),
       ajoutePar: d.ajoutePar || '',
       ingredients: ingsByRecette.get(doc.id) || [],
     };
@@ -841,6 +853,16 @@ function createAgentModule(deps) {
       if (!recette) throw httpError(400, 'Nom de la recette manquant.');
       const categorie = RECETTE_CATS.includes(body.categorie) ? body.categorie : 'Plat';
       const statut = RECETTE_STATUTS.includes(body.statut) ? body.statut : 'Idée';
+      let ingredientsExclus;
+      if (body.ingredientsExclus !== undefined) {
+        ingredientsExclus = cleanIdList(body.ingredientsExclus);
+        if (ingredientsExclus === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
+      }
+      let ingredientsAjustes;
+      if (body.ingredientsAjustes !== undefined) {
+        ingredientsAjustes = cleanQtyMap(body.ingredientsAjustes);
+        if (ingredientsAjustes === null) throw httpError(400, 'ingredientsAjustes invalide (carte identifiant → quantité totale, 200 entrées max, valeurs 0..1000000).');
+      }
       const now = FieldValue.serverTimestamp();
       const recRef = db.collection('recettes').doc();
       const recData = {
@@ -854,6 +876,8 @@ function createAgentModule(deps) {
         portions: cleanStr(body.portions != null ? body.portions : '4', 40),
         ingredients: '',
         etapes: String(body.etapes == null ? '' : body.etapes).slice(0, 10000),
+        ...(ingredientsExclus !== undefined ? { ingredientsExclus } : {}),
+        ...(ingredientsAjustes !== undefined ? { ingredientsAjustes } : {}),
         ajoutePar: agent.authorName,
         createdByUid: `agent:${agent.id}`.slice(0, 128),
         createdAt: now,
@@ -923,6 +947,16 @@ function createAgentModule(deps) {
       if (fields.jour !== undefined) upd.jour = validDay(fields.jour);
       if (fields.occasion !== undefined) upd.occasion = cleanStr(fields.occasion, 200);
       if (fields.etapes !== undefined) upd.etapes = String(fields.etapes == null ? '' : fields.etapes).slice(0, 10000);
+      if (fields.ingredientsExclus !== undefined) {
+        const list = cleanIdList(fields.ingredientsExclus);
+        if (list === null) throw httpError(400, 'ingredientsExclus invalide (liste d’identifiants, 200 max).');
+        upd.ingredientsExclus = list;
+      }
+      if (fields.ingredientsAjustes !== undefined) {
+        const map = cleanQtyMap(fields.ingredientsAjustes);
+        if (map === null) throw httpError(400, 'ingredientsAjustes invalide (carte identifiant → quantité totale, 200 entrées max, valeurs 0..1000000).');
+        upd.ingredientsAjustes = map;
+      }
 
       await ref.update(upd);
       const ingSnap = await db.collection('recetteIngredients').where('recetteId', '==', id).get();
@@ -1052,7 +1086,16 @@ function createAgentModule(deps) {
       for (const doc of recSnap.docs) {
         const d = doc.data() || {};
         recById.set(doc.id, d);
-        if (d.aAcheter === true) checkedRecettes.set(doc.id, { name: d.recette || '', pers: personsOf(d.portions) });
+        if (d.aAcheter === true) {
+          checkedRecettes.set(doc.id, {
+            name: d.recette || '',
+            pers: personsOf(d.portions),
+            excl: Array.isArray(d.ingredientsExclus)
+              ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
+              : [],
+            ingredientsAjustes: sanitizeQtyMap(d.ingredientsAjustes),
+          });
+        }
       }
 
       const merged = {};
@@ -1077,7 +1120,9 @@ function createAgentModule(deps) {
         const ing = doc.data() || {};
         const rec = checkedRecettes.get(ing.recetteId);
         if (!rec) continue;
-        const q = ing.mode === 'ajusté' ? (Number(ing.adj) || 0) : (Number(ing.base) || 0) * rec.pers;
+        if (rec.excl.includes(doc.id)) continue;
+        const q = recetteBuyIngQty(rec, { ...ing, id: doc.id }, rec.pers);
+        if (Math.round(q * 1e6) <= 0) continue;
         addLine(ing, q, { type: 'recette', name: rec.name, qty: Math.round(q * 100) / 100 });
       }
 
@@ -2044,14 +2089,54 @@ function createAgentModule(deps) {
           post: {
             operationId: 'createRecette',
             summary: 'Créer une recette avec ses ingrédients structurés',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      recette: { type: 'string' },
+                      categorie: { type: 'string', enum: RECETTE_CATS },
+                      portions: { type: 'string' },
+                      occasion: { type: 'string' },
+                      etapes: { type: 'string' },
+                      aAcheter: { type: 'boolean' },
+                      ingredientsExclus: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Identifiants des ingrédients exclus du récap hors calendrier.' },
+                      ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 }, description: 'Carte identifiant d’ingrédient → quantité totale hors calendrier.' },
+                    },
+                  },
+                },
+              },
+            },
             responses: { '201': { description: 'Créé' } },
           },
         },
         '/recettes/{id}': {
           patch: {
             operationId: 'updateRecette',
-            summary: 'Modifier ou cocher/décocher une recette',
+            summary: 'Modifier ou cocher/décocher une recette (et ses exclusions/ajustements hors calendrier)',
             parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      recette: { type: 'string' },
+                      categorie: { type: 'string', enum: RECETTE_CATS },
+                      portions: { type: 'string' },
+                      occasion: { type: 'string' },
+                      etapes: { type: 'string' },
+                      aAcheter: { type: 'boolean' },
+                      ingredientsExclus: { type: 'array', items: { type: 'string' }, maxItems: 200 },
+                      ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 } },
+                    },
+                  },
+                },
+              },
+            },
             responses: { '200': { description: 'OK' } },
           },
           delete: {
@@ -2569,6 +2654,8 @@ function createAgentModule(deps) {
           occasion: { type: 'string' },
           etapes: { type: 'string' },
           aAcheter: { type: 'boolean' },
+          ingredientsExclus: { type: 'array', items: { type: 'string' }, maxItems: 200 },
+          ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 } },
           ingredients: {
             type: 'array',
             items: {
@@ -2588,7 +2675,7 @@ function createAgentModule(deps) {
     {
       name: 'update_recette',
       scope: 'full',
-      description: 'Modifie une recette (cocher/décocher aAcheter, changer le nombre de personnes, étapes, etc.).',
+      description: 'Modifie une recette (cocher/décocher aAcheter, changer le nombre de personnes, étapes, exclusions/ajustements hors calendrier, etc.).',
       inputSchema: {
         type: 'object',
         required: ['id'],
@@ -2602,6 +2689,8 @@ function createAgentModule(deps) {
           jour: { type: 'string' },
           occasion: { type: 'string' },
           etapes: { type: 'string' },
+          ingredientsExclus: { type: 'array', items: { type: 'string' }, maxItems: 200 },
+          ingredientsAjustes: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1000000 } },
         },
       },
     },
