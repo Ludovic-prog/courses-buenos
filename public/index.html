@@ -32,7 +32,7 @@
 <div id="eventGuestBanner" class="guest-banner" style="display:none"><span class="guest-banner-text">Accès invité — tu vois uniquement les événements partagés avec ton compte.</span><button type="button" class="guest-account-btn" onclick="openAccount()">👤 Moi</button></div>
 <div class="tabs">
   <button id="tabCourses" class="on" onclick="show('courses')"><span class="ic">🛒</span>Courses</button>
-  <button id="tabRecettes" onclick="show('recettes')"><span class="ic">🍳</span>Recettes</button>
+  <button id="tabRecettes" onclick="show('recettes')"><span class="ic">📖</span>Recettes</button>
   <button id="tabRecap" onclick="show('recap')"><span class="ic">📋</span>Récap</button>
   <button id="tabEvents" onclick="show('events')"><span class="ic">📅</span>Événements</button>
   <button id="tabAccount" onclick="openAccount()"><span class="ic">👤</span>Moi</button>
@@ -231,7 +231,7 @@
 <div class="overlay" id="partOverlay" style="z-index:60" onclick="if(event.target===this)closePart()"><div class="sheet">
   <h2 id="partTitle">🍽️ Plat</h2>
   <div class="sub" id="partSub"></div>
-  <button type="button" id="partImportRecetteBtn" class="part-import-btn" style="display:none" onclick="openImportRecetteFromPart()">🍳 Importer une recette…</button>
+  <button type="button" id="partImportRecetteBtn" class="part-import-btn" style="display:none" onclick="openImportRecetteFromPart()">📖 Importer une recette…</button>
   <div class="flabel" style="padding-left:0">Nom du plat</div>
   <input id="partNameInput" placeholder="Nom du plat…">
   <div class="flabel" style="padding-left:0">Préparation</div>
@@ -311,7 +311,7 @@
   <button class="grey" onclick="closeBlockMove()">Annuler</button>
 </div></div>
 <div class="overlay center" id="importRecetteOverlay" style="z-index:62" onclick="if(event.target===this)closeImportRecette()"><div class="sheet">
-  <div class="findhead"><h2>🍳 Importer une recette</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closeImportRecette()">✕</button></div>
+  <div class="findhead"><h2>📖 Importer une recette</h2><button type="button" class="xbtn" title="Fermer" aria-label="Fermer" onclick="closeImportRecette()">✕</button></div>
   <div class="sub" id="importRecetteSlotSub" style="margin-bottom:8px"></div>
   <div class="findbox"><span>🔍</span><input id="importRecetteSearch" placeholder="Chercher une recette…" oninput="renderImportRecetteModal()"><button type="button" class="findclear" id="importRecetteClear" title="Effacer la recherche" onclick="clearImportRecetteSearch()">✕</button></div>
   <div id="importRecetteList" class="import-recette-list"></div>

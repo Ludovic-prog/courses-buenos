@@ -2993,6 +2993,7 @@ function etapesCmd(textareaId, cmd) {
 }
 
 // ---------- #137 : nouvelle fiche recette unifiée, swipe calendrier & édition 2 onglets ----------
+const CHEF_HAT_SVG_ = '<svg class="chef-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 13.87A4 4 0 0 1 7.41 6a5.11 5.11 0 0 1 1.05-1.54 5 5 0 0 1 7.08 0A5.11 5.11 0 0 1 16.59 6 4 4 0 0 1 18 13.87V21H6Z"/><line x1="6" y1="17" x2="18" y2="17"/></svg>';
 let recetteCatMenuOpen = false;
 let ficheFieldEdit = '';
 let ficheEtapesEditing = false;
@@ -3115,25 +3116,28 @@ function fichePageHtml_(r, selPlId) {
   const headHtml =
     `<div class="fiche-head">` +
       `<button type="button" class="back" title="Retour" aria-label="Retour" onclick="closeRecette()">‹</button>` +
-      `<div class="fiche-head-title">${iconRecette(r)} ${esc(r.recette)}</div>` +
-      `<button type="button" class="fiche-edit-btn" onclick="openRecetteEdit()" aria-label="Éditer la recette">✎ Éditer</button>` +
-      `<button type="button" class="fiche-cook-btn" title="${esc(cookTitle)}" onclick="cookFromFiche()">🍳 Cuisiner <span class="fiche-cook-pers">${cookPers}</span></button>` +
+      `<div class="fiche-head-actions">` +
+        `<button type="button" class="fiche-edit-btn" onclick="openRecetteEdit()" aria-label="Éditer la recette">✎ Éditer</button>` +
+        `<button type="button" class="fiche-cook-btn" title="${esc(cookTitle)}" onclick="cookFromFiche()">${CHEF_HAT_SVG_}<span>Cuisiner</span><span class="fiche-cook-pers">${cookPers}</span></button>` +
+      `</div>` +
     `</div>`;
 
   const subbarHtml =
-    `<div class="recette-subbar" style="margin-top:10px">` +
-      `<div class="rmeta-list">` +
-        `<button type="button" class="rmeta-badge btnlike" title="Placer cette recette dans le semainier" onclick="openPlanAddFromFiche()">📅 ＋ Ajouter une date</button>` +
+    `<div class="fiche-title-block">` +
+      `<div class="fiche-title-row"><span class="fiche-title-icon">${iconRecette(r)}</span><h1 class="fiche-title-text">${esc(r.recette)}</h1></div>` +
+      `<div class="fiche-title-meta">` +
         (r.occasion && r.occasion.trim() ? `<span class="rmeta-badge">✨ ${esc(r.occasion.trim())}</span>` : '') +
+        `<span class="fiche-sec-hint">Base : ${personsOf(r)} pers.</span>` +
       `</div>` +
-      `<span class="fiche-sec-hint">Base : ${personsOf(r)} pers.</span>` +
     `</div>`;
+
+  const addDateBtnHtml = `<button type="button" class="rmeta-badge btnlike fiche-add-date-btn" title="Placer cette recette dans le semainier" onclick="openPlanAddFromFiche()">📅 ＋ Ajouter une date</button>`;
 
   let datesHtml = '';
   if (placements.length) {
     datesHtml =
       `<div class="fiche-dates-sec">` +
-        `<div class="fiche-sec-head"><span class="fiche-sec-label">Dates prévues (${placements.length})</span><span class="fiche-sec-hint">${placements.length > 1 ? 'Touchez une ligne' : ''}</span></div>` +
+        `<div class="fiche-sec-head"><div class="fiche-sec-head-left"><span class="fiche-sec-label">Dates prévues (${placements.length})</span>${placements.length > 1 ? '<span class="fiche-sec-hint">Touchez une ligne</span>' : ''}</div>${addDateBtnHtml}</div>` +
         `<div class="fiche-date-list">` +
           placements.map((p) => {
             const mt = mealById[p.repasId];
@@ -3163,7 +3167,7 @@ function fichePageHtml_(r, selPlId) {
   } else {
     datesHtml =
       `<div class="fiche-dates-sec">` +
-        `<div class="fiche-sec-head"><span class="fiche-sec-label">Dates prévues</span></div>` +
+        `<div class="fiche-sec-head"><span class="fiche-sec-label">Dates prévues</span>${addDateBtnHtml}</div>` +
         `<div class="fiche-date-card${r.aAcheter ? ' selected' : ''}">` +
           basketBtnHtml_(r.aAcheter, `toggleRecette('${jsStr(r.id)}',${!r.aAcheter})`, r.aAcheter ? 'Retirer du panier' : 'Acheter cette recette hors calendrier') +
           `<div class="fiche-date-main">` +
@@ -3410,8 +3414,9 @@ function ficheBuildStage_(dir) {
   return { track, cur, dir, nIdx, w, base };
 }
 function ficheMoveStage_(stage, dx) {
+  const x = Math.max(-stage.w, Math.min(0, stage.base + dx));
   stage.track.style.transition = 'none';
-  stage.track.style.transform = `translate3d(${stage.base + dx}px,0,0)`;
+  stage.track.style.transform = `translate3d(${x}px,0,0)`;
 }
 function ficheTeardownStage_(stage) {
   const body = $('ficheSwipeBody');
@@ -3463,44 +3468,109 @@ function bindFicheSwipe_() {
   const body = $('ficheSwipeBody');
   if (!body || body.dataset.swipeInit) return;
   body.dataset.swipeInit = '1';
-  let cand = null;
-  body.addEventListener('pointerdown', (e) => {
+
+  // 1) Tactile : touchstart + touchmove non-passif pour empêcher Chrome de
+  // reprendre le défilement vertical en plein geste horizontal (y compris
+  // sur la zone défilable des ingrédients et depuis les boutons − / + / 🛒).
+  let tCand = null;
+  const findTouch_ = (list, id) => {
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
+    return null;
+  };
+  body.addEventListener('touchstart', (e) => {
     if (_ficheStage || recetteEditing || !ficheSession || ficheSession.items.length < 2) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target.closest('button,input,select,textarea,[contenteditable]')) return;
-    cand = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lastX: e.clientX, lastT: Date.now(), locked: false, stage: null };
-  });
-  body.addEventListener('pointermove', (e) => {
-    if (!cand || e.pointerId !== cand.id) return;
-    const dx = e.clientX - cand.x0, dy = e.clientY - cand.y0;
-    if (!cand.locked) {
-      if (Math.abs(dy) >= 12 && Math.abs(dy) > Math.abs(dx) * 1.1) { cand = null; return; }
-      if (Math.abs(dx) < 22 || Math.abs(dx) <= Math.abs(dy) * 1.4) return;
+    if (e.touches.length !== 1) { tCand = null; return; }
+    if (e.target && e.target.closest && e.target.closest('input,select,textarea,[contenteditable]')) return;
+    const t = e.touches[0];
+    tCand = { id: t.identifier, x0: t.clientX, y0: t.clientY, samples: [{ x: t.clientX, t: performance.now() }], mode: null, stage: null };
+  }, { passive: true });
+  body.addEventListener('touchmove', (e) => {
+    if (!tCand) return;
+    const t = findTouch_(e.touches, tCand.id);
+    if (!t) return;
+    if (tCand.mode === 'scroll') return;
+    const dx = t.clientX - tCand.x0;
+    const dy = t.clientY - tCand.y0;
+    tCand.samples.push({ x: t.clientX, t: performance.now() });
+    if (tCand.samples.length > 14) tCand.samples.shift();
+    if (tCand.mode === null) {
+      if (Math.abs(dy) >= 10 && Math.abs(dy) > Math.abs(dx) * 1.1) { tCand.mode = 'scroll'; return; }
+      if (Math.abs(dx) < 10 || Math.abs(dx) <= Math.abs(dy) * 1.15) return;
+      e.preventDefault();
       const stage = ficheBuildStage_(dx < 0 ? 1 : -1);
-      if (!stage) { cand = null; return; }
-      cand.locked = true; cand.stage = stage; _ficheStage = stage;
-      try { body.setPointerCapture(cand.id); } catch (_) {}
+      if (!stage) { tCand = null; return; }
+      tCand.mode = 'swipe';
+      tCand.stage = stage;
+      _ficheStage = stage;
       _ficheSwipeAt = Date.now();
+      ficheMoveStage_(stage, dx);
+      return;
     }
-    if (Math.abs(e.clientX - cand.lastX) > 2) { cand.lastX = e.clientX; cand.lastT = Date.now(); }
-    ficheMoveStage_(cand.stage, dx);
-  });
-  const endCand = (e, cancelled) => {
-    if (!cand || e.pointerId !== cand.id) return;
-    const c = cand; cand = null;
+    e.preventDefault();
+    ficheMoveStage_(tCand.stage, dx);
+  }, { passive: false });
+  const endTouch_ = (e, cancelled) => {
+    if (!tCand) return;
+    const t = findTouch_(e.changedTouches, tCand.id);
+    if (!t) return;
+    const c = tCand; tCand = null;
     if (!c.stage) return;
-    const dx = e.clientX - c.x0;
-    const dt = Math.max(16, Date.now() - c.lastT);
-    const vx = (e.clientX - c.lastX) / dt;
+    const dx = t.clientX - c.x0;
+    const now = performance.now();
+    const s = c.samples.filter((pt) => now - pt.t <= 120);
+    let vel = 0;
+    if (s.length >= 2) { const a = s[0], b = s[s.length - 1]; if (b.t > a.t) vel = (b.x - a.x) / (b.t - a.t); }
     const dist = Math.max(56, c.stage.w * 0.22);
     const sameDir = (c.stage.dir > 0 && dx < 0) || (c.stage.dir < 0 && dx > 0);
-    const commit = !cancelled && sameDir && (Math.abs(dx) >= dist || Math.abs(vx) >= 0.45);
+    const commit = !cancelled && sameDir && (Math.abs(dx) >= dist || (Math.abs(dx) >= 24 && Math.abs(vel) >= 0.45 && Math.sign(vel) === Math.sign(dx)));
     _ficheSwipeAt = Date.now();
     ficheFinishStage_(c.stage, commit);
   };
-  body.addEventListener('pointerup', (e) => endCand(e, false));
-  body.addEventListener('pointercancel', (e) => endCand(e, true));
-  body.addEventListener('lostpointercapture', (e) => endCand(e, true));
+  body.addEventListener('touchend', (e) => endTouch_(e, false), { passive: true });
+  body.addEventListener('touchcancel', (e) => endTouch_(e, true), { passive: true });
+
+  // 2) Souris (desktop) : glisser horizontal via pointer events.
+  let mCand = null;
+  body.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    if (_ficheStage || recetteEditing || !ficheSession || ficheSession.items.length < 2) return;
+    if (e.target && e.target.closest && e.target.closest('button,input,select,textarea,[contenteditable]')) return;
+    mCand = { id: e.pointerId, x0: e.clientX, y0: e.clientY, samples: [{ x: e.clientX, t: performance.now() }], stage: null };
+  });
+  body.addEventListener('pointermove', (e) => {
+    if (!mCand || e.pointerId !== mCand.id) return;
+    const dx = e.clientX - mCand.x0, dy = e.clientY - mCand.y0;
+    mCand.samples.push({ x: e.clientX, t: performance.now() });
+    if (mCand.samples.length > 14) mCand.samples.shift();
+    if (!mCand.stage) {
+      if (Math.abs(dy) >= 12 && Math.abs(dy) > Math.abs(dx) * 1.1) { mCand = null; return; }
+      if (Math.abs(dx) < 12 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+      const stage = ficheBuildStage_(dx < 0 ? 1 : -1);
+      if (!stage) { mCand = null; return; }
+      mCand.stage = stage; _ficheStage = stage;
+      try { body.setPointerCapture(mCand.id); } catch (_) {}
+      _ficheSwipeAt = Date.now();
+    }
+    ficheMoveStage_(mCand.stage, dx);
+  });
+  const endMouse_ = (e, cancelled) => {
+    if (!mCand || e.pointerId !== mCand.id) return;
+    const c = mCand; mCand = null;
+    if (!c.stage) return;
+    const dx = e.clientX - c.x0;
+    const now = performance.now();
+    const s = c.samples.filter((pt) => now - pt.t <= 120);
+    let vel = 0;
+    if (s.length >= 2) { const a = s[0], b = s[s.length - 1]; if (b.t > a.t) vel = (b.x - a.x) / (b.t - a.t); }
+    const dist = Math.max(56, c.stage.w * 0.22);
+    const sameDir = (c.stage.dir > 0 && dx < 0) || (c.stage.dir < 0 && dx > 0);
+    const commit = !cancelled && sameDir && (Math.abs(dx) >= dist || (Math.abs(dx) >= 24 && Math.abs(vel) >= 0.45 && Math.sign(vel) === Math.sign(dx)));
+    _ficheSwipeAt = Date.now();
+    ficheFinishStage_(c.stage, commit);
+  };
+  body.addEventListener('pointerup', (e) => endMouse_(e, false));
+  body.addEventListener('pointercancel', (e) => endMouse_(e, true));
+  body.addEventListener('lostpointercapture', (e) => endMouse_(e, true));
 }
 
 // ---------- Page d'édition de recette à 2 onglets (#137) ----------
@@ -4051,8 +4121,9 @@ function renderRecetteEdit_(box) {
 function renderRecetteDetail() {
   const box = $('viewRecetteDetail');
   if (!box) return;
-  if (!openRecetteId) { delete box.dataset.editMounted; box.style.display = 'none'; box.innerHTML = ''; return; }
+  if (!openRecetteId) { delete box.dataset.editMounted; box.classList.remove('has-fiche-nav'); box.style.display = 'none'; box.innerHTML = ''; return; }
   if (recetteEditing && recetteEditDraft && recetteEditDraft.id === openRecetteId) {
+    box.classList.remove('has-fiche-nav');
     // Préserve le DOM, le focus et le clavier lors des instantanés Firestore en arrière-plan.
     if (box.dataset.editMounted !== '1') {
       box.dataset.editMounted = '1';
@@ -4063,9 +4134,11 @@ function renderRecetteDetail() {
   }
   delete box.dataset.editMounted;
   const r = DATA.recettes.find((x) => x.id === openRecetteId);
-  if (!r) { releaseWakeLock(true); openRecetteId = null; box.style.display = 'none'; box.innerHTML = ''; return; }
+  if (!r) { releaseWakeLock(true); openRecetteId = null; box.classList.remove('has-fiche-nav'); box.style.display = 'none'; box.innerHTML = ''; return; }
   if (_ficheStage) { _ficheRenderDeferred = true; return; }
-  const navHtml = (ficheSession && ficheSession.items.length >= 2)
+  const hasNav = !!(ficheSession && ficheSession.items.length >= 2);
+  box.classList.toggle('has-fiche-nav', hasNav);
+  const navHtml = hasNav
     ? `<div class="fiche-nav" id="ficheNav">` +
         `<button type="button" class="fiche-nav-btn" id="fichePrevBtn" onclick="ficheSessionPrev()" aria-label="Recette précédente">‹</button>` +
         `<span class="fiche-nav-pos" id="ficheNavPos">${ficheSession.idx + 1} / ${ficheSession.items.length}</span>` +
@@ -4472,7 +4545,7 @@ function planDayHtml_(iso, today) {
         // au moins un placement (liste complète, pas le sous-ensemble
         // du filtre « à acheter » : la session enchaîne TOUTES les
         // recettes du repas).
-        (planPlacementsOfMeal(m.id).length ? `<button type="button" class="part-add-btn" title="Cuisiner tout le repas" aria-label="Cuisiner tout le repas" onclick="openCookMeal('${jsStr(m.id)}')">🍳</button>` : '') +
+        (planPlacementsOfMeal(m.id).length ? `<button type="button" class="plan-cook-btn" title="Cuisiner tout le repas" aria-label="Cuisiner tout le repas" onclick="openCookMeal('${jsStr(m.id)}')">${CHEF_HAT_SVG_}<span>Cuisiner</span></button>` : '') +
         `<button type="button" class="part-add-btn" title="Ajouter une recette" aria-label="Ajouter une recette" onclick="openPlanPick('${jsStr(m.id)}')">＋</button>` +
         (pls.length ? '' : `<button type="button" class="delbtn" title="Supprimer ce repas vide" aria-label="Supprimer ce repas vide" onclick="askDeletePlanMeal('${jsStr(m.id)}')">🗑</button>`) +
         `</div>`;
@@ -6609,7 +6682,7 @@ function renderBlockFiche() {
   const persHtml = (!b.pseudo && pers)
     ? `<div class="persStepper"><span>👥</span><button aria-label="Moins de personnes" onclick="blockFicheStepPers('${jsStr(bKey)}',-1)">−</button><span>${pers}</span><button aria-label="Plus de personnes" onclick="blockFicheStepPers('${jsStr(bKey)}',1)">+</button></div>`
     : '<div></div>';
-  const cookBtnHtml = b.pseudo ? '' : `<button class="newbtn cookbtn" onclick="openCookBlock('${jsStr(bKey)}')">🍳 Cuisiner</button>`;
+  const cookBtnHtml = b.pseudo ? '' : `<button class="newbtn cookbtn" onclick="openCookBlock('${jsStr(bKey)}')">${CHEF_HAT_SVG_} Cuisiner</button>`;
   const itemsHtml = items.length
     ? items.map(blockFicheItemRowHtml_).join('')
     : '<div class="count" style="padding:6px 2px">Aucun ingrédient dans ce bloc pour le moment.</div>';

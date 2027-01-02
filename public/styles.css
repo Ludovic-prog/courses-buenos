@@ -723,26 +723,48 @@ body.drag-on [data-droptarget].drop-hover{outline:2px solid #28511f;outline-offs
 .tc-blue{color:#1565c0}
 .tc-purple{color:#6a1b9a}
 
+/* Icône toque de chef & bouton Cuisiner */
+.chef-ic{flex:none;display:inline-block;vertical-align:-2px}
+.plan-cook-btn{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 9px;border:1px solid #28511f;border-radius:999px;background:#eef6ee;color:#28511f;font-size:12px;font-weight:800;line-height:1;cursor:pointer;white-space:nowrap}
+.plan-cook-btn:active{background:#28511f;color:#fff}
+.cookbtn{display:inline-flex;align-items:center;gap:5px}
+
 /* En-tête fiche recette */
-.fiche-head{position:sticky;top:0;z-index:22;display:flex;align-items:center;gap:6px;background:rgba(244,247,244,.96);backdrop-filter:blur(6px);margin:0 -12px;padding:8px 12px;border-bottom:1px solid #d5e2d5}
+.fiche-head{position:sticky;top:0;z-index:22;display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(244,247,244,.96);backdrop-filter:blur(6px);margin:0 -12px;padding:8px 12px;border-bottom:1px solid #d5e2d5}
 .fiche-head .back{flex:none;border:0;background:none;font-size:28px;color:#28511f;cursor:pointer;line-height:1;padding:2px 6px}
-.fiche-head-title{flex:1;min-width:0;font-size:16px;font-weight:800;color:#1c2b1c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fiche-head-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
 .fiche-edit-btn{flex:none;border:1px solid #b9cbb9;background:#fff;color:#28511f;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
-.fiche-cook-btn{flex:none;border:0;background:#28511f;color:#fff;border-radius:10px;padding:7px 11px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+.fiche-cook-btn{flex:none;border:0;background:#28511f;color:#fff;border-radius:10px;padding:7px 11px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
 .fiche-cook-pers{background:rgba(255,255,255,.22);border-radius:999px;padding:1px 6px;font-size:12px;font-weight:800}
+
+/* Bloc titre pleine largeur sous l’en-tête */
+.fiche-title-block{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.fiche-title-row{display:flex;align-items:flex-start;gap:8px}
+.fiche-title-icon{flex:none;font-size:21px;line-height:1.25}
+.fiche-title-text{margin:0;flex:1;min-width:0;font-size:20px;font-weight:800;line-height:1.25;color:#1c2b1c;word-break:break-word}
+.fiche-title-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 /* Barre de swipe calendrier sur la fiche */
 .fiche-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 2px 2px}
 .fiche-nav-btn{flex:none;width:36px;height:36px;padding:0;border-radius:50%;border:1px solid #b9cbb9;background:#fff;color:#28511f;font-size:20px;font-weight:800;line-height:1;cursor:pointer}
 .fiche-nav-pos{font-size:13px;font-weight:700;color:#28511f}
 #viewRecetteDetail{min-height:calc(100dvh - var(--bottom-nav-h) - 4px);display:flex;flex-direction:column;box-sizing:border-box}
-#ficheSwipeBody{touch-action:pan-y;overflow:hidden;flex:1 1 auto;min-height:calc(100dvh - var(--bottom-nav-h) - 72px);padding-bottom:36px}
+#ficheSwipeBody{touch-action:pan-y;overflow-x:hidden;flex:1 1 auto;min-height:calc(100dvh - var(--bottom-nav-h) - 72px);padding-bottom:36px}
 .fiche-track{display:flex;will-change:transform}
 .fiche-page{flex:0 0 100%;min-width:0}
 
+@media (max-width:639px){
+  .fiche-nav{position:fixed;left:12px;right:12px;bottom:calc(var(--bottom-nav-h) + 10px);z-index:35;padding:0;pointer-events:none;justify-content:space-between;align-items:center}
+  .fiche-nav-btn{pointer-events:auto;width:44px;height:44px;font-size:24px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border:1.5px solid #28511f;box-shadow:0 3px 12px rgba(28,43,28,.2)}
+  .fiche-nav-pos{pointer-events:auto;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border:1px solid #b9cbb9;border-radius:999px;padding:6px 14px;font-size:13.5px;font-weight:800;color:#28511f;box-shadow:0 3px 12px rgba(28,43,28,.16)}
+  #viewRecetteDetail.has-fiche-nav #ficheSwipeBody{padding-bottom:78px}
+}
+
 /* Dates prévues */
 .fiche-dates-sec{margin-top:10px}
-.fiche-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 6px}
+.fiche-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 8px;flex-wrap:wrap}
+.fiche-sec-head-left{display:flex;flex-direction:column;gap:2px}
+.fiche-add-date-btn{flex:none;white-space:nowrap}
 .fiche-sec-label{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#5a6b5a}
 .fiche-sec-label.green{color:#28511f}
 .fiche-sec-hint{font-size:12px;color:#5a6b5a}
