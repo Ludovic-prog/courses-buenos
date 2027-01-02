@@ -363,6 +363,8 @@ async function signOutFamily() {
   const rev = $('accountTokenReveal'); if (rev) rev.style.display = 'none';
   const val = $('accountTokenValue'); if (val) val.value = '';
   closeAccount();
+  try { await fetch('/api/media/logout', { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
+  try { if (typeof caches !== 'undefined') await caches.delete('courses-buenos-media-v1'); } catch (_) {}
   await signOutUser().catch(() => {});
   setAuthUi('signed-out');
 }
@@ -439,9 +441,364 @@ function mapRecette(docSnap) {
       ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
       : [],
     ingredientsAjustes: sanitizeQtyMap_(d.ingredientsAjustes),
+    photos: sanitizeRecettePhotos_(d.photos),
     ajoutePar: d.ajoutePar || '',
     createdByUid: d.createdByUid || '',
   };
+}
+
+// ---------- #135 : Helpers photos de recettes ----------
+const MAX_RECETTE_PHOTOS_ = 5;
+const PHOTO_ID_RE_ = /^[a-zA-Z0-9_-]{8,40}$/;
+let _fichePhotoIdxByRecId = {};
+let _recPhotoBusy = false;
+let _recPhotoStatusText = '';
+let _photoLbState = { urls: [], idx: 0 };
+let cookShowPhoto_ = (() => {
+  try { return localStorage.getItem('cook-show-photo') === '1'; } catch (_) { return false; }
+})();
+
+function sanitizeRecettePhotos_(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!PHOTO_ID_RE_.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      w: Number.isInteger(item.w) ? item.w : 1,
+      h: Number.isInteger(item.h) ? item.h : 1,
+      size: Number.isInteger(item.size) ? item.size : 1,
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : '',
+    });
+    if (out.length >= MAX_RECETTE_PHOTOS_) break;
+  }
+  return out;
+}
+
+function recettePhotoUrl_(recetteId, photoId, variant) {
+  if (!recetteId || !photoId || !PHOTO_ID_RE_.test(photoId)) return '';
+  const v = variant === 'thumb' ? 'thumb' : 'full';
+  return `/api/media/recettes/${encodeURIComponent(recetteId)}/${encodeURIComponent(photoId)}/${v}`;
+}
+
+function recettePrimaryPhoto_(r, variant) {
+  if (!r || !Array.isArray(r.photos) || !r.photos.length) return '';
+  return recettePhotoUrl_(r.id, r.photos[0].id, variant || 'thumb');
+}
+
+function recetteAllPhotoUrls_(r, variant) {
+  if (!r || !Array.isArray(r.photos) || !r.photos.length) return [];
+  return r.photos.map((p) => recettePhotoUrl_(r.id, p.id, variant || 'full')).filter(Boolean);
+}
+
+async function authedApiFetch_(path, opts) {
+  const options = opts ? { ...opts } : {};
+  const headers = new Headers(options.headers || {});
+  if (currentUser && typeof currentUser.getIdToken === 'function') {
+    const token = await currentUser.getIdToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+  }
+  options.headers = headers;
+  options.credentials = 'same-origin';
+  const res = await fetch(path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Erreur serveur (${res.status})`);
+  return data;
+}
+
+async function compressPhotoFile_(file) {
+  if (!file) throw new Error('Fichier manquant.');
+  if (file.type === 'image/webp' && file.size <= 350 * 1024) return file;
+  try {
+    let bitmap = null;
+    if (typeof createImageBitmap === 'function') {
+      bitmap = await createImageBitmap(file);
+    } else {
+      const objUrl = URL.createObjectURL(file);
+      bitmap = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(objUrl); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(objUrl); reject(new Error('Image illisible')); };
+        img.src = objUrl;
+      });
+    }
+    const maxDim = 1600;
+    const sw = bitmap.width || 1;
+    const sh = bitmap.height || 1;
+    const scale = Math.min(1, maxDim / Math.max(sw, sh));
+    const tw = Math.max(1, Math.round(sw * scale));
+    const th = Math.max(1, Math.round(sh * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = tw;
+    canvas.height = th;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, tw, th);
+    if (typeof bitmap.close === 'function') bitmap.close();
+    let blob = await new Promise((r) => canvas.toBlob(r, 'image/webp', 0.82));
+    if (!blob || blob.type !== 'image/webp') {
+      blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
+    }
+    return blob || file;
+  } catch (_) {
+    // Repli serveur (sharp convertira et réduira l’image)
+    return file;
+  }
+}
+
+function editPhotosCardHtml_(recId) {
+  const r = DATA.recettes.find((x) => x.id === recId);
+  const photos = r && Array.isArray(r.photos) ? r.photos : [];
+  const full = photos.length >= MAX_RECETTE_PHOTOS_;
+  const gridHtml = photos.length
+    ? `<div class="edit-photo-grid">${photos.map((p, idx) => {
+        const thumb = recettePhotoUrl_(recId, p.id, 'thumb');
+        const isFirst = idx === 0;
+        return `<div class="edit-photo-tile${isFirst ? ' primary' : ''}">` +
+          (isFirst ? '<span class="edit-photo-primary-badge">Principale</span>' : '') +
+          `<img loading="lazy" src="${esc(thumb)}" alt="Photo ${idx + 1}" onclick="openRecetteLightbox('${jsStr(recId)}',${idx})">` +
+          `<div class="edit-photo-actions">` +
+            `<button type="button" class="star${isFirst ? ' on' : ''}" title="${isFirst ? 'Photo principale' : 'Définir comme principale'}" ${isFirst || _recPhotoBusy ? 'disabled' : ''} onclick="setRecPhotoPrimary('${jsStr(recId)}','${jsStr(p.id)}')">${isFirst ? '★' : '☆'}</button>` +
+            `<button type="button" title="Déplacer à gauche" ${idx === 0 || _recPhotoBusy ? 'disabled' : ''} onclick="moveRecPhoto('${jsStr(recId)}','${jsStr(p.id)}',-1)">‹</button>` +
+            `<button type="button" title="Déplacer à droite" ${idx === photos.length - 1 || _recPhotoBusy ? 'disabled' : ''} onclick="moveRecPhoto('${jsStr(recId)}','${jsStr(p.id)}',1)">›</button>` +
+            `<button type="button" class="del" title="Supprimer la photo" ${_recPhotoBusy ? 'disabled' : ''} onclick="askDeleteRecPhoto('${jsStr(recId)}','${jsStr(p.id)}')">🗑</button>` +
+          `</div>` +
+        `</div>`;
+      }).join('')}</div>`
+    : '<div class="edit-photos-empty">Aucune photo pour le moment. Touchez « ＋ Ajouter » pour en prendre une ou choisir depuis la galerie.</div>';
+  return `<div class="edit-photos-head">` +
+      `<span class="edit-photos-title">📷 Photos (${photos.length}/${MAX_RECETTE_PHOTOS_})</span>` +
+      `<button type="button" class="edit-photos-add" ${full || _recPhotoBusy ? 'disabled' : ''} onclick="triggerRecPhotoUpload()">${full ? 'Max atteint' : '＋ Ajouter'}</button>` +
+    `</div>` +
+    gridHtml +
+    (_recPhotoStatusText ? `<div class="edit-photos-status">${esc(_recPhotoStatusText)}</div>` : '');
+}
+
+function refreshEditPhotosCard_() {
+  const el = $('editPhotosCard');
+  if (!el || !recetteEditDraft || recetteEditDraft.kind === 'block') return;
+  el.innerHTML = editPhotosCardHtml_(recetteEditDraft.id);
+}
+
+function triggerRecPhotoUpload() {
+  if (_recPhotoBusy) return;
+  const inp = $('recPhotoFileInput');
+  if (!inp) return;
+  inp.value = '';
+  inp.click();
+}
+
+async function onRecPhotoFilesSelected(input) {
+  if (!input || !input.files || !input.files.length) return;
+  if (!recetteEditDraft || recetteEditDraft.kind === 'block') return;
+  const recId = recetteEditDraft.id;
+  const r = DATA.recettes.find((x) => x.id === recId);
+  if (!r) return;
+  const curCount = Array.isArray(r.photos) ? r.photos.length : 0;
+  const slots = MAX_RECETTE_PHOTOS_ - curCount;
+  if (slots <= 0) { msg(`Maximum ${MAX_RECETTE_PHOTOS_} photos par recette.`); return; }
+  const files = Array.from(input.files).slice(0, slots);
+  if (input.files.length > slots) msg(`Seules les ${slots} première(s) photo(s) seront ajoutées (max ${MAX_RECETTE_PHOTOS_}).`);
+  _recPhotoBusy = true;
+  let uploaded = 0;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      _recPhotoStatusText = `Envoi photo ${i + 1}/${files.length}…`;
+      refreshEditPhotosCard_();
+      const compressed = await compressPhotoFile_(files[i]);
+      const fd = new FormData();
+      const ext = compressed.type === 'image/webp' ? 'webp' : (compressed.type === 'image/jpeg' ? 'jpg' : 'img');
+      fd.append('file', compressed, `photo.${ext}`);
+      const resp = await authedApiFetch_(`/api/recettes/${encodeURIComponent(recId)}/photos`, {
+        method: 'POST',
+        body: fd,
+      });
+      if (resp && Array.isArray(resp.photos)) {
+        r.photos = sanitizeRecettePhotos_(resp.photos);
+      }
+      uploaded++;
+    }
+    msg(uploaded === 1 ? 'Photo ajoutée' : `${uploaded} photos ajoutées`);
+  } catch (err) {
+    errorToast(err && err.message ? err.message : 'Erreur lors de l’envoi de la photo.');
+  } finally {
+    _recPhotoBusy = false;
+    _recPhotoStatusText = '';
+    input.value = '';
+    refreshEditPhotosCard_();
+  }
+}
+
+async function setRecPhotoPrimary(recId, photoId) {
+  if (_recPhotoBusy) return;
+  const r = DATA.recettes.find((x) => x.id === recId); if (!r) return;
+  _recPhotoBusy = true;
+  _recPhotoStatusText = 'Mise à jour…';
+  refreshEditPhotosCard_();
+  try {
+    const resp = await authedApiFetch_(`/api/recettes/${encodeURIComponent(recId)}/photos/reorder`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ primaryId: photoId }),
+    });
+    if (resp && Array.isArray(resp.photos)) {
+      r.photos = sanitizeRecettePhotos_(resp.photos);
+      _fichePhotoIdxByRecId[recId] = 0;
+    }
+    msg('Photo principale mise à jour');
+  } catch (err) {
+    errorToast(err && err.message ? err.message : 'Impossible de changer la photo principale.');
+  } finally {
+    _recPhotoBusy = false;
+    _recPhotoStatusText = '';
+    refreshEditPhotosCard_();
+  }
+}
+
+async function moveRecPhoto(recId, photoId, dir) {
+  if (_recPhotoBusy) return;
+  const r = DATA.recettes.find((x) => x.id === recId); if (!r || !Array.isArray(r.photos)) return;
+  const idx = r.photos.findIndex((p) => p.id === photoId);
+  const targetIdx = idx + dir;
+  if (idx < 0 || targetIdx < 0 || targetIdx >= r.photos.length) return;
+  const ids = r.photos.map((p) => p.id);
+  const [moved] = ids.splice(idx, 1);
+  ids.splice(targetIdx, 0, moved);
+  _recPhotoBusy = true;
+  _recPhotoStatusText = 'Réorganisation…';
+  refreshEditPhotosCard_();
+  try {
+    const resp = await authedApiFetch_(`/api/recettes/${encodeURIComponent(recId)}/photos/reorder`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order: ids }),
+    });
+    if (resp && Array.isArray(resp.photos)) r.photos = sanitizeRecettePhotos_(resp.photos);
+  } catch (err) {
+    errorToast(err && err.message ? err.message : 'Impossible de réordonner les photos.');
+  } finally {
+    _recPhotoBusy = false;
+    _recPhotoStatusText = '';
+    refreshEditPhotosCard_();
+  }
+}
+
+function askDeleteRecPhoto(recId, photoId) {
+  if (_recPhotoBusy) return;
+  deleteTarget = null;
+  confirmCallback = async () => {
+    const r = DATA.recettes.find((x) => x.id === recId);
+    _recPhotoBusy = true;
+    _recPhotoStatusText = 'Suppression…';
+    refreshEditPhotosCard_();
+    try {
+      const resp = await authedApiFetch_(`/api/recettes/${encodeURIComponent(recId)}/photos/${encodeURIComponent(photoId)}`, {
+        method: 'DELETE',
+      });
+      if (r && resp && Array.isArray(resp.photos)) {
+        r.photos = sanitizeRecettePhotos_(resp.photos);
+        if ((_fichePhotoIdxByRecId[recId] || 0) >= r.photos.length) _fichePhotoIdxByRecId[recId] = 0;
+      }
+      msg('Photo supprimée');
+    } catch (err) {
+      errorToast(err && err.message ? err.message : 'Impossible de supprimer la photo.');
+    } finally {
+      _recPhotoBusy = false;
+      _recPhotoStatusText = '';
+      refreshEditPhotosCard_();
+    }
+  };
+  $('confirmTitle').textContent = 'Supprimer cette photo ?';
+  $('confirmText').textContent = 'La photo sera définitivement retirée de cette recette.';
+  const btn = $('confirmActionBtn'); if (btn) { btn.textContent = 'Supprimer'; btn.className = 'danger'; }
+  $('confirmOverlay').style.display = 'flex';
+}
+
+function selectFichePhoto(recId, idx) {
+  _fichePhotoIdxByRecId[recId] = idx;
+  renderRecetteDetail();
+}
+
+function openPhotoLightbox(urls, idx) {
+  const list = (Array.isArray(urls) ? urls : []).filter((u) => typeof u === 'string' && u);
+  if (!list.length) return;
+  _photoLbState = { urls: list, idx: Math.max(0, Math.min(list.length - 1, Number(idx) || 0)) };
+  renderPhotoLightbox_();
+  const ov = $('photoLightboxOverlay');
+  if (ov) ov.style.display = 'flex';
+}
+
+function openRecetteLightbox(recId, idx) {
+  const r = DATA.recettes.find((x) => x.id === recId);
+  if (!r) return;
+  openPhotoLightbox(recetteAllPhotoUrls_(r, 'full'), idx || 0);
+}
+
+function openBlockLightbox(bKey) {
+  const b = resolveBlockKey_(bKey);
+  if (!b) return;
+  const linked = b.recetteId ? DATA.recettes.find((x) => x.id === b.recetteId) : null;
+  if (linked && Array.isArray(linked.photos) && linked.photos.length) {
+    openPhotoLightbox(recetteAllPhotoUrls_(linked, 'full'), 0);
+  } else if (b.inheritedPhotoUrl && /^(\/api\/media\/|https:\/\/)/.test(b.inheritedPhotoUrl)) {
+    openPhotoLightbox([b.inheritedPhotoUrl], 0);
+  }
+}
+
+function renderPhotoLightbox_() {
+  const { urls, idx } = _photoLbState;
+  const img = $('photoLbImg'); if (img) img.src = urls[idx] || '';
+  const cnt = $('photoLbCount'); if (cnt) cnt.textContent = urls.length > 1 ? `${idx + 1} / ${urls.length}` : '';
+  const prev = $('photoLbPrev'); if (prev) prev.style.display = urls.length > 1 ? 'flex' : 'none';
+  const next = $('photoLbNext'); if (next) next.style.display = urls.length > 1 ? 'flex' : 'none';
+}
+
+function stepPhotoLightbox(dir) {
+  if (_photoLbState.urls.length < 2) return;
+  const n = _photoLbState.urls.length;
+  _photoLbState.idx = (_photoLbState.idx + dir + n) % n;
+  renderPhotoLightbox_();
+}
+
+function closePhotoLightbox() {
+  const ov = $('photoLightboxOverlay');
+  if (ov) ov.style.display = 'none';
+  const img = $('photoLbImg'); if (img) img.src = '';
+}
+
+let _cookPhotoCurrent = { url: '', urls: [], alt: '' };
+function syncCookPhoto_(photoUrl, urls, alt) {
+  _cookPhotoCurrent = { url: photoUrl || '', urls: Array.isArray(urls) ? urls : (photoUrl ? [photoUrl] : []), alt: alt || '' };
+  const btn = $('cookPhotoBtn');
+  const banner = $('cookPhotoBanner');
+  if (!btn || !banner) return;
+  if (!photoUrl) {
+    btn.style.display = 'none';
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    return;
+  }
+  btn.style.display = '';
+  btn.classList.toggle('on', cookShowPhoto_);
+  btn.setAttribute('aria-pressed', cookShowPhoto_ ? 'true' : 'false');
+  if (cookShowPhoto_) {
+    banner.style.display = '';
+    banner.innerHTML = `<img src="${esc(photoUrl)}" alt="${esc(alt)}" onclick="openPhotoLightbox(_cookPhotoUrls_(),0)">`;
+  } else {
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+  }
+}
+function _cookPhotoUrls_() { return _cookPhotoCurrent.urls || []; }
+function toggleCookPhoto() {
+  cookShowPhoto_ = !cookShowPhoto_;
+  try { localStorage.setItem('cook-show-photo', cookShowPhoto_ ? '1' : '0'); } catch (_) {}
+  syncCookPhoto_(_cookPhotoCurrent.url, _cookPhotoCurrent.urls, _cookPhotoCurrent.alt);
+  applyCookSplit_();
 }
 
 function mapIng(docSnap) {
@@ -1373,13 +1730,13 @@ function render() {
     const createRecetteHtml = rse && !exactRecetteExists
       ? `<div class="quick-create-wrap"><button type="button" class="quick-create-btn" onclick="openAddRecetteFromSearch()">＋ Créer « ${esc(rawRSearch)} »</button></div>`
       : '';
-    const recettesRowsHtml = rl.map((r) => (
-      // 3e série : toute la ligne ouvre la fiche (plus de chevron à
-      // droite). 4e série : la case « à acheter » devient le même panier
-      // que dans le calendrier (barré rouge / coche verte) ; il stoppe la
-      // propagation pour ne pas ouvrir la fiche.
-      `<div class="recrow" title="Ouvrir la fiche" onclick="openRecette('${jsStr(r.id)}')">${basketBtnHtml_(r.aAcheter, `event.stopPropagation();toggleRecette('${jsStr(r.id)}',${!r.aAcheter})`, r.aAcheter ? 'Retirer du récap' : 'À acheter (récap)')}<span class="icon">${iconRecette(r)}</span><span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span></div>`
-    )).join('');
+    const recettesRowsHtml = rl.map((r) => {
+      const thumbUrl = recettePrimaryPhoto_(r, 'thumb');
+      const iconHtml = thumbUrl
+        ? `<img class="rec-thumb" loading="lazy" src="${esc(thumbUrl)}" alt="">`
+        : `<span class="icon">${iconRecette(r)}</span>`;
+      return `<div class="recrow" title="Ouvrir la fiche" onclick="openRecette('${jsStr(r.id)}')">${basketBtnHtml_(r.aAcheter, `event.stopPropagation();toggleRecette('${jsStr(r.id)}',${!r.aAcheter})`, r.aAcheter ? 'Retirer du récap' : 'À acheter (récap)')}${iconHtml}<span class="rtitle">${esc(r.recette)}</span><span class="rpers">👥 ${personsOf(r)}</span></div>`;
+    }).join('');
     $('listRecettes').innerHTML = createRecetteHtml + (recettesRowsHtml || '<div class="count">Aucune recette</div>');
   }
 
@@ -1771,6 +2128,10 @@ async function doDelete() {
       await deleteDoc(doc(db, 'courses', t.id));
       if (editingCourseId === t.id) closeEdit();
     } else if (t.type === 'recette') {
+      const recObj = DATA.recettes.find((x) => x.id === t.id);
+      if (recObj && Array.isArray(recObj.photos) && recObj.photos.length) {
+        await authedApiFetch_(`/api/recettes/${encodeURIComponent(t.id)}/photos`, { method: 'DELETE' }).catch(() => {});
+      }
       const batch = writeBatch(db);
       DATA.recetteIngs.filter((i) => i.recetteId === t.id).forEach((i) => {
         batch.delete(doc(db, 'recetteIngredients', i.id));
@@ -2521,6 +2882,7 @@ function closeCook() {
   cookSession = null;
   syncCookNav_();
   syncCookMaxBtn_();
+  syncCookPhoto_('', [], '');
   if (!cookWakeWasDesired) releaseWakeLock(true);
   renderCurrentFiche_();
 }
@@ -2795,6 +3157,7 @@ function renderCook() {
   if (persEl) persEl.textContent = String(pers);
   const prevScroll = cookScrollState_();
   box.innerHTML = cookPageHtml_(r, cookState, pers);
+  syncCookPhoto_(recettePrimaryPhoto_(r, 'full'), recetteAllPhotoUrls_(r, 'full'), r.recette || '');
   finishCookRender_(prevScroll);
   syncCookNav_();
 }
@@ -2913,6 +3276,13 @@ function renderCookBlock_() {
   if (persEl) persEl.textContent = String(pers);
   const prevScroll = cookScrollState_();
   box.innerHTML = cookBlockPageHtml_(blk, cookState, pers);
+  const linked = blk.recetteId ? DATA.recettes.find((x) => x.id === blk.recetteId) : null;
+  const blkPhotoUrl = (linked && recettePrimaryPhoto_(linked, 'full'))
+    || (typeof blk.inheritedPhotoUrl === 'string' && /^(\/api\/media\/|https:\/\/)/.test(blk.inheritedPhotoUrl) ? blk.inheritedPhotoUrl : '');
+  const blkPhotoUrls = (linked && Array.isArray(linked.photos) && linked.photos.length)
+    ? recetteAllPhotoUrls_(linked, 'full')
+    : (blkPhotoUrl ? [blkPhotoUrl] : []);
+  syncCookPhoto_(blkPhotoUrl, blkPhotoUrls, blk.titre || '');
   finishCookRender_(prevScroll);
   syncCookNav_();
 }
@@ -3357,7 +3727,25 @@ function fichePageHtml_(r, selPlId) {
       previewBodyHtml +
     `</div>`;
 
-  return headHtml + subbarHtml + datesHtml + buyHtml + previewHtml;
+  const rPhotos = Array.isArray(r.photos) ? r.photos : [];
+  let photoGalleryHtml = '';
+  if (rPhotos.length) {
+    const pIdx = Math.max(0, Math.min(rPhotos.length - 1, _fichePhotoIdxByRecId[r.id] || 0));
+    const heroUrl = recettePhotoUrl_(r.id, rPhotos[pIdx].id, 'full');
+    const stripHtml = rPhotos.length > 1
+      ? `<div class="fiche-photo-strip">${rPhotos.map((ph, i) => `<button type="button" class="fiche-photo-thumb${i === pIdx ? ' on' : ''}" aria-label="Voir photo ${i + 1}" onclick="selectFichePhoto('${jsStr(r.id)}',${i})"><img loading="lazy" src="${esc(recettePhotoUrl_(r.id, ph.id, 'thumb'))}" alt=""></button>`).join('')}</div>`
+      : '';
+    photoGalleryHtml =
+      `<div class="fiche-photo-gallery">` +
+        `<button type="button" class="fiche-photo-hero" aria-label="Agrandir la photo" onclick="openRecetteLightbox('${jsStr(r.id)}',${pIdx})">` +
+          `<img loading="lazy" src="${esc(heroUrl)}" alt="${esc(r.recette)}">` +
+          (rPhotos.length > 1 ? `<span class="fiche-photo-count">${pIdx + 1} / ${rPhotos.length}</span>` : '') +
+        `</button>` +
+        stripHtml +
+      `</div>`;
+  }
+
+  return headHtml + subbarHtml + photoGalleryHtml + datesHtml + buyHtml + previewHtml;
 }
 
 function getFicheActiveTarget_() {
@@ -4439,7 +4827,8 @@ function renderRecetteEdit_(box) {
       `<button type="button" class="edit-fab" aria-label="Ajouter" onclick="onEditFabClick()">${(recetteEditTab === 'prep' && editPrepFabOpen) ? '×' : '＋'}</button>` +
     `</div>`;
 
-  box.innerHTML = headHtml + metaHtml + tabsHtml + bodyHtml + fabHtml;
+  const photosHtml = !isBlock ? `<div class="edit-photos-card" id="editPhotosCard">${editPhotosCardHtml_(d.id)}</div>` : '';
+  box.innerHTML = headHtml + metaHtml + photosHtml + tabsHtml + bodyHtml + fabHtml;
   box.style.display = '';
   if (recetteEditTab === 'ings') bindEditIngDrag_();
   else if (recetteEditTab === 'prep') bindEditPrepDrag_();
@@ -4455,6 +4844,8 @@ function renderRecetteDetail() {
     if (box.dataset.editMounted !== '1') {
       box.dataset.editMounted = '1';
       renderRecetteEdit_(box);
+    } else if (!_recPhotoBusy) {
+      refreshEditPhotosCard_();
     }
     if (cookState) renderCook();
     return;
@@ -4934,9 +5325,10 @@ function planDayHtml_(iso, today) {
         const pSel = pIngs.filter((i) => !pExcl.includes(i.id)).length;
         const pHasAj = p.ingredientsAjustes && typeof p.ingredientsAjustes === 'object' && Object.keys(p.ingredientsAjustes).length > 0;
         const pBadge = pExcl.length ? `<span class="plan-ings-n">${pSel}/${pIngs.length}</span>` : (pHasAj ? '<span class="plan-ings-n">✎</span>' : '');
+        const pThumb = recettePrimaryPhoto_(r, 'thumb');
         html += `<div class="item plan-row" data-dragkey="placement:${esc(p.id)}" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
           basketBtnHtml_(p.aAcheter, `togglePlacementBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du récap' : 'À acheter (récap)') +
-          `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${iconRecette(r)} ${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
+          `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${pThumb ? `<img class="plan-thumb" loading="lazy" src="${esc(pThumb)}" alt=""> ` : `${iconRecette(r)} `}${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
           (p.aAcheter ? `<button type="button" class="plan-ings-btn" title="Ouvrir la fiche et choisir les ingrédients pour le panier" aria-label="Ouvrir la fiche et choisir les ingrédients pour le panier" onclick="openRecetteFromPlanning('${jsStr(p.id)}')">🧾${pBadge}</button>` : '') +
         `</div>`;
       });
@@ -5236,7 +5628,8 @@ function renderPlanPickList() {
   let html = '', lastCat = null;
   list.forEach((r) => {
     if (r.categorie !== lastCat) { lastCat = r.categorie; html += `<div class="rayonhead">${iconRecette(r)} ${esc(r.categorie || 'Recettes')}</div>`; }
-    html += `<button type="button" class="import-recette-row" onclick="pickPlanRecette('${jsStr(r.id)}')"><span>${iconRecette(r)}</span><span class="ir-name">${esc(r.recette)}</span><span class="ir-meta">${ingsOf(r.id).length} ing.</span></button>`;
+    const th = recettePrimaryPhoto_(r, 'thumb');
+    html += `<button type="button" class="import-recette-row" onclick="pickPlanRecette('${jsStr(r.id)}')">${th ? `<img class="pick-thumb" loading="lazy" src="${esc(th)}" alt="">` : `<span>${iconRecette(r)}</span>`}<span class="ir-name">${esc(r.recette)}</span><span class="ir-meta">${ingsOf(r.id).length} ing.</span></button>`;
   });
   box.innerHTML = html;
 }
@@ -7068,11 +7461,10 @@ function renderBlockFiche() {
     `</div>`;
 
   // #135/#138 : héritage photo en lecture seule si le bloc est lié à une recette ayant une photo
-  const inheritedPhoto = linked
-    ? (linked.photoUrl || (Array.isArray(linked.photos) && linked.photos[0] && (linked.photos[0].url || linked.photos[0])) || '')
-    : '';
-  const photoHtml = (inheritedPhoto && typeof inheritedPhoto === 'string' && /^https:\/\//.test(inheritedPhoto))
-    ? `<div class="fiche-block-photo"><img loading="lazy" src="${esc(inheritedPhoto)}" alt="${esc(b.titre || '')}"></div>`
+  const inheritedPhoto = (linked && recettePrimaryPhoto_(linked, 'full'))
+    || (typeof b.inheritedPhotoUrl === 'string' && /^(\/api\/media\/|https:\/\/)/.test(b.inheritedPhotoUrl) ? b.inheritedPhotoUrl : '');
+  const photoHtml = inheritedPhoto
+    ? `<div class="fiche-block-photo" onclick="openBlockLightbox('${jsStr(bKey)}')"><img loading="lazy" src="${esc(inheritedPhoto)}" alt="${esc(b.titre || '')}"></div>`
     : '';
 
   const blockCardHtml = b.pseudo
@@ -7208,7 +7600,7 @@ function renderBlockEditor_() {
       .filter((r) => !q || findNorm(r.recette).includes(q))
       .sort((a, b) => a.recette.localeCompare(b.recette, 'fr'));
     listEl.innerHTML = list.length
-      ? list.map((r) => `<button type="button" class="import-recette-row${r.id === blockRecetteId ? ' on' : ''}" onclick="pickBlockRecette('${jsStr(r.id)}')"><span>${iconRecette(r)}</span><span class="ir-name">${esc(r.recette)}</span><span class="ir-meta">${esc(r.categorie || '')}</span></button>`).join('')
+      ? list.map((r) => { const th = recettePrimaryPhoto_(r, 'thumb'); return `<button type="button" class="import-recette-row${r.id === blockRecetteId ? ' on' : ''}" onclick="pickBlockRecette('${jsStr(r.id)}')">${th ? `<img class="pick-thumb" loading="lazy" src="${esc(th)}" alt="">` : `<span>${iconRecette(r)}</span>`}<span class="ir-name">${esc(r.recette)}</span><span class="ir-meta">${esc(r.categorie || '')}</span></button>`; }).join('')
       : '<div class="count">Aucune recette trouvée.</div>';
   }
 }
@@ -8597,7 +8989,8 @@ function renderImportRecetteModal() {
   } else {
     listEl.innerHTML = filtered.map((r) => {
       const nbIng = ingsOf(r.id).length;
-      return `<button type="button" class="import-recette-row${r.id === importRecetteId ? ' on' : ''}" onclick="selectImportRecette('${jsStr(r.id)}')"><span>${iconRecette(r)}</span><span class="ir-name">${esc(r.recette)}</span><span class="ir-meta">${esc(r.categorie || '')} · ${nbIng} ing.</span></button>`;
+      const th = recettePrimaryPhoto_(r, 'thumb');
+      return `<button type="button" class="import-recette-row${r.id === importRecetteId ? ' on' : ''}" onclick="selectImportRecette('${jsStr(r.id)}')">${th ? `<img class="pick-thumb" loading="lazy" src="${esc(th)}" alt="">` : `<span>${iconRecette(r)}</span>`}<span class="ir-name">${esc(r.recette)}</span><span class="ir-meta">${esc(r.categorie || '')} · ${nbIng} ing.</span></button>`;
     }).join('');
   }
 
@@ -10339,6 +10732,9 @@ Object.assign(window, {
   openBlockFiche, closeBlockFiche, blockFicheStepPers,
   openBlockEdit, toggleBlockPreview,
   openCookBlock, openCookEventMeal,
+  triggerRecPhotoUpload, onRecPhotoFilesSelected, setRecPhotoPrimary, moveRecPhoto, askDeleteRecPhoto,
+  selectFichePhoto, openPhotoLightbox, openRecetteLightbox, openBlockLightbox, stepPhotoLightbox, closePhotoLightbox,
+  toggleCookPhoto, _cookPhotoUrls_,
   pickEvCat, pickEvCatAll, pickAllDays,
 });
 

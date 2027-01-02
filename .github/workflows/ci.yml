@@ -29,6 +29,7 @@ jobs:
         run: |
           node --check server.js
           node --check agent-api.js
+          node --check media-storage.js
           node --check public/invite.js
           node --check public/sw.js
           bash -n deploy.sh
@@ -68,7 +69,7 @@ jobs:
         run: |
           rm -rf node_modules
           bun install --production --frozen-lockfile
-          node -e "require('./agent-api.js'); require('express'); require('firebase-admin'); console.log('Modules production OK');"
+          node -e "require('./agent-api.js'); require('./media-storage.js'); require('express'); require('firebase-admin'); console.log('Modules production OK');"
           SIZE_MB=$(du -sm node_modules public/dist | awk '{sum+=$1} END {print sum}')
           echo "Taille node_modules + public/dist : ${SIZE_MB} MiB"
           test "${SIZE_MB}" -lt 240

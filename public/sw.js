@@ -1,4 +1,6 @@
-const CACHE_NAME = 'courses-buenos-shell-v4';
+const CACHE_NAME = 'courses-buenos-shell-v5';
+const MEDIA_CACHE = 'courses-buenos-media-v1';
+const MEDIA_CACHE_MAX_ENTRIES = 250;
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -8,6 +10,14 @@ const APP_SHELL = [
   '/invite.css',
   '/invite.js',
 ];
+
+function trimMediaCache(cache) {
+  return cache.keys().then(function (keys) {
+    if (keys.length <= MEDIA_CACHE_MAX_ENTRIES) return;
+    const toDelete = keys.slice(0, keys.length - MEDIA_CACHE_MAX_ENTRIES);
+    return Promise.all(toDelete.map(function (k) { return cache.delete(k); }));
+  }).catch(function () {});
+}
 
 self.addEventListener('install', function (e) {
   e.waitUntil(
@@ -27,7 +37,7 @@ self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(
-        keys.filter(function (k) { return k !== CACHE_NAME; }).map(function (k) {
+        keys.filter(function (k) { return k !== CACHE_NAME && k !== MEDIA_CACHE; }).map(function (k) {
           return caches.delete(k);
         })
       );
@@ -46,6 +56,28 @@ self.addEventListener('fetch', function (e) {
     return;
   }
   if (url.origin !== self.location.origin) return;
+
+  // #135 : images authentifiées servies par /api/media/* en cache-first (immutables par ID)
+  if (url.pathname.startsWith('/api/media/')) {
+    e.respondWith(
+      caches.open(MEDIA_CACHE).then(function (cache) {
+        return cache.match(e.request).then(function (cached) {
+          if (cached) return cached;
+          return fetch(e.request).then(function (res) {
+            if (res && res.ok && res.status === 200) {
+              const clone = res.clone();
+              cache.put(e.request, clone).then(function () {
+                return trimMediaCache(cache);
+              }).catch(function () {});
+            }
+            return res;
+          });
+        });
+      })
+    );
+    return;
+  }
+
   if (url.pathname.startsWith('/api/') || url.pathname === '/mcp' || url.pathname.startsWith('/mcp/')) return;
 
   const isNav = e.request.mode === 'navigate';

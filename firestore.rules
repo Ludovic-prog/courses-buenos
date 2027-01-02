@@ -26,6 +26,8 @@ rules_version = '2';
 //   ingredientsAjustes (optionnel, #136/#137 : carte { identifiant -> quantité totale }
 //   pour les achats hors calendrier, validation structurelle par isValidQtyMap et
 //   assainissement strict des valeurs à la lecture côté client et API agent),
+//   photos (optionnel, #135 : liste <= 5 d'objets { id, w, h, size, createdAt }
+//   dont les binaires WebP vivent dans le bucket GCS privé derrière /api/media/...),
 //   createdByUid (string <=128, immutable),
 //   createdAt (timestamp, immutable), updatedAt (timestamp)
 // - /recetteIngredients/{ingId}
@@ -256,9 +258,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPhotoItem(p) {
+      return p is map
+        && p.keys().hasAll(['id', 'w', 'h', 'size', 'createdAt'])
+        && p.keys().hasOnly(['id', 'w', 'h', 'size', 'createdAt'])
+        && p.id is string && p.id.size() >= 8 && p.id.size() <= 40 && p.id.matches('^[a-zA-Z0-9_-]+$')
+        && p.w is int && p.w >= 1 && p.w <= 4096
+        && p.h is int && p.h >= 1 && p.h <= 4096
+        && p.size is int && p.size >= 1 && p.size <= 5000000
+        && p.createdAt is string && p.createdAt.size() >= 10 && p.createdAt.size() <= 40;
+    }
+
+    function isValidPhotoList(lst) {
+      return lst is list
+        && lst.size() <= 5
+        && (lst.size() < 1 || isValidPhotoItem(lst[0]))
+        && (lst.size() < 2 || isValidPhotoItem(lst[1]))
+        && (lst.size() < 3 || isValidPhotoItem(lst[2]))
+        && (lst.size() < 4 || isValidPhotoItem(lst[3]))
+        && (lst.size() < 5 || isValidPhotoItem(lst[4]));
+    }
+
     function isValidRecette(data) {
       return hasRequiredFields(['householdId', 'aAcheter', 'recette', 'categorie', 'statut', 'jour', 'occasion', 'portions', 'ingredients', 'etapes', 'ajoutePar', 'createdByUid', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['householdId', 'aAcheter', 'recette', 'categorie', 'statut', 'jour', 'occasion', 'portions', 'ingredients', 'etapes', 'ingredientsExclus', 'ingredientsAjustes', 'ajoutePar', 'createdByUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['householdId', 'aAcheter', 'recette', 'categorie', 'statut', 'jour', 'occasion', 'portions', 'ingredients', 'etapes', 'ingredientsExclus', 'ingredientsAjustes', 'photos', 'ajoutePar', 'createdByUid', 'createdAt', 'updatedAt'])
         && isFamilyHouseholdId(data.householdId)
         && data.aAcheter is bool
         && data.recette is string && data.recette.size() >= 1 && data.recette.size() <= 200
@@ -271,6 +294,7 @@ service cloud.firestore {
         && data.etapes is string && data.etapes.size() <= 10000
         && (!('ingredientsExclus' in data) || isValidStringList(data.ingredientsExclus, 0, 200, 128))
         && (!('ingredientsAjustes' in data) || isValidQtyMap(data.ingredientsAjustes))
+        && (!('photos' in data) || isValidPhotoList(data.photos))
         && data.ajoutePar is string && data.ajoutePar.size() <= 80
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp

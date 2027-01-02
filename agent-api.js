@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const express = require('express');
+const { parseMultipartPhoto } = require('./media-storage');
 
 const MEALS = ['Midi', 'Soir'];
 const PARTS = ['Entrée', 'Plat', 'Dessert'];
@@ -267,6 +268,7 @@ function createAgentModule(deps) {
     safeOrigin,
     handleApiError,
     requireVerifiedUser,
+    mediaService,
   } = deps;
 
   // In-memory rate limiting for failed agent auth attempts and lastUsedAt write throttling
@@ -423,6 +425,8 @@ function createAgentModule(deps) {
 
   function serializeRecette(doc, ingsByRecette) {
     const d = doc.data() || {};
+    const photos = mediaService ? mediaService.decoratePhotos(doc.id, d.photos) : [];
+    const primary = photos[0] || null;
     return {
       id: doc.id,
       aAcheter: d.aAcheter === true,
@@ -438,6 +442,9 @@ function createAgentModule(deps) {
         ? d.ingredientsExclus.filter((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128).slice(0, 200)
         : [],
       ingredientsAjustes: sanitizeQtyMap(d.ingredientsAjustes),
+      photos,
+      photoUrl: primary ? primary.url : '',
+      thumbUrl: primary ? primary.thumbUrl : '',
       ajoutePar: d.ajoutePar || '',
       ingredients: ingsByRecette.get(doc.id) || [],
     };
@@ -1000,12 +1007,34 @@ function createAgentModule(deps) {
       if (!snap.exists || (snap.data() || {}).householdId !== HOUSEHOLD_ID) {
         throw httpError(404, 'Recette introuvable.');
       }
+      const existingPhotos = (snap.data() || {}).photos;
       const ingSnap = await db.collection('recetteIngredients').where('recetteId', '==', id).get();
       const batch = db.batch();
       for (const doc of ingSnap.docs) batch.delete(doc.ref);
       batch.delete(ref);
       await batch.commit();
+      if (mediaService && Array.isArray(existingPhotos) && existingPhotos.length) {
+        await mediaService.deleteAllRecettePhotos(id, existingPhotos).catch(() => {});
+      }
       return { deleted: true, id, deletedIngredients: ingSnap.size };
+    },
+
+    async addRecettePhoto(agent, rawRecetteId, input) {
+      requireFullScope(agent);
+      if (!mediaService) throw httpError(503, 'Stockage média non configuré.');
+      return mediaService.addRecettePhoto(rawRecetteId, input);
+    },
+
+    async reorderRecettePhotos(agent, rawRecetteId, payload) {
+      requireFullScope(agent);
+      if (!mediaService) throw httpError(503, 'Stockage média non configuré.');
+      return mediaService.reorderRecettePhotos(rawRecetteId, payload);
+    },
+
+    async deleteRecettePhoto(agent, rawRecetteId, rawPhotoId) {
+      requireFullScope(agent);
+      if (!mediaService) throw httpError(503, 'Stockage média non configuré.');
+      return mediaService.deleteRecettePhoto(rawRecetteId, rawPhotoId);
     },
 
     async addRecetteIngredient(agent, rawRecetteId, ing = {}) {
@@ -2187,8 +2216,70 @@ function createAgentModule(deps) {
           },
           delete: {
             operationId: 'deleteRecette',
-            summary: 'Supprimer une recette et ses ingrédients',
+            summary: 'Supprimer une recette, ses ingrédients et ses photos',
             parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/recettes/{id}/photos': {
+          post: {
+            operationId: 'addRecettePhoto',
+            summary: 'Ajouter une photo à une recette (max 5 : multipart/form-data, image/* brute, base64 ou URL https:// vérifiée SSRF)',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            requestBody: {
+              required: true,
+              content: {
+                'multipart/form-data': {
+                  schema: {
+                    type: 'object',
+                    properties: { file: { type: 'string', format: 'binary' }, photo: { type: 'string', format: 'binary' } },
+                  },
+                },
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      url: { type: 'string', description: 'URL https:// publique vers une image' },
+                      imageBase64: { type: 'string', description: 'Image encodée en base64 (ou data URI)' },
+                      dataBase64: { type: 'string', description: 'Alias de imageBase64' },
+                    },
+                  },
+                },
+              },
+            },
+            responses: { '201': { description: 'Photo créée et convertie en WebP + miniature 240px' } },
+          },
+        },
+        '/recettes/{id}/photos/reorder': {
+          patch: {
+            operationId: 'reorderRecettePhotos',
+            summary: 'Réordonner les photos d’une recette ou définir la photo principale (primaryId)',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      primaryId: { type: 'string' },
+                      order: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+                    },
+                  },
+                },
+              },
+            },
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/recettes/{id}/photos/{photoId}': {
+          delete: {
+            operationId: 'deleteRecettePhoto',
+            summary: 'Supprimer une photo d’une recette (métadonnées Firestore + objets WebP GCS)',
+            parameters: [
+              { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+              { name: 'photoId', in: 'path', required: true, schema: { type: 'string' } },
+            ],
             responses: { '200': { description: 'OK' } },
           },
         },
@@ -2422,6 +2513,38 @@ function createAgentModule(deps) {
   });
   agentRestRouter.delete('/recettes/:id', async (req, res) => {
     try { res.json(await ops.deleteRecette(req.agent, req.params.id)); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.post(
+    '/recettes/:id/photos',
+    express.raw({ type: 'image/*', limit: '12mb' }),
+    express.json({ limit: '16mb' }),
+    async (req, res) => {
+      try {
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        let input;
+        if (ct.startsWith('multipart/form-data')) {
+          input = { buffer: await parseMultipartPhoto(req) };
+        } else if (ct.startsWith('image/') && Buffer.isBuffer(req.body)) {
+          input = { buffer: req.body };
+        } else {
+          const b = req.body && typeof req.body === 'object' ? req.body : {};
+          if (b.imageBase64 || b.dataBase64 || b.base64) {
+            input = { base64: b.imageBase64 || b.dataBase64 || b.base64 };
+          } else if (b.url) {
+            input = { url: b.url };
+          } else {
+            input = {};
+          }
+        }
+        res.status(201).json(await ops.addRecettePhoto(req.agent, req.params.id, input));
+      } catch (err) { handleApiError(res, err); }
+    }
+  );
+  agentRestRouter.patch('/recettes/:id/photos/reorder', async (req, res) => {
+    try { res.json(await ops.reorderRecettePhotos(req.agent, req.params.id, req.body || {})); } catch (err) { handleApiError(res, err); }
+  });
+  agentRestRouter.delete('/recettes/:id/photos/:photoId', async (req, res) => {
+    try { res.json(await ops.deleteRecettePhoto(req.agent, req.params.id, req.params.photoId)); } catch (err) { handleApiError(res, err); }
   });
   agentRestRouter.post('/recettes/:id/ingredients', async (req, res) => {
     try { res.status(201).json(await ops.addRecetteIngredient(req.agent, req.params.id, req.body || {})); } catch (err) { handleApiError(res, err); }
@@ -2741,6 +2864,47 @@ function createAgentModule(deps) {
       },
     },
     {
+      name: 'add_recette_photo',
+      scope: 'full',
+      description: 'Ajoute une photo à une recette (max 5, convertie en WebP <= 1600px + miniature 240px, EXIF supprimé). Fournir soit url (https:// publique) soit imageBase64.',
+      inputSchema: {
+        type: 'object',
+        required: ['id'],
+        properties: {
+          id: { type: 'string' },
+          url: { type: 'string' },
+          imageBase64: { type: 'string' },
+        },
+      },
+    },
+    {
+      name: 'reorder_recette_photos',
+      scope: 'full',
+      description: 'Réordonne les photos d’une recette ou définit la photo principale (primaryId).',
+      inputSchema: {
+        type: 'object',
+        required: ['id'],
+        properties: {
+          id: { type: 'string' },
+          primaryId: { type: 'string' },
+          order: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+        },
+      },
+    },
+    {
+      name: 'delete_recette_photo',
+      scope: 'full',
+      description: 'Supprime une photo d’une recette (métadonnées et stockage GCS).',
+      inputSchema: {
+        type: 'object',
+        required: ['id', 'photoId'],
+        properties: {
+          id: { type: 'string' },
+          photoId: { type: 'string' },
+        },
+      },
+    },
+    {
       name: 'list_events',
       scope: 'any',
       description: 'Liste les événements accessibles à ce jeton.',
@@ -2842,6 +3006,9 @@ function createAgentModule(deps) {
       case 'list_recettes': return ops.listRecettes(agent, a);
       case 'create_recette': return ops.createRecette(agent, a);
       case 'update_recette': return ops.updateRecette(agent, a.id, a);
+      case 'add_recette_photo': return ops.addRecettePhoto(agent, a.id, { url: a.url, base64: a.imageBase64 || a.dataBase64 || a.base64 });
+      case 'reorder_recette_photos': return ops.reorderRecettePhotos(agent, a.id, a);
+      case 'delete_recette_photo': return ops.deleteRecettePhoto(agent, a.id, a.photoId);
       case 'list_events': return ops.listEvents(agent);
       case 'get_event': return ops.getEvent(agent, a.eventId);
       case 'add_event_item': return ops.addEventItem(agent, a.eventId, a);
@@ -2943,7 +3110,7 @@ function createAgentModule(deps) {
     });
   });
 
-  return { accountTokensRouter, agentRestRouter, mcpRouter };
+  return { accountTokensRouter, agentRestRouter, mcpRouter, authenticateAgentRequest: authenticateAgent };
 }
 
 module.exports = { createAgentModule };
