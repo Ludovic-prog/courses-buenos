@@ -1516,25 +1516,38 @@ function applyFiltersUi() {
   const fc = $('filtersCourses'); if (fc) fc.style.display = filtersOpen ? '' : 'none';
   const fr = $('filtersRecettes'); if (fr) fr.style.display = filtersOpen ? '' : 'none';
   const et = $('eventTop'); if (et) et.style.display = filtersOpen ? '' : 'none';
-  const ce = $('chipsEvents'); if (ce) ce.style.display = filtersOpen ? '' : 'none';
+  const ceWrap = $('chipsEventsWrap'); if (ceWrap) ceWrap.style.display = filtersOpen ? '' : 'none';
+  const ce = $('chipsEvents'); if (ce) ce.style.display = (ceWrap || filtersOpen) ? '' : 'none';
   const es = $('eventSummary'); if (es) es.style.display = filtersOpen ? 'none' : 'block';
   syncPlanFiltersUi_();
   updateSummary();
+  syncAllHScroll_();
 }
 
 function updateFabVisibility() {
   const fab = $('fabAdd');
-  if (!fab) return;
+  const sideBtn = $('sidebarAddBtn');
+  if (!fab && !sideBtn) return;
   const anyOverlayOpen = Array.from(document.querySelectorAll('.overlay')).some((el) => el.style.display === 'flex');
   const canShow = userRole !== 'event_guest' && !anyOverlayOpen && (
     (currentView === 'courses' && !selectingCourses) ||
     (currentView === 'recettes' && openRecetteId === null)
   );
-  fab.style.display = canShow ? 'flex' : 'none';
-  if (canShow) {
-    const label = currentView === 'recettes' ? 'Nouvelle recette' : 'Nouvel article';
-    fab.title = label;
-    fab.setAttribute('aria-label', label);
+  const label = currentView === 'recettes' ? 'Nouvelle recette' : 'Nouvel article';
+  if (fab) {
+    fab.style.display = canShow ? 'flex' : 'none';
+    if (canShow) {
+      fab.title = label;
+      fab.setAttribute('aria-label', label);
+    }
+  }
+  if (sideBtn) {
+    sideBtn.style.display = canShow ? '' : 'none';
+    if (canShow) {
+      sideBtn.textContent = '＋ ' + label;
+      sideBtn.title = `${label} (N)`;
+      sideBtn.setAttribute('aria-label', label);
+    }
   }
 }
 
@@ -1722,8 +1735,9 @@ function chipRow(id, key, values, labels) {
   const container = $(id);
   if (!container) return;
   container.innerHTML = values.map((v, i) => {
-    const cls = 'chip' + (F[key] === v ? ' on' : '') + (v === 'Panier Auchan' ? ' auchan' : '') + (v === 'Panier Leclerc' ? ' leclerc' : '');
-    return `<button class="${cls}" onclick="pickChip('${jsStr(key)}','${jsStr(v)}')">${esc(labels ? labels[i] : v)}</button>`;
+    const active = F[key] === v;
+    const cls = 'chip' + (active ? ' on' : '') + (v === 'Panier Auchan' ? ' auchan' : '') + (v === 'Panier Leclerc' ? ' leclerc' : '');
+    return `<button type="button" class="${cls}" aria-pressed="${active ? 'true' : 'false'}" onclick="pickChip('${jsStr(key)}','${jsStr(v)}')">${esc(labels ? labels[i] : v)}</button>`;
   }).join('');
 }
 function pickChip(key, v) { F[key] = v; buildChips(); render(); updateSummary(); }
@@ -1862,6 +1876,7 @@ function render() {
   renderEvents();
   updateSummary();
   updateFabVisibility();
+  syncAllHScroll_();
 }
 
 // ---------- Courses Actions ----------
@@ -5441,8 +5456,10 @@ function planDayHtml_(iso, today) {
         const pBadge = pExcl.length ? `<span class="plan-ings-n">${pSel}/${pIngs.length}</span>` : (pHasAj ? '<span class="plan-ings-n">✎</span>' : '');
         const pThumb = recettePrimaryPhoto_(r, 'thumb');
         html += `<div class="item plan-row" data-dragkey="placement:${esc(p.id)}" onpointerdown="dragPointerDown(event,'placement','${jsStr(p.id)}')">` +
+          `<span class="pc-drag-handle" aria-hidden="true" title="Glisser pour déplacer">⋮⋮</span>` +
           basketBtnHtml_(p.aAcheter, `togglePlacementBuy('${jsStr(p.id)}',${!p.aAcheter})`, p.aAcheter ? 'Retirer du récap' : 'À acheter (récap)') +
           `<div class="grow plan-row-main" onclick="openRecetteFromPlanning('${jsStr(p.id)}')"><div class="name">${pThumb ? `<img class="plan-thumb" loading="lazy" src="${esc(pThumb)}" alt=""> ` : `${iconRecette(r)} `}${esc(r.recette)} <span class="plan-pers">👥 ${p.personnes}</span></div></div>` +
+          `<button type="button" class="pc-move-btn" title="Déplacer vers un autre repas" aria-label="Déplacer cette recette" onclick="event.stopPropagation();openPlanMove('${jsStr(p.id)}')">⇄</button>` +
           (p.aAcheter ? `<button type="button" class="plan-ings-btn" title="Ouvrir la fiche et choisir les ingrédients pour le panier" aria-label="Ouvrir la fiche et choisir les ingrédients pour le panier" onclick="openRecetteFromPlanning('${jsStr(p.id)}')">🧾${pBadge}</button>` : '') +
         `</div>`;
       });
@@ -5465,9 +5482,12 @@ function renderPlanning() {
   const filters = $('viewRecettes');
   const toggle = $('recettesModeToggle');
   if (toggle) {
+    const isListe = recettesMode === 'liste';
     toggle.innerHTML =
-      `<button type="button" class="${recettesMode === 'liste' ? 'on' : ''}" onclick="setRecettesMode('liste')">📋 Liste</button>` +
-      `<button type="button" class="${recettesMode === 'calendrier' ? 'on' : ''}" onclick="setRecettesMode('calendrier')">🗓️ Calendrier</button>`;
+      `<div class="segctl-track" role="tablist" aria-label="Mode d’affichage des recettes">` +
+        `<button type="button" role="tab" aria-selected="${isListe ? 'true' : 'false'}" class="${isListe ? 'on' : ''}" onclick="setRecettesMode('liste')">☰ Liste</button>` +
+        `<button type="button" role="tab" aria-selected="${!isListe ? 'true' : 'false'}" class="${!isListe ? 'on' : ''}" onclick="setRecettesMode('calendrier')">🗓️ Calendrier</button>` +
+      `</div>`;
   }
   body.style.display = isCal ? '' : 'none';
   // Retour de test (4e série) : tant qu'une fiche recette est ouverte,
@@ -6634,6 +6654,20 @@ function dragPointerMove_(e) {
     const dx = e.clientX - _drag.sx;
     const dy = e.clientY - _drag.sy;
     const adx = Math.abs(dx), ady = Math.abs(dy);
+    if (_drag.pointerType === 'mouse' && Math.max(adx, ady) > 6) {
+      if (_drag.timer) { clearTimeout(_drag.timer); _drag.timer = null; }
+      _drag.x = e.clientX; _drag.y = e.clientY;
+      _drag.lastY = e.clientY;
+      dragActivate_();
+      if (!_drag || !_drag.active) return;
+      e.preventDefault();
+      if (_drag.ghost) {
+        _drag.ghost.style.left = (e.clientX - _drag.dx) + 'px';
+        _drag.ghost.style.top = (e.clientY - _drag.dy) + 'px';
+      }
+      dragUpdateTarget_();
+      return;
+    }
     if (Math.max(adx, ady) > 24) {
       // Mouvement franc avant la fin de l'appui long. Tactile + plutôt
       // vertical = intention de défiler : on défile à la main. Souris ou
@@ -8302,11 +8336,12 @@ function renderEvents() {
         const bCollapseKey = blockCollapseKey_(b);
         const bOpen = _collapsedParts[bCollapseKey] !== true;
         out += `<div class="blockcard"><div class="blockhead" data-dragkey="block:${esc(bKey)}" title="Ouvrir la fiche de la recette" onclick="openBlockFiche('${jsStr(bKey)}')" onpointerdown="dragPointerDown(event,'block','${jsStr(bKey)}')">` +
+          `<span class="pc-drag-handle" aria-hidden="true" title="Glisser pour déplacer">⋮⋮</span>` +
           `<span class="pn">${iconRecette({ categorie: b.categorie })} ${esc(b.categorie)}</span>` +
           `<span class="pt${b.titre ? '' : ' empty'}">${b.titre ? esc(b.titre) : '— sans titre'}</span>` +
           (b.personnes ? `<span class="part-cnt">👥 ${b.personnes}</span>` : '') +
           (bItems.length ? `<span class="part-cnt">${bItems.length}</span>` : '') +
-          (b.pseudo ? '<span class="part-cnt" title="Ancien titre de repas : la fiche permet de le convertir en bloc">titre</span>' : '') +
+          (b.pseudo ? '<span class="part-cnt" title="Ancien titre de repas : la fiche permet de le convertir en bloc">titre</span>' : `<button type="button" class="pc-move-btn" title="Déplacer ce bloc" aria-label="Déplacer ce bloc" onclick="event.stopPropagation();openBlockMove('${jsStr(b.id)}')">⇄</button>`) +
           (bItems.length ? `<button type="button" class="blockchev" title="Ingrédients de la recette" aria-label="Afficher ou masquer les ingrédients" aria-expanded="${bOpen}" onclick="event.stopPropagation();toggleBlockCollapse('${jsStr(bCollapseKey)}')">${bOpen ? '▾' : '▸'}</button>` : '') +
           `</div>` +
           (bItems.length && bOpen ? `<div class="blockitems">${bItems.map(eventItemRowHtml).join('')}</div>` : '') +
@@ -8375,6 +8410,7 @@ function renderEvents() {
   // 11e série : ramener la puce sélectionnée dans le champ si la
   // sélection a changé (ouverture, changement de jour/catégorie/mode).
   scrollEvChipsIntoView_(false);
+  syncAllHScroll_();
   if ($('recapOverlay') && $('recapOverlay').style.display === 'flex') renderEventRecap();
   if (cookState && cookState.blocKey && !_cookStage) renderCook();
 }
@@ -10754,32 +10790,89 @@ if (typeof MutationObserver !== 'undefined') {
 }
 
 document.addEventListener('keydown', (e) => {
-  const lb = $('photoLightboxOverlay');
-  if (lb && lb.style.display === 'flex' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-    e.preventDefault();
-    stepPhotoLightbox(e.key === 'ArrowLeft' ? -1 : 1);
-    return;
-  }
-  if (e.key !== 'Escape') return;
-  const open = getOpenOverlays();
-  if (open.length) {
-    const topEl = open[open.length - 1];
-    const closer = OVERLAY_CLOSERS[topEl.id];
-    if (closer) {
+  if (e.key === 'Escape') {
+    const open = getOpenOverlays();
+    if (open.length) {
+      const topEl = open[open.length - 1];
+      const closer = OVERLAY_CLOSERS[topEl.id];
+      if (closer) {
+        e.preventDefault();
+        closer();
+      }
+      return;
+    }
+    if (recetteEditing) {
       e.preventDefault();
-      closer();
+      attemptCloseRecetteEdit();
+      return;
+    }
+    const dd = $('evDropdown');
+    if (dd && dd.style.display !== 'none') {
+      e.preventDefault();
+      dd.style.display = 'none';
     }
     return;
   }
-  if (recetteEditing) {
-    e.preventDefault();
-    attemptCloseRecetteEdit();
+
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const activeEl = document.activeElement;
+  const isTyping = activeEl && (
+    activeEl.tagName === 'INPUT' ||
+    activeEl.tagName === 'TEXTAREA' ||
+    activeEl.tagName === 'SELECT' ||
+    activeEl.isContentEditable
+  );
+  if (isTyping) return;
+
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const dir = e.key === 'ArrowLeft' ? -1 : 1;
+    const lb = $('photoLightboxOverlay');
+    if (lb && lb.style.display === 'flex') {
+      e.preventDefault();
+      stepPhotoLightbox(dir);
+      return;
+    }
+    const cookOv = $('cookOverlay');
+    if (cookOv && cookOv.style.display === 'flex' && cookSession) {
+      e.preventDefault();
+      if (dir < 0) cookSessionPrev(); else cookSessionNext();
+      return;
+    }
+    const planIngsOv = $('planIngsOverlay');
+    if (planIngsOv && planIngsOv.style.display === 'flex' && planIngsSession) {
+      e.preventDefault();
+      if (dir < 0) planIngsPrev(); else planIngsNext();
+      return;
+    }
+    if (openRecetteId && ficheSession && !recetteEditing && getOpenOverlays().length === 0) {
+      e.preventDefault();
+      if (dir < 0) ficheSessionPrev(); else ficheSessionNext();
+      return;
+    }
     return;
   }
-  const dd = $('evDropdown');
-  if (dd && dd.style.display !== 'none') {
-    e.preventDefault();
-    dd.style.display = 'none';
+
+  if (getOpenOverlays().length > 0 || recetteEditing) return;
+
+  if (e.key === '/') {
+    let targetId = '';
+    if (currentView === 'courses') targetId = 'fSearch';
+    else if (currentView === 'recettes' && !openRecetteId && recettesMode === 'liste') targetId = 'rSearch';
+    else if (currentView === 'events') targetId = 'evSearch';
+    const input = targetId ? $(targetId) : null;
+    if (input) {
+      e.preventDefault();
+      input.focus();
+      input.select();
+    }
+    return;
+  }
+
+  if ((e.key === 'n' || e.key === 'N') && userRole !== 'event_guest') {
+    if ((currentView === 'courses' && !selectingCourses) || (currentView === 'recettes' && !openRecetteId)) {
+      e.preventDefault();
+      onFabAdd();
+    }
   }
 });
 
@@ -10884,6 +10977,50 @@ if (typeof document !== 'undefined') {
   });
 }
 
+// #147 (Lot 1 #106) : défilement horizontal PC (flèches ‹ › et molette verticale -> horizontale)
+let _hScrollInitDone = false;
+function syncAllHScroll_() {
+  if (typeof document === 'undefined') return;
+  const run = () => {
+    document.querySelectorAll('.hscroll-wrap').forEach((wrap) => {
+      const strip = wrap.querySelector('.chips');
+      if (!strip) return;
+      const maxScroll = strip.scrollWidth - strip.clientWidth;
+      wrap.classList.toggle('can-left', maxScroll > 2 && strip.scrollLeft > 2);
+      wrap.classList.toggle('can-right', maxScroll > 2 && strip.scrollLeft < maxScroll - 2);
+    });
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else run();
+}
+
+function initHorizontalScrollStrips_() {
+  if (_hScrollInitDone || typeof document === 'undefined') return;
+  _hScrollInitDone = true;
+  document.querySelectorAll('.hscroll-wrap').forEach((wrap) => {
+    const strip = wrap.querySelector('.chips');
+    const prev = wrap.querySelector('.hscroll-btn.prev');
+    const next = wrap.querySelector('.hscroll-btn.next');
+    if (!strip) return;
+    const step = () => Math.max(180, Math.round(strip.clientWidth * 0.7));
+    if (prev) prev.addEventListener('click', () => { strip.scrollBy({ left: -step(), behavior: 'smooth' }); });
+    if (next) next.addEventListener('click', () => { strip.scrollBy({ left: step(), behavior: 'smooth' }); });
+    strip.addEventListener('scroll', syncAllHScroll_, { passive: true });
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(syncAllHScroll_).observe(strip, { childList: true, subtree: false });
+    }
+  });
+  document.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    const target = e.target && e.target.closest ? e.target.closest('.chips, .trio') : null;
+    if (!target || target.scrollWidth <= target.clientWidth + 2) return;
+    e.preventDefault();
+    target.scrollLeft += e.deltaY;
+  }, { passive: false });
+  window.addEventListener('resize', syncAllHScroll_);
+}
+
+initHorizontalScrollStrips_();
 applyFiltersUi();
 updateFabVisibility();
 initEtapesEditor('nrEtapes');

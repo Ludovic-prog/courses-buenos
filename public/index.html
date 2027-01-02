@@ -31,11 +31,27 @@
 <div id="versionBanner" onclick="onVersionBannerTap()">🔄 Nouvelle version disponible — toucher pour recharger</div>
 <div id="eventGuestBanner" class="guest-banner" style="display:none"><span class="guest-banner-text">Accès invité — tu vois uniquement les événements partagés avec ton compte.</span><button type="button" class="guest-account-btn" onclick="openAccount()">👤 Moi</button></div>
 <div class="tabs">
+  <div class="sidebar-only sidebar-brand">
+    <span class="sidebar-logo" aria-hidden="true">🛒</span>
+    <div class="sidebar-brand-txt">
+      <div class="sidebar-title">Lia fait les courses</div>
+      <div class="sidebar-sub">Suite Lia fait pour toi</div>
+    </div>
+  </div>
   <button id="tabCourses" class="on" onclick="show('courses')"><span class="ic">🛒</span>Courses</button>
   <button id="tabRecettes" onclick="show('recettes')"><span class="ic">📖</span>Recettes</button>
   <button id="tabRecap" onclick="show('recap')"><span class="ic">📋</span>Récap</button>
   <button id="tabEvents" onclick="show('events')"><span class="ic">📅</span>Événements</button>
   <button id="tabAccount" onclick="openAccount()"><span class="ic">👤</span>Moi</button>
+  <button type="button" id="sidebarAddBtn" class="sidebar-only sidebar-add-btn" onclick="onFabAdd()" style="display:none">＋ Nouvel article</button>
+  <div class="sidebar-only sidebar-foot">
+    <a class="sidebar-suite-link" href="https://mon-trousseau.cloud.run" target="_blank" rel="noopener noreferrer">🧳 Lia fait le trousseau ↗</a>
+    <div class="sidebar-kbd">
+      <div class="sidebar-kbd-title">Raccourcis PC</div>
+      <div><kbd>/</kbd> Rechercher · <kbd>N</kbd> Ajouter</div>
+      <div><kbd>←</kbd> <kbd>→</kbd> Naviguer · <kbd>Échap</kbd> Fermer</div>
+    </div>
+  </div>
 </div>
 
 <div id="viewCourses">
@@ -63,9 +79,9 @@
 <div id="filterSummary"></div>
 <div id="planFilters" class="plan-filters" style="display:none"></div>
 <div id="viewEvents" style="display:none">
-  <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="chips" id="chipsEvents"></div><div id="eventSummary" class="eventsummary-inline" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div><button type="button" id="toggleFiltersEvents" class="ev-filter-btn" onclick="foldFilters()">Filtres ▾</button><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
+  <div class="evrow2"><button class="burger" title="Actions de l'événement" onclick="toggleEvMenu(event)">☰</button><div class="hscroll-wrap ev-chips-wrap" id="chipsEventsWrap"><button type="button" class="hscroll-btn prev" aria-label="Défiler vers la gauche" tabindex="-1">‹</button><div class="chips" id="chipsEvents"></div><button type="button" class="hscroll-btn next" aria-label="Défiler vers la droite" tabindex="-1">›</button></div><div id="eventSummary" class="eventsummary-inline" style="display:none" title="Afficher les jours et repas" onclick="foldFilters()"></div><button type="button" id="toggleFiltersEvents" class="ev-filter-btn" onclick="foldFilters()">Filtres ▾</button><div class="evdropdown" id="evDropdown" style="display:none"></div></div>
   <div id="eventTop">
-    <div class="chips" id="chipsDays" style="padding-top:4px"></div>
+    <div class="hscroll-wrap" id="chipsDaysWrap" style="padding-top:4px"><button type="button" class="hscroll-btn prev" aria-label="Jours précédents" tabindex="-1">‹</button><div class="chips" id="chipsDays"></div><button type="button" class="hscroll-btn next" aria-label="Jours suivants" tabindex="-1">›</button></div>
     <div class="chips" id="chipsEvCats" style="padding-top:2px"></div>
   </div>
 </div>

@@ -179,3 +179,19 @@ body{font-family:system-ui,sans-serif;margin:0;background:#f4f7f4;color:#1c2b1c}
 .evblock-head{border:1px solid #b9cbb9;background:#e8f2e8}
 .evblock-head .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .evblock-prep{margin:2px 12px 6px;padding:8px 11px;border-radius:10px;background:#fff;border:1px solid #dce7dc;color:#2c3b2c;font-size:13px;line-height:1.45;white-space:pre-line}
+
+/* #147 (Lot 1 #106) : défilement horizontal PC, focus-visible et survols sur /invite */
+:focus-visible{outline:2px solid #28511f;outline-offset:2px}
+.hscroll-wrap{position:relative;display:flex;align-items:center;min-width:0}
+.hscroll-wrap>.chipsrow{flex:1;min-width:0}
+.hscroll-btn{flex:none;width:30px;height:30px;padding:0;margin:0 4px;border:1px solid #b9cbb9;border-radius:50%;background:#fff;color:#28511f;font-size:18px;font-weight:800;line-height:1;cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(28,43,28,.1)}
+.hscroll-wrap.can-left>.hscroll-btn.prev,.hscroll-wrap.can-right>.hscroll-btn.next{display:inline-flex}
+@media(hover:none) and (pointer:coarse),(max-width:639px){.hscroll-btn{display:none!important}}
+@media(min-width:768px){
+  .hscroll-wrap>.chipsrow{-webkit-mask-image:none;mask-image:none;padding-left:6px;padding-right:6px}
+}
+@media(hover:hover) and (pointer:fine){
+  .chip:hover:not(.on),.daychip:hover:not(.on),.hscroll-btn:hover{border-color:#28511f;background:#eef6ee}
+  .item:hover{box-shadow:0 2px 8px rgba(40,81,31,.09)}
+}
+

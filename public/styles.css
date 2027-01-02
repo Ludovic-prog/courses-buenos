@@ -972,3 +972,99 @@ body.kb-open .edit-fab-wrap{display:none}
 .photo-lb-nav.prev{left:10px}
 .photo-lb-nav.next{right:10px}
 @media(hover:none) and (pointer:coarse),(max-width:639px){.photo-lb-nav{display:none!important}}
+
+/* ===== #147 (Lot 1 #106) : Ergonomie PC / Tablette / Mobile, filtres souris & bascule Liste/Calendrier ===== */
+:focus-visible{outline:2px solid #28511f;outline-offset:2px}
+.sidebar-only{display:none}
+
+/* Bascule Recettes Variante A : contrôle segmenté compact en pilule */
+#recettesModeToggle{position:sticky;top:0;z-index:35;background:#f4f7f4;margin:0;padding:8px 12px 6px;display:flex;justify-content:center}
+@media(min-width:640px){#recettesModeToggle{justify-content:flex-start}}
+.segctl-track{display:inline-flex;align-items:center;gap:3px;background:#dde8dd;border-radius:999px;padding:3px;box-shadow:inset 0 1px 2px rgba(28,43,28,.08)}
+.segctl-track button{flex:0 0 auto;border:0;border-radius:999px;padding:7px 16px;background:transparent;color:#465a46;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap;transition:background .16s ease,color .16s ease,box-shadow .16s ease}
+.segctl-track button.on{background:#fff;color:#28511f;font-weight:800;box-shadow:0 1px 4px rgba(28,43,28,.16)}
+
+/* Flèches de défilement horizontal PC pour rangées longues (#chipsEvents, #chipsDays) */
+.hscroll-wrap{position:relative;display:flex;align-items:center;min-width:0}
+.evrow2 .ev-chips-wrap{flex:1;min-width:0}
+.hscroll-wrap>.chips{flex:1;min-width:0}
+.hscroll-btn{flex:none;width:30px;height:30px;padding:0;margin:0 4px;border:1px solid #b9cbb9;border-radius:50%;background:#fff;color:#28511f;font-size:18px;font-weight:800;line-height:1;cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(28,43,28,.1)}
+.hscroll-wrap.can-left>.hscroll-btn.prev,.hscroll-wrap.can-right>.hscroll-btn.next{display:inline-flex}
+@media(hover:none) and (pointer:coarse),(max-width:639px){.hscroll-btn{display:none!important}}
+
+/* Filtres multi-lignes (flex-wrap) sur Tablette & PC : plus de filtres coupés à droite */
+@media(min-width:768px){
+  #chipsRayon,#chipsCat,#chipsEvCats,.recap-toolbar .chips{flex-wrap:wrap;overflow-x:visible;padding-right:12px;-webkit-mask-image:none;mask-image:none}
+  #filtersCourses .trio,#filtersRecettes .trio{flex-wrap:wrap;gap:8px 20px;overflow-x:visible;padding-right:12px;-webkit-mask-image:none;mask-image:none}
+  #filtersCourses .trio .chips,#filtersRecettes .trio .chips{flex-wrap:wrap}
+  .hscroll-wrap>.chips{-webkit-mask-image:none;mask-image:none;padding-left:6px;padding-right:6px}
+}
+
+/* Poignée ⋮⋮ et bouton rapide ⇄ au survol PC */
+.pc-drag-handle{display:none;flex:none;color:#7a8d7a;font-size:13px;font-weight:800;letter-spacing:-1px;cursor:grab;padding:0 2px;-webkit-user-select:none;user-select:none}
+.pc-move-btn{display:none;flex:none;width:32px;height:32px;padding:0;border:1px solid #b9cbb9;border-radius:9px;background:#fff;color:#28511f;font-size:14px;font-weight:700;cursor:pointer;align-items:center;justify-content:center}
+
+/* États de survol réservés aux pointeurs fins (PC / souris) */
+@media(hover:hover) and (pointer:fine){
+  .chip:hover:not(.on),.daychip:hover:not(.on){border-color:#28511f;background:#eef6ee}
+  .item:hover{box-shadow:0 2px 8px rgba(40,81,31,.09)}
+  .recrow:hover{box-shadow:0 3px 10px rgba(30,50,30,.12)}
+  .plan-day-head:hover{background:#e3eee3}
+  .fiche-date-card:hover:not(.selected){border-color:#8fb08f;background:#f7fbf7}
+  .tabs button:not(.on):hover{background:#d2e2d2}
+  .evdropdown button:hover{background:#eef6ee}
+  .plan-type-btn:hover:not(:disabled){border-color:#28511f;background:#eef6ee}
+  .basketbtn:hover,.plan-ings-btn:hover,.findbtn:hover,.hscroll-btn:hover,.pc-move-btn:hover{border-color:#28511f;background:#e4f0e4}
+  .slot-add-btn:hover{background:#1f4118}
+  .edit-rec-save:hover{background:#cf6d17}
+  .segctl-track button:not(.on):hover{color:#28511f;background:rgba(255,255,255,.45)}
+  .pc-drag-handle{display:inline-flex;align-items:center;opacity:.35;transition:opacity .15s}
+  .plan-row:hover .pc-drag-handle,.blockhead:hover .pc-drag-handle{opacity:1;color:#28511f}
+  .pc-move-btn{display:inline-flex;opacity:0;transition:opacity .15s,background .15s}
+  .plan-row:hover .pc-move-btn,.plan-row:focus-within .pc-move-btn,.blockhead:hover .pc-move-btn,.blockhead:focus-within .pc-move-btn{opacity:1}
+  .plan-row:active .pc-drag-handle,.blockhead:active .pc-drag-handle{cursor:grabbing}
+}
+
+/* Barre latérale gauche PC & grilles 2 colonnes (>= 1024px) */
+@media(min-width:1024px){
+  :root{--sidebar-w:228px}
+  body.role-guest{--sidebar-w:0px}
+  #appShell{padding-left:var(--sidebar-w)}
+  .tabs{position:fixed;top:0;left:0;bottom:0;width:var(--sidebar-w);max-width:none;margin:0;padding:14px 10px;flex-direction:column;align-items:stretch;gap:4px;background:#eef3ee;border-right:1px solid #d5e2d5;z-index:28;overflow-y:auto;box-sizing:border-box}
+  body.role-guest .tabs{display:none}
+  .tabs button:not(.sidebar-add-btn){flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;background:transparent;color:#243824;font-size:14.5px;font-weight:600;text-align:left}
+  .tabs button:not(.sidebar-add-btn) .ic{display:inline;font-size:18px;line-height:1}
+  .tabs button:not(.sidebar-add-btn):hover{background:#dfebdf}
+  .tabs button:not(.sidebar-add-btn).on{background:#28511f;color:#fff;font-weight:700}
+  .sidebar-only{display:flex}
+  .sidebar-brand{align-items:center;gap:10px;padding:4px 6px 12px;margin-bottom:6px;border-bottom:1px solid #d5e2d5}
+  .sidebar-logo{width:34px;height:34px;border-radius:10px;background:#28511f;color:#fff;display:flex;align-items:center;justify-content:center;font-size:18px;flex:none}
+  .sidebar-title{font-size:14.5px;font-weight:800;color:#28511f;line-height:1.2}
+  .sidebar-sub{font-size:11.5px;color:#5a6b5a}
+  .sidebar-add-btn{margin-top:10px;padding:11px 12px;border:0;border-radius:11px;background:#28511f;color:#fff;font-size:14px;font-weight:700;justify-content:center;cursor:pointer;box-shadow:0 2px 8px rgba(40,81,31,.2)}
+  .sidebar-add-btn:hover{background:#1f4118}
+  .sidebar-foot{margin-top:auto;padding-top:12px;border-top:1px solid #d5e2d5;flex-direction:column;gap:10px}
+  .sidebar-suite-link{display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:10px;background:#fff;border:1px solid #c9d9c9;color:#28511f;font-size:12.5px;font-weight:700;text-decoration:none}
+  .sidebar-suite-link:hover{background:#e6f0e6;border-color:#28511f}
+  .sidebar-kbd{font-size:11.5px;color:#5a6b5a;line-height:1.65;padding:0 4px}
+  .sidebar-kbd-title{font-weight:700;color:#28511f;margin-bottom:2px}
+  .sidebar-kbd kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;background:#fff;color:#28511f;border:1px solid #b9cbb9;border-radius:5px;padding:1px 5px}
+
+  #viewCourses,#viewRecettes,#recettesModeToggle,#filterSummary,#planFilters,#viewEvents,#viewCoursesBody,#viewRecettesBody,#viewRecetteDetail,#viewRecapBody,#viewEventsBody{max-width:1120px}
+  .recap-finish-bar{left:var(--sidebar-w)}
+  #msg,.edit-fab-wrap{left:calc(50% + var(--sidebar-w) / 2)}
+  .fab{display:none!important}
+  .plan-today-btn{right:24px;bottom:24px}
+
+  #listRecettes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;padding:0 12px}
+  #listRecettes .recrow{margin-bottom:0}
+  #listRecettes .quick-create-wrap,#listRecettes .count,#listRecettes .skeleton-list{grid-column:1/-1;margin:0}
+  #listCourses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;padding:0 12px}
+  #listCourses .item{margin:0}
+  #listCourses .rayonhead,#listCourses .quick-create-wrap,#listCourses .count,#listCourses .skeleton-list{grid-column:1/-1;padding-left:0;padding-right:0;margin:0}
+
+  .prep-fmt-dock{position:sticky;top:54px;bottom:auto;left:auto;right:auto;border:1px solid #cfe0cf;border-radius:12px;box-shadow:0 2px 10px rgba(28,43,28,.08);margin:6px 0 10px;padding:6px 10px}
+  .prep-color-pop{top:calc(100% + 8px);bottom:auto}
+  .prep-fmt-btn.kb-done{display:none}
+}
+
