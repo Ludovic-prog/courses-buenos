@@ -3182,16 +3182,16 @@ function fichePageHtml_(r, selPlId) {
       `</div>`;
   }
 
-  // Zone Ingrédients à acheter (visible uniquement si la cible active est au panier)
+  // Zone Ingrédients à acheter (en-tête toujours visible pour éviter le saut de mise en page)
   const ings = ingsOf(r.id);
+  const subLabel = activePl
+    ? `Pour le ${fmtRecetteDate(activePl.date)} (${activePers} pers.)`
+    : `Hors calendrier (${activePers} pers.)`;
   let buyHtml = '';
   if (activeTarget.aAcheter) {
     const excl = Array.isArray(activeTarget.ingredientsExclus) ? activeTarget.ingredientsExclus : [];
     const aj = (activeTarget.ingredientsAjustes && typeof activeTarget.ingredientsAjustes === 'object') ? activeTarget.ingredientsAjustes : {};
     const nSel = ings.filter((i) => !excl.includes(i.id)).length;
-    const subLabel = activePl
-      ? `Pour le ${fmtRecetteDate(activePl.date)} (${activePers} pers.)`
-      : `Hors calendrier (${activePers} pers.)`;
     const rows = ings.length
       ? ings.map((ing) => {
           const inc = !excl.includes(ing.id);
@@ -3236,9 +3236,14 @@ function fichePageHtml_(r, selPlId) {
       `</div>`;
   } else {
     buyHtml =
-      `<div class="fiche-not-in-cart">` +
-        `<strong>${activePl ? `Non prévue aux courses pour le ${esc(fmtRecetteDate(activePl.date))}` : 'Recette non prévue aux courses'}</strong><br>` +
-        `Coche le caddie 🛒 ci-dessus pour choisir les ingrédients à acheter.` +
+      `<div class="fiche-buy-sec">` +
+        `<div class="fiche-buy-head">` +
+          `<div><div class="fiche-sec-label">Ingrédients à acheter</div><div class="fiche-buy-sub">${esc(subLabel)}</div></div>` +
+        `</div>` +
+        `<div class="fiche-not-in-cart">` +
+          `<strong>${activePl ? `Non prévue aux courses pour le ${esc(fmtRecetteDate(activePl.date))}` : 'Recette non prévue aux courses'}</strong><br>` +
+          `Coche le caddie 🛒 ci-dessus pour choisir les ingrédients à acheter.` +
+        `</div>` +
       `</div>`;
   }
 

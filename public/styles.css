@@ -796,7 +796,7 @@ body.drag-on [data-droptarget].drop-hover{outline:2px solid #28511f;outline-offs
 .fiche-buy-row .ingline{flex:1;min-width:0}
 .fiche-buy-row .istep button{background:#28511f;border-color:#28511f;color:#fff}
 .fiche-buy-row .istep button:disabled{opacity:.35;cursor:default}
-.fiche-not-in-cart{margin-top:14px;background:rgba(255,255,255,.85);border:1px dashed #b9cbb9;border-radius:12px;padding:12px;text-align:center;color:#465a46;font-size:13px;line-height:1.4}
+.fiche-not-in-cart{margin-top:0;background:rgba(255,255,255,.85);border:1px dashed #b9cbb9;border-radius:12px;padding:12px;text-align:center;color:#465a46;font-size:13px;line-height:1.4}
 
 /* Aperçu dépliable de la recette */
 .fiche-preview-card{margin-top:16px;background:#fff;border:1px solid #dce6dc;border-radius:13px;overflow:hidden}
